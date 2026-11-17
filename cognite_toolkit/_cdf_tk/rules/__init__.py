@@ -1,5 +1,7 @@
 from ._agents import AgentRuleSet
 from ._base import ToolkitRuleSet, ValidationInput, get_global_rules_registry
+from ._auth import CredentialsCheck
+from ._base import ToolkitRuleSet, get_global_rules_registry
 from ._classic import ClassicDeprecationRuleSet
 from ._data_modeling import DataModelingRuleSet
 from ._dependencies import DependencyRuleSet
@@ -15,6 +17,7 @@ from ._unused import UnusedRuleSet
 __all__ = [
     "AgentRuleSet",
     "ClassicDeprecationRuleSet",
+    "CredentialsCheck",
     "DataModelingRuleSet",
     "DependencyRuleSet",
     "DuplicateRuleSet",
