@@ -91,6 +91,7 @@ from .api.migration import (
     ResourceViewMappingsAPI,
 )
 from .api.openai import OpenAIAPI
+from .api.organization_users import OrganizationUsersAPI
 from .api.organizations import (
     OrganizationAdminAPI,
     OrganizationAdminProjectsAPI,
@@ -161,6 +162,7 @@ class ToolkitClientMock(ToolkitClient):
     charts: MagicMock
     infield: MagicMock
     project: MagicMock
+    organization_users: MagicMock
     lookup: MagicMock
     migration: MagicMock
     principals: MagicMock
@@ -263,6 +265,7 @@ class ToolkitClientMock(ToolkitClient):
         self.infield.cdm_config = MagicMock(spec_set=InFieldCDMConfigAPI)
 
         self.project = MagicMock(spec_set=ProjectAPI)
+        self.organization_users = MagicMock(spec_set=OrganizationUsersAPI)
 
         self.lookup = MagicMock(spec=LookUpGroup)
         self.lookup.data_sets = MagicMock(spec_set=DataSetLookUpAPI)
