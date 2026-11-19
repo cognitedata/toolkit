@@ -7,6 +7,7 @@ from cognite_toolkit._cdf_tk.client.http_client import HTTPClient
 from .api.agents import AgentsAPI
 from .api.alerts import AlertsAPI
 from .api.annotations import AnnotationsAPI
+from .api.applications import ApplicationsAPI
 from .api.apps import AppsAPI
 from .api.assets import AssetsAPI
 from .api.canvas import IndustrialCanvasAPI
@@ -126,6 +127,7 @@ class ToolkitClient:
         self.charts = ChartsAPI(http_client)
         self.project = ProjectAPI(http_client)
         self.organization_users = OrganizationUsersAPI(http_client=http_client, project_api=self.project)
+        self.applications = ApplicationsAPI(http_client=http_client, project_api=self.project)
         self.principals = PrincipalsAPI(http_client=http_client, project_api=self.project)
         self.organizations = OrganizationsAPI(http_client=http_client, project_api=self.project)
         self.sessions = SessionAPI(http_client)
