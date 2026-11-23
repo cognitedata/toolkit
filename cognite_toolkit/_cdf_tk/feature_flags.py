@@ -132,6 +132,10 @@ class Flags(Enum):
         visible=True,
         description="Enables setting validation level for build command",
     )
+    AGENT_EVALS = FlagMetadata(
+        visible=False,
+        description="Enables 'cdf agents eval' for running eval suites (eval/eval.yaml) against Atlas AI agents",
+    )
 
     def is_enabled(self) -> bool:
         if self == Flags.CDF_GROUP_EMAILS:
