@@ -1,6 +1,6 @@
+import pytest
 from datetime import UTC, datetime
 
-import pytest
 
 from cognite_toolkit._cdf_tk.utils.cron import cron_starts
 
