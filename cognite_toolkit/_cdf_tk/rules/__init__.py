@@ -8,6 +8,7 @@ from ._failing_jobs import FailingJobRuleSet
 from ._functions import FunctionRuleSet
 from ._groups import GroupRuleSet
 from ._infield import InFieldCDMRuleSet
+from ._performance import PerformanceRuleSet
 from ._library import get_rules_library
 from ._streams import StreamRuleSet
 from ._unused import UnusedRuleSet
@@ -22,6 +23,7 @@ __all__ = [
     "FunctionRuleSet",
     "GroupRuleSet",
     "InFieldCDMRuleSet",
+    "PerformanceRuleSet",
     "StreamRuleSet",
     "ToolkitRuleSet",
     "UnusedRuleSet",
