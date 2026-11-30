@@ -1126,6 +1126,9 @@ class BuildV2Command(ToolkitCommand):
             built_resources = self._export_resources(
                 module.files, resource_counter, build_dir, source.variables, source.as_id()
             )
+            extra_file_paths = {
+                read_extra.source_path for resource in built_resources for read_extra in resource.read_extra_files
+            }
 
             built_modules.append(
                 BuiltModule(
@@ -1148,7 +1151,11 @@ class BuildV2Command(ToolkitCommand):
                         and not file.unresolved_variables
                     },
                     failed_files=[file for file in module.files if isinstance(file, FailedReadYAMLFile)],
-                    ignored_files=module.ignored_files,
+                    ignored_files=[
+                        ignored_file
+                        for ignored_file in module.ignored_files
+                        if ignored_file.filepath not in extra_file_paths
+                    ],
                     unresolved_variables_by_source={
                         file.source_path: file.unresolved_variables
                         for file in module.files
