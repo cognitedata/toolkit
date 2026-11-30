@@ -1127,7 +1127,9 @@ class BuildV2Command(ToolkitCommand):
                 module.files, resource_counter, build_dir, source.variables, source.as_id()
             )
             extra_file_paths = {
-                read_extra.source_path for resource in built_resources for read_extra in resource.read_extra_files
+                read_extra.source_path.resolve()
+                for resource in built_resources
+                for read_extra in resource.read_extra_files
             }
 
             built_modules.append(
@@ -1154,7 +1156,7 @@ class BuildV2Command(ToolkitCommand):
                     ignored_files=[
                         ignored_file
                         for ignored_file in module.ignored_files
-                        if ignored_file.filepath not in extra_file_paths
+                        if ignored_file.filepath.resolve() not in extra_file_paths
                     ],
                     unresolved_variables_by_source={
                         file.source_path: file.unresolved_variables
