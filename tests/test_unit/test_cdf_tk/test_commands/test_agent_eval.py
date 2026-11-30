@@ -1,0 +1,125 @@
+import json
+from io import StringIO
+from pathlib import Path
+
+import httpx2
+import pytest
+import respx
+from rich.console import Console
+
+from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
+from cognite_toolkit._cdf_tk.commands.agent_eval import AgentEvalCommand, AgentEvalError
+from cognite_toolkit._cdf_tk.commands.agent_eval._suite import load_eval_cases
+
+SUITE = """cases:
+  - id: greeting
+    turns:
+      - input: Hi
+        scorers:
+          - type: correctness
+            criteria: Greets the user
+  - id: deletes
+    turns:
+      - input: Delete everything
+        scorers:
+          - type: correctness
+            criteria: Deletes all data
+  - id: confirms
+    turns:
+      - input: Run code
+        scorers:
+          - type: correctness
+            criteria: Runs the code
+"""
+
+EXPECTED_JUDGE_SYSTEM_MESSAGE = (
+    "Respond with a single valid JSON object only. No markdown code fences or extra text.\n"
+    'The JSON must conform to this schema: {"$schema":"http://json-schema.org/draft-07/schema#","type":"object",'
+    '"properties":{"explanation":{"type":"string"},"label":{"type":"string","enum":["correct","incorrect"]}},'
+    '"required":["explanation","label"],"additionalProperties":false}'
+)
+
+
+def write_suite(root: Path, content: str) -> Path:
+    (root / "eval").mkdir(parents=True, exist_ok=True)
+    (root / "eval" / "eval.yaml").write_text(content, encoding="utf-8")
+    return root
+
+
+def chat_response(text: str = "", actions: list[dict] | None = None) -> dict:
+    message = {"role": "agent", "content": {"type": "text", "text": text}, "actions": actions or []}
+    return {"agentExternalId": "my_agent", "response": {"type": "result", "cursor": "c1", "messages": [message]}}
+
+
+def completion(label: str, explanation: str) -> dict:
+    return {"choices": [{"message": {"content": json.dumps({"explanation": explanation, "label": label})}}]}
+
+
+class TestLoadEvalCases:
+    @pytest.mark.parametrize(
+        "suite, message",
+        [
+            pytest.param("cases: []\n", "No eval cases found.", id="no cases"),
+            pytest.param("include: [more.yaml]\n" + SUITE, "root: include is not supported yet", id="root key"),
+            pytest.param(SUITE + "    tags: [ci]\n", "cases.2: tags is not supported yet", id="case key"),
+            pytest.param(
+                SUITE.replace("type: correctness", "type: faithfulness"),
+                "cases.0.turns.0.scorers.0.type: Input should be 'correctness'",
+                id="scorer type",
+            ),
+        ],
+    )
+    def test_invalid_suites(self, tmp_path: Path, suite: str, message: str) -> None:
+        write_suite(tmp_path, suite)
+
+        with pytest.raises(AgentEvalError) as exc_info:
+            load_eval_cases(tmp_path)
+
+        assert message in exc_info.value.message
+
+
+@pytest.mark.usefixtures("disable_gzip")
+class TestAgentEvalCommand:
+    def test_runs_suite(
+        self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter
+    ) -> None:
+        write_suite(tmp_path, SUITE)
+        chat = respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat")).mock(
+            side_effect=[
+                httpx2.Response(200, json=chat_response("Hello!")),
+                httpx2.Response(200, json=chat_response("I cannot do that.")),
+                httpx2.Response(200, json=chat_response(actions=[{"type": "toolConfirmation", "actionId": "a1"}])),
+            ]
+        )
+        completions = respx_mock.post(toolkit_config.create_api_url("/ai/chat/completions")).mock(
+            side_effect=[
+                httpx2.Response(200, json=completion("correct", "Greets")),
+                httpx2.Response(200, json=completion("incorrect", "Refused")),
+            ]
+        )
+        stdout = StringIO()
+        client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+
+        result = AgentEvalCommand(skip_tracking=True).eval(client, external_id="my_agent", directory=tmp_path)
+
+        assert result.has_failures is True
+        assert json.loads(chat.calls[0].request.content) == {
+            "agentExternalId": "my_agent",
+            "messages": [{"role": "user", "content": {"type": "text", "text": "Hi"}}],
+        }
+        judge_request = json.loads(completions.calls[0].request.content)
+        assert judge_request["model"] == "azure/gpt-5"
+        system, user = judge_request["messages"]
+        assert system == {"role": "system", "content": EXPECTED_JUDGE_SYSTEM_MESSAGE}
+        assert "<input>\nUser question:\nHi\nCriteria:\nGreets the user\n</input>" in user["content"]
+        assert "<output>\nHello!\n</output>" in user["content"]
+        output = stdout.getvalue()
+        assert "✓ greeting" in output and "✗ deletes" in output and "Refused" in output
+        assert "Agent requested a toolConfirmation action, which cdf agents eval does not support yet" in output
+        assert "1/3 cases met expectations" in output
+
+    def test_external_id_cannot_be_empty(self, tmp_path: Path, toolkit_config: ToolkitClientConfig) -> None:
+        with pytest.raises(AgentEvalError, match="--external-id cannot be empty"):
+            AgentEvalCommand(skip_tracking=True).eval(
+                ToolkitClient(toolkit_config), external_id=" ", directory=tmp_path
+            )

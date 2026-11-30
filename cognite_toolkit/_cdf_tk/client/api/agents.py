@@ -13,6 +13,9 @@ from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI, Endpoint, 
 from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, ItemsSuccessResponse, RequestMessage, SuccessResponse
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentRequest, AgentResponse, ServicesAvailability
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import AgentChatRequest, AgentChatResponse
+
+AGENT_CHAT_API_VERSION = "20230101-alpha"
 
 
 class AgentsAPI(CDFResourceAPI[AgentResponse]):
@@ -105,6 +108,30 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             List of AgentResponse objects.
         """
         return self._list(limit=limit)
+
+    def chat_url(self) -> str:
+        """The URL of the agent chat endpoint."""
+        return self._make_url("/ai/agents/chat")
+
+    def chat(self, request: AgentChatRequest) -> AgentChatResponse:
+        """Send one chat request to an agent.
+
+        A conversation is continued by passing the ``cursor`` from the previous response.
+
+        Args:
+            request: The chat request.
+
+        Returns:
+            The agent's response.
+        """
+        message = RequestMessage(
+            endpoint_url=self.chat_url(),
+            method="POST",
+            body_content=request.dump(),
+            api_version=AGENT_CHAT_API_VERSION,
+        )
+        response = self._http_client.request_single_retries(message).get_success_or_raise(message)
+        return AgentChatResponse.model_validate_json(response.body)
 
     def service_availability(self) -> ServicesAvailability:
         """Get the availability of AI services in the CDF project.
