@@ -25,6 +25,7 @@ from cognite_toolkit._cdf_tk.constants import (
 )
 from cognite_toolkit._cdf_tk.data_classes._insights import BuildError
 from cognite_toolkit._cdf_tk.data_classes._types import AbsoluteFilePath, RelativeDirPath, RelativeFilePath
+from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import RESOURCE_BASE_IO_BY_FOLDER_NAME_INCLUDE_ALPHA, ResourceTypes
 
 
@@ -151,7 +152,7 @@ class ModuleParser:
             if relative_module_path and resource_folder:
                 if cls._is_in_code_bundle_subdirectory(yaml_file, resource_folder):
                     continue
-                if cls._is_agent_eval_file(yaml_file, resource_folder):
+                if Flags.AGENT_EVALS.is_enabled() and cls._is_agent_eval_file(yaml_file, resource_folder):
                     continue
                 if relative_module_path not in source_by_module_id:
                     source_by_module_id[relative_module_path] = ModuleDirectory(
