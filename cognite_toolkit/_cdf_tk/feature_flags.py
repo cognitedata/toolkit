@@ -134,7 +134,7 @@ class Flags(Enum):
     )
     AGENT_EVALS = FlagMetadata(
         visible=False,
-        description="Enables 'cdf agents eval' for running eval suites (eval/eval.yaml) against Atlas AI agents",
+        description="Enables 'cdf dev run agent-eval' for running eval suites (eval/eval.yaml) against Atlas AI agents",
     )
 
     def is_enabled(self) -> bool:

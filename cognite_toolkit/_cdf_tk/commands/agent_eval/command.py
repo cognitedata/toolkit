@@ -1,4 +1,4 @@
-"""`cdf agents eval`: run an eval suite against an Atlas AI agent, the same way as `cognite agents eval`."""
+"""`cdf dev run agent-eval`: run an eval suite against an Atlas AI agent, the same way as `cognite agents eval`."""
 
 from collections.abc import Callable
 from dataclasses import dataclass

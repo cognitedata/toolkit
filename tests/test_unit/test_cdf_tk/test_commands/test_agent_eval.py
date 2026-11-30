@@ -115,7 +115,7 @@ class TestAgentEvalCommand:
         assert "<output>\nHello!\n</output>" in user["content"]
         output = stdout.getvalue()
         assert "✓ greeting" in output and "✗ deletes" in output and "Refused" in output
-        assert "Agent requested a toolConfirmation action, which cdf agents eval does not support yet" in output
+        assert "Agent requested a toolConfirmation action, which agent-eval does not support yet" in output
         assert "1/3 cases met expectations" in output
 
     def test_external_id_cannot_be_empty(self, tmp_path: Path, toolkit_config: ToolkitClientConfig) -> None:

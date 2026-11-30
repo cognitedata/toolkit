@@ -112,6 +112,6 @@ def _assert_supported_keys(data: Any, path: Path) -> None:
         unsupported = [key for key in _NOT_YET_SUPPORTED_KEYS if key in level]
         if unsupported:
             raise AgentEvalError(
-                f"Invalid {path}: {location}: {', '.join(unsupported)} is not supported yet by cdf agents eval.",
+                f"Invalid {path}: {location}: {', '.join(unsupported)} is not supported yet by agent-eval.",
                 hint="Use `cognite agents eval` from @cognite/cli for this suite.",
             )

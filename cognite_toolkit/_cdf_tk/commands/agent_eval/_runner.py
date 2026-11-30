@@ -126,7 +126,7 @@ def extract_agent_output(response: AgentChatResponse) -> str:
     action = next((action.type for action in last.actions or [] if action.type), None)
     if action is not None:
         raise AgentEvalError(
-            f"Agent requested a {action} action, which cdf agents eval does not support yet",
+            f"Agent requested a {action} action, which agent-eval does not support yet",
             hint="Use `cognite agents eval` from @cognite/cli for agents with tool confirmations or user sessions.",
         )
     return message_text(last)
