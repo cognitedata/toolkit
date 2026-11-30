@@ -29,7 +29,7 @@ from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning, Insight
 from cognite_toolkit._cdf_tk.data_classes._types import RelativeDirPath
 from cognite_toolkit._cdf_tk.exceptions import ToolkitError, ToolkitValueError
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
-from cognite_toolkit._cdf_tk.resource_ios import FileMetadataIO, SearchConfigIO, SpaceIO
+from cognite_toolkit._cdf_tk.resource_ios import AgentIO, FileMetadataIO, SearchConfigIO, SpaceIO
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import ResourceIO, ResourceType
 from cognite_toolkit._cdf_tk.resource_ios._datamodel import DataModelIO, ViewIO
 from cognite_toolkit._cdf_tk.resource_ios._workflow import WorkflowIO
@@ -215,6 +215,30 @@ name: My Space
         file_by_suffix = dict((file.suffix, file) for file in files)
         assert set(file_by_suffix.keys()) == {".txt", ".yaml"}
         assert file_by_suffix[".txt"].read_text() == expected_content
+
+    def test_sidecar_yaml_file_is_not_reported_as_ignored(self, tmp_path: Path) -> None:
+        cmd = BuildV2Command()
+        org = tmp_path / "org"
+        agent_file = create_resource_file(
+            org,
+            AgentIO,
+            "externalId: my_agent\nname: My Agent\ntoolFiles:\n  - tools.yaml\n",
+        )
+        (agent_file.parent / "tools.yaml").write_text(
+            "type: askDocument\nname: Ask Document\ndescription: Ask questions about documents in CDF.\n"
+        )
+        unrelated_file = agent_file.parent / "unrelated.yaml"
+        unrelated_file.write_text("externalId: other_agent\nname: Other Agent\n")
+        parameters = BuildParameters(
+            organization_dir=org, build_dir=tmp_path / "build", user_selected_modules=[f"{MODULES}/"]
+        )
+
+        folder = cmd.build(parameters, client=None)
+
+        my_module = next(m for m in folder.built_modules if m.module_id.name == "my_module")
+        assert [ignored.filepath for ignored in my_module.ignored_files] == [unrelated_file]
+        missing_suffix = [i.source_file for i in folder.module_insights if i.code == "MISSING-FILE-SUFFIX"]
+        assert missing_suffix == [unrelated_file]
 
 
 class TestMultiConfigBuild:
