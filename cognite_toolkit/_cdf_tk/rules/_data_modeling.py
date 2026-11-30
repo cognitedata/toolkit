@@ -81,8 +81,8 @@ _UNVERIFIED_REFERENCED_PROPERTY = RuleDefinition(
     severity="Warning",
     context="Build",
     reported_when=(
-        "A view maps a container property, or a reverse direct relation goes through a direct relation, "
-        "that isn't in your modules, and the Toolkit has no CDF credentials to check CDF."
+        "A view references a container property or a direct relation that isn't in your modules, "
+        "and the Cognite Toolkit didn't check CDF."
     ),
 )
 _MISSING_REFERENCED_PROPERTY = RuleDefinition(

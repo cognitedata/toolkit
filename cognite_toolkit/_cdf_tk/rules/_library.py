@@ -71,7 +71,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("Sequence row",),
         severity="Warning",
         context="Build",
-        reported_when="The `SequenceRow` resource type is deprecated in the Toolkit.",
+        reported_when="The `SequenceRow` resource type is deprecated in the Cognite Toolkit.",
     ),
     RuleDefinition(
         code="DUPLICATED-IDENTIFIER",
@@ -86,7 +86,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("Group",),
         severity="Warning",
         context="Deploy",
-        reported_when="Several groups in CDF share a name. The Toolkit deletes all of them.",
+        reported_when="Several groups in CDF share a name. The Cognite Toolkit deletes all of them.",
     ),
     RuleDefinition(
         code="DUPLICATED-IDENTIFIER",
@@ -136,7 +136,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("Data model",),
         severity="Warning",
         context="Deploy",
-        reported_when="The description is longer than the limit, and the Toolkit truncates it.",
+        reported_when="The description is longer than the limit, and the Cognite Toolkit truncates it.",
     ),
     RuleDefinition(
         code="FAILED-REQUEST",
@@ -150,7 +150,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("Transformation",),
         severity="Warning",
         context="Deploy",
-        reported_when="Creating a batch of transformations failed with a nonce binding error. The Toolkit retries them one by one.",
+        reported_when="Creating a batch of transformations failed with a nonce binding error. The Cognite Toolkit retries them one by one.",
     ),
     RuleDefinition(
         code="FAILING-JOB",
@@ -178,7 +178,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("All",),
         severity="Error",
         context="Build",
-        reported_when="The YAML file is empty, or the Toolkit can't parse it.",
+        reported_when="The YAML file is empty, or the Cognite Toolkit can't parse it.",
     ),
     RuleDefinition(
         code="INVALID-FILE-CONTENT",
@@ -248,7 +248,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("Catalog data set", "Data model spreadsheet"),
         severity="Error",
         context="Build",
-        reported_when="The Toolkit can't convert or parse a value.",
+        reported_when="The Cognite Toolkit can't convert or parse a value.",
     ),
     RuleDefinition(
         code="INVALID-VALUE",
@@ -262,7 +262,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("Config file",),
         severity="Error",
         context="Build",
-        reported_when="A variable path does not match the modules folder structure.",
+        reported_when="A variable path doesn't match the folder structure in the modules directory.",
     ),
     RuleDefinition(
         code="INVALID-VARIABLE-TYPE",
@@ -276,21 +276,21 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("All",),
         severity="Warning",
         context="Build",
-        reported_when="The filename has no resource-type suffix, so the file is skipped.",
+        reported_when="The filename has no resource-type suffix, so the Cognite Toolkit skips the file.",
     ),
     RuleDefinition(
         code="MISSING-READ-ACCESS",
         resource_types=("Function",),
         severity="Error",
         context="Build with CDF",
-        reported_when="The Toolkit can't read the function limits, because it lacks Functions READ access.",
+        reported_when="The Cognite Toolkit can't read the function limits, because it lacks Functions READ access.",
     ),
     RuleDefinition(
         code="MISSING-READ-ACCESS",
         resource_types=("All",),
         severity="Skipped",
         context="Deploy",
-        reported_when="The Toolkit can't compare the resources with CDF, so it skips them.",
+        reported_when="The Cognite Toolkit can't compare the resources with CDF, so it skips them.",
     ),
     RuleDefinition(
         code="MISSING-REFERENCED-DIRECTORY",
@@ -403,7 +403,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("All",),
         severity="Skipped",
         context="Deploy",
-        reported_when="The resource has data, so it is not deleted or updated.",
+        reported_when="The resource contains data, so cdf deploy and cdf clean don't delete or update it.",
     ),
     RuleDefinition(
         code="REDUNDANT-PROPERTY",
@@ -418,35 +418,38 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("Function schedule",),
         severity="Warning",
         context="Deploy",
-        reported_when="The schedule sets `functionId`, which the Toolkit ignores.",
+        reported_when="The schedule sets `functionId`, which the Cognite Toolkit ignores.",
     ),
     RuleDefinition(
         code="UNGOVERNED-RESOURCE",
         resource_types=("All",),
         severity="Recommendation",
         context="Build",
-        reported_when="The resource is not assigned to a data set or a space.",
+        reported_when="The resource isn't assigned to a data set, or to a space for resources that support spaces.",
     ),
     RuleDefinition(
         code="UNREADABLE-FILE",
         resource_types=("All",),
         severity="Error",
         context="Build",
-        reported_when="The file or its identifier cannot be read.",
+        reported_when="The Cognite Toolkit can't read the file, or can't read the identifier of a resource in the file.",
     ),
     RuleDefinition(
         code="UNRECOGNIZED-FIELD",
         resource_types=("All",),
         severity="Warning",
         context="Build",
-        reported_when="A field is not part of the schema.",
+        reported_when="A field isn't part of the resource schema. The Cognite Toolkit deploys the field unchanged.",
     ),
     RuleDefinition(
         code="UNRECOGNIZED-VALUE",
         resource_types=("All", "Group"),
         severity="Warning",
         context="Build",
-        reported_when="A value or capability name is not a known option.",
+        reported_when=(
+            "A value isn't a known option, for example, an unknown capability name in a group. "
+            "The Cognite Toolkit deploys the value unchanged."
+        ),
     ),
     RuleDefinition(
         code="UNRESOLVED-VARIABLE",
@@ -460,7 +463,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("Hosted extractor source",),
         severity="Warning",
         context="Deploy",
-        reported_when="The Toolkit does not create MQTT broker sources.",
+        reported_when="The Cognite Toolkit doesn't create MQTT broker sources.",
     ),
     RuleDefinition(
         code="UNSUPPORTED-RESOURCE-REMOVAL",
@@ -474,7 +477,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         resource_types=("Group",),
         severity="Warning",
         context="Deploy",
-        reported_when="The group is used by the current service principal, so the Toolkit doesn't delete it.",
+        reported_when="The group is used by the current service account, so the Cognite Toolkit doesn't delete it.",
     ),
     RuleDefinition(
         code="UNSUPPORTED-RESOURCE-REMOVAL",
@@ -502,21 +505,24 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         ),
         severity="Recommendation",
         context="Check",
-        reported_when="The resource is older than the minimum age and is not used.",
+        reported_when="The resource is older than the minimum age and isn't used.",
     ),
     RuleDefinition(
         code="UNVERIFIED-CREDENTIALS",
         resource_types=("External data source",),
         severity="Warning",
         context="Deploy",
-        reported_when="The Toolkit cannot compare credentials, so it recreates the resource on every deploy.",
+        reported_when=(
+            "The Cognite Toolkit can't compare the credentials with CDF, "
+            "so it treats the source as changed and recreates it on every deployment."
+        ),
     ),
     RuleDefinition(
         code="UNVERIFIED-REFERENCED-RESOURCE",
         resource_types=("All",),
         severity="Warning",
         context="Build",
-        reported_when="The Toolkit has no CDF credentials, so it didn't check CDF.",
+        reported_when="The Cognite Toolkit has no CDF credentials, so it didn't check CDF.",
     ),
     RuleDefinition(
         code="UNVERIFIED-REFERENCED-RESOURCE",
@@ -529,7 +535,7 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
 
 
 def get_rules_library() -> list[RuleDefinition]:
-    """All rules reported by the Toolkit, in the order they are listed in the rules library documentation."""
+    """All rules reported by the Cognite Toolkit, in the order they are listed in the rules library documentation."""
     contexts: tuple[RuleContext, ...] = get_args(RuleContext)
     severities: tuple[RuleSeverity, ...] = get_args(RuleSeverity)
     rules = [rule for rule_set in get_global_rules_registry() for rule in rule_set.RULES]
