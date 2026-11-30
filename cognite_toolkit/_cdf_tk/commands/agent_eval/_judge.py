@@ -112,7 +112,7 @@ def evaluate_scorer(case: EvalCase, turn_index: int, scorer: Scorer, run: CaseRu
     turn = run.turns[turn_index]
     if isinstance(scorer, CorrectnessScorer):
         variables = {
-            "input": f"User question:\n{turn.input}\nCriteria:\n{scorer.criteria}",
+            "input": f"User question:\n{turn.input}\n\nCriteria:\n{scorer.criteria}",
             "output": turn.output,
         }
         return _run_judge(judge, case.id, turn_index, scorer.type, variables)

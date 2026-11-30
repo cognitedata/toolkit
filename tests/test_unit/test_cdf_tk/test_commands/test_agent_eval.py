@@ -111,7 +111,7 @@ class TestAgentEvalCommand:
         assert judge_request["model"] == "azure/gpt-5"
         system, user = judge_request["messages"]
         assert system == {"role": "system", "content": EXPECTED_JUDGE_SYSTEM_MESSAGE}
-        assert "<input>\nUser question:\nHi\nCriteria:\nGreets the user\n</input>" in user["content"]
+        assert "<input>\nUser question:\nHi\n\nCriteria:\nGreets the user\n</input>" in user["content"]
         assert "<output>\nHello!\n</output>" in user["content"]
         output = stdout.getvalue()
         assert "✓ greeting" in output and "✗ deletes" in output and "Refused" in output
