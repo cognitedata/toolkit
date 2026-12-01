@@ -25,7 +25,6 @@ from cognite_toolkit._cdf_tk.utils import (
     load_yaml_inject_variables,
     read_yaml_content,
     safe_read,
-    sanitize_filename,
     stringify_value_by_key_in_yaml,
 )
 from cognite_toolkit._cdf_tk.utils.file import yaml_safe_dump
@@ -65,10 +64,6 @@ class IntegrationsIO(ResourceIO[ExternalId, IntegrationRequest, IntegrationRespo
     @classmethod
     def dump_id(cls, id: ExternalId) -> dict[str, Any]:
         return id.dump()
-
-    @classmethod
-    def as_filename(cls, id: ExternalId) -> str:
-        return sanitize_filename(id.external_id)
 
     @classmethod
     def get_minimum_scope(cls, items: Sequence[IntegrationRequest]) -> ScopeDefinition:
@@ -151,10 +146,6 @@ class IntegrationConfigsIO(
         return id.dump()
 
     @classmethod
-    def as_filename(cls, id: ExternalId) -> str:
-        return sanitize_filename(id.external_id)
-
-    @classmethod
     def get_minimum_scope(cls, items: Sequence[IntegrationConfigRequest]) -> ScopeDefinition:
         return AllScope()
 
@@ -177,10 +168,8 @@ class IntegrationConfigsIO(
     ) -> list[dict[str, Any]]:
         # Environment variable keys inside config are preserved for the extractor to resolve.
         raw_str = self.safe_read(filepath)
-        original = load_yaml_inject_variables(raw_str, {}, validate=False, original_filepath=filepath)
-        replaced = load_yaml_inject_variables(
-            raw_str, environment_variables or {}, validate=False, original_filepath=filepath
-        )
+        original, _ = load_yaml_inject_variables(raw_str, {}, original_filepath=filepath)
+        replaced, _ = load_yaml_inject_variables(raw_str, environment_variables or {}, original_filepath=filepath)
         if isinstance(original, dict) and isinstance(replaced, dict):
             if "config" in original:
                 replaced["config"] = original.get("config")

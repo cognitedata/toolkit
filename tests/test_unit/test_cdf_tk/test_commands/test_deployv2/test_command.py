@@ -11,6 +11,7 @@ import httpx2
 import pytest
 import respx
 from rich.console import Console
+from rich.progress import Progress
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
 from cognite_toolkit._cdf_tk.client._resource_base import Identifier
@@ -62,10 +63,11 @@ from cognite_toolkit._cdf_tk.commands.deploy_v2.command import (
     Skipped,
 )
 from cognite_toolkit._cdf_tk.constants import DRY_RUN_ID, URL
-from cognite_toolkit._cdf_tk.data_classes._insights import BuildError, InsightList
+from cognite_toolkit._cdf_tk.data_classes._insights import BuildError, DeployWarning, InsightList
 from cognite_toolkit._cdf_tk.exceptions import (
     AuthorizationError,
     ResourceCreationError,
+    SandboxUnavailableError,
     ToolkitNotADirectoryError,
     ToolkitValidationError,
     ToolkitValueError,
@@ -88,7 +90,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     TimeSeriesIO,
     WorkflowTriggerIO,
 )
-from cognite_toolkit._cdf_tk.tk_warnings import EnvironmentVariableMissingWarning, LowSeverityWarning
+from cognite_toolkit._cdf_tk.tk_warnings import EnvironmentVariableMissingWarning
 from tests.test_unit.approval_client import ApprovalToolkitClient
 
 
@@ -457,9 +459,11 @@ class TestApplyPlan:
                             is_missing_write_acl=False,
                             created_ids=[FunctionScheduleId(function_external_id="my_function", name="my schedule")],
                             warnings=[
-                                LowSeverityWarning(
-                                    "FunctionId will be ignored in the schedule "
-                                    "FunctionScheduleId(function_external_id='my_function', name='my schedule')"
+                                DeployWarning(
+                                    code="REDUNDANT-PROPERTY",
+                                    message="FunctionId will be ignored in the schedule "
+                                    "FunctionScheduleId(function_external_id='my_function', name='my schedule')",
+                                    source_file=Path("functions/my.Schedule.yaml"),
                                 )
                             ],
                         )
@@ -607,14 +611,14 @@ class TestApplyPlan:
             path.write_text(content)
 
         plan = [DeploymentStep(case.crud_cls, [tmp_path / p for p in case.yaml_files])]
-
+        progress = MagicMock(spec=Progress)
         with monkeypatch_toolkit_client() as client:
             self._set_up_mock_client(case, client)
 
             actual: Sequence[DeploymentResult] | type[Exception]
             error_message = ""
             try:
-                actual = DeployV2Command.apply_plan(client, plan, case.options)
+                actual = DeployV2Command.apply_plan(client, plan, case.options, progress)
             except Exception as e:
                 actual = type(e)
                 error_message = str(e)
@@ -632,6 +636,16 @@ class TestApplyPlan:
                 skipped.source_file = skipped.source_file.relative_to(tmp_path)
                 for full_path, rel_path in to_replace.items():
                     skipped.reason = skipped.reason.replace(full_path, rel_path)
+            # Warnings resolve relative source files against the working directory, so the expected
+            # warnings do as well.
+            item.warnings = [
+                warning.model_copy(
+                    update={"source_file": warning.source_file.relative_to(tmp_path.resolve()).resolve()}
+                )
+                if warning.source_file
+                else warning
+                for warning in item.warnings
+            ]
 
     def _set_up_mock_client(self, case: ApplyPlanTestCase, client: ToolkitClientMock):
         if case.acls_missing:
@@ -986,6 +1000,21 @@ class TestDryRunDataSetPlaceholders:
         assert is_missing_write is False
         assert is_write_acl_unknown is True
 
+    @pytest.mark.parametrize("is_dry_run", [True, False])
+    def test_validate_access_sandbox_continues(self, is_dry_run: bool) -> None:
+        client = MagicMock()
+        client.token.verify_acls.side_effect = SandboxUnavailableError("Not available in sandbox")
+        loader = AssetIO(client)
+        resource = AssetRequest(name="my_asset", external_id="my_asset")
+
+        is_missing_read, is_missing_write, is_write_acl_unknown = DeployV2Command.validate_access(
+            loader, [resource], is_dry_run=is_dry_run
+        )
+
+        assert is_missing_read is False
+        assert is_missing_write is False
+        assert is_write_acl_unknown is is_dry_run
+
     @pytest.mark.parametrize(
         "resources, expected_checked_acls",
         [
@@ -1068,9 +1097,11 @@ class TestDeployAccessControlErrors:
             json={"subject": "test", "projects": [], "capabilities": []}
         )
         client = ToolkitClient(config=toolkit_config)
-
+        progress = MagicMock(spec=Progress)
         with pytest.raises(AuthorizationError) as exc_info:
-            DeployV2Command.apply_plan(client, [DeploymentStep(SpaceIO, [yaml_file])], DeployOptions(dry_run=False))
+            DeployV2Command.apply_plan(
+                client, [DeploymentStep(SpaceIO, [yaml_file])], DeployOptions(dry_run=False), progress
+            )
 
         required = DataModelsAcl(actions=["READ", "WRITE"], scope=SpaceIDScope(space_ids=["my_space"]))
         assert str(exc_info.value) == (
@@ -1113,9 +1144,11 @@ class TestDeployAccessControlErrors:
         )
         client = ToolkitClient(config=toolkit_config)
 
+        progress = MagicMock(spec=Progress)
+
         with pytest.raises(AuthorizationError) as exc_info:
             DeployV2Command.apply_plan(
-                client, [DeploymentStep(TimeSeriesIO, [yaml_file])], DeployOptions(dry_run=False)
+                client, [DeploymentStep(TimeSeriesIO, [yaml_file])], DeployOptions(dry_run=False), progress
             )
 
         missing_owner = DataSetsAcl(actions=["OWNER"], scope=IDScope(ids=[data_set_id]))

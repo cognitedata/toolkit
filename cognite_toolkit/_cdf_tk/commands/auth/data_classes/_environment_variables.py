@@ -12,12 +12,14 @@ from cognite.client.credentials import (
 from rich.console import Console
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
+from cognite_toolkit._cdf_tk.client.config import parse_cdf_cluster
 from cognite_toolkit._cdf_tk.client.http_client._credential_provider import NoCredentials
 from cognite_toolkit._cdf_tk.commands.auth.oidc import refresh_session_tokens
 from cognite_toolkit._cdf_tk.commands.auth.session_store import StoredSession
 from cognite_toolkit._cdf_tk.constants import DEFAULT_CLIENT_TIMEOUT, TOOLKIT_CLIENT_ENTRA_ID
 from cognite_toolkit._cdf_tk.exceptions import AuthenticationError, ToolkitKeyError, ToolkitMissingValueError
-from cognite_toolkit._cdf_tk.utils import humanize_collection
+from cognite_toolkit._cdf_tk.tk_warnings import MediumSeverityWarning
+from cognite_toolkit._cdf_tk.utils import humanize_collection, is_cognite_sandbox
 
 from ._constants import CLIENT_NAME, PROVIDERS, parse_login_flow
 from ._env_options import ALL_CASES, EnvOptions, all_providers
@@ -26,8 +28,8 @@ from ._types import LoginFlow, Provider
 
 @dataclass
 class EnvironmentVariables:
-    CDF_CLUSTER: str = field(metadata=EnvOptions("CDF cluster", "westeurope-1"))
     CDF_PROJECT: str = field(metadata=EnvOptions("CDF project", "publicdata"))
+    CDF_CLUSTER: str | None = field(default=None, metadata=EnvOptions("CDF cluster", "westeurope-1"))
     PROVIDER: Provider = field(default="entra_id", metadata=EnvOptions("Provider", "entra_id"))
     LOGIN_FLOW: LoginFlow = field(default="client_credentials", metadata=EnvOptions("Login flow", "client_credentials"))
     CDF_URL: str | None = field(
@@ -129,6 +131,8 @@ class EnvironmentVariables:
     _client: ToolkitClient | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
+        if is_cognite_sandbox():
+            self.LOGIN_FLOW = "no_auth"
         try:
             self.LOGIN_FLOW = parse_login_flow(self.LOGIN_FLOW)
         except ValueError as exc:
@@ -173,9 +177,26 @@ class EnvironmentVariables:
             "IDP_TOKEN_URL",
         )
 
+    def attempt_to_get_cdf_cluster(self) -> str | None:
+        if self.CDF_CLUSTER:
+            return self.CDF_CLUSTER
+        if self.CDF_URL:
+            return parse_cdf_cluster(self.CDF_URL)
+        return None
+
+    @property
+    def cdf_cluster(self) -> str:
+        if cluster := self.attempt_to_get_cdf_cluster():
+            return cluster
+        raise ToolkitMissingValueError(
+            "CDF_CLUSTER is missing. Please provide it or a CDF_URL of the form "
+            "https://<cluster>.cognitedata.com in the environment variables.",
+            "CDF_CLUSTER",
+        )
+
     @property
     def cdf_url(self) -> str:
-        return self.CDF_URL or f"https://{self.CDF_CLUSTER}.cognitedata.com"
+        return self.CDF_URL or f"https://{self.cdf_cluster}.cognitedata.com"
 
     @property
     def idp_audience(self) -> str:
@@ -184,7 +205,7 @@ class EnvironmentVariables:
         if self.PROVIDER == "auth0":
             return f"https://{self.CDF_PROJECT}.fusion.cognite.com/{self.CDF_PROJECT}"
         else:
-            return f"https://{self.CDF_CLUSTER}.cognitedata.com"
+            return f"https://{self.cdf_cluster}.cognitedata.com"
 
     @property
     def idp_scopes(self) -> list[str]:
@@ -192,7 +213,7 @@ class EnvironmentVariables:
             return self.IDP_SCOPES.split(",")
         if self.PROVIDER == "auth0":
             return ["IDENTITY", "user_impersonation"]
-        return [f"https://{self.CDF_CLUSTER}.cognitedata.com/.default"]
+        return [f"https://{self.cdf_cluster}.cognitedata.com/.default"]
 
     @property
     def idp_authority_url(self) -> str:
@@ -214,8 +235,15 @@ class EnvironmentVariables:
 
     @classmethod
     def create_from_environment(cls) -> "EnvironmentVariables":
-        if missing := [key for key in ["CDF_CLUSTER", "CDF_PROJECT"] if key not in os.environ]:
+        missing = [] if "CDF_CLUSTER" in os.environ or "CDF_URL" in os.environ else ["CDF_CLUSTER or CDF_URL"]
+        if "CDF_PROJECT" not in os.environ:
+            missing.append("CDF_PROJECT")
+        if missing:
             raise ToolkitMissingValueError(f"Missing environment variables: {humanize_collection(missing)}")
+        if is_cognite_sandbox() and os.environ.get("LOGIN_FLOW", "no_auth") != "no_auth":
+            MediumSeverityWarning(
+                "COGNITE_SANDBOX is set: ignoring LOGIN_FLOW and credentials, using no authentication."
+            ).print_warning()
         args: dict[str, Any] = {
             field_.name: field_.type(os.environ[field_.name]) if field_.type is int else os.environ[field_.name]
             for field_ in cls._fields()
@@ -282,12 +310,12 @@ class EnvironmentVariables:
             return OAuthDeviceCode.default_for_azure_ad(
                 tenant_id=self.IDP_TENANT_ID,
                 client_id=TOOLKIT_CLIENT_ENTRA_ID,
-                cdf_cluster=self.CDF_CLUSTER,
+                cdf_cluster=self.cdf_cluster,
                 clear_cache=False,
             )
         return OAuthDeviceCode(
             authority_url=self.IDP_AUTHORITY_URL,
-            cdf_cluster=self.CDF_CLUSTER,
+            cdf_cluster=self.cdf_cluster,
             oauth_discovery_url=self.IDP_DISCOVERY_URL,
             client_id=self._require_str(self.IDP_CLIENT_ID, "IDP_CLIENT_ID"),
             audience=self.idp_audience,
@@ -328,6 +356,7 @@ class EnvironmentVariables:
             credentials=self.get_credentials(),
             base_url=self.cdf_url,
             is_strict_validation=is_strict_validation,
+            is_sandbox=is_cognite_sandbox(),
             timeout=self.CDF_CLIENT_TIMEOUT,
         )
 
@@ -369,7 +398,9 @@ class EnvironmentVariables:
     def as_string(self) -> str:
         env_lines: list[str] = [f"CDF_URL={self.cdf_url}"]
         body = "\n".join(env_lines)
-        return f"CDF Project {self.CDF_PROJECT!r} in cluster {self.CDF_CLUSTER!r}:\n{body}"
+        if cluster := self.attempt_to_get_cdf_cluster():
+            return f"CDF Project {self.CDF_PROJECT!r} in cluster {cluster!r}:\n{body}"
+        return f"CDF Project {self.CDF_PROJECT!r}:\n{body}"
 
     def get_missing_vars(self) -> set[str]:
         provider, flow = self.PROVIDER, self.LOGIN_FLOW
@@ -419,25 +450,14 @@ class EnvironmentVariables:
         return values
 
     def create_dotenv_file(self) -> str:
+        lines = ["# .env file generated by cognite-toolkit"]
+        if cluster := self.attempt_to_get_cdf_cluster():
+            lines.append(f"CDF_CLUSTER={cluster}")
+        lines.append(f"CDF_PROJECT={self.CDF_PROJECT}")
         if self.LOGIN_FLOW == "session":
-            return (
-                "\n".join(
-                    [
-                        "# .env file generated by cognite-toolkit",
-                        f"CDF_CLUSTER={self.CDF_CLUSTER}",
-                        f"CDF_PROJECT={self.CDF_PROJECT}",
-                        f"PROVIDER={self.PROVIDER}",
-                        f"LOGIN_FLOW={self.LOGIN_FLOW}",
-                    ]
-                )
-                + "\n"
-            )
+            lines += [f"PROVIDER={self.PROVIDER}", f"LOGIN_FLOW={self.LOGIN_FLOW}"]
+            return "\n".join(lines) + "\n"
 
-        lines = [
-            "# .env file generated by cognite-toolkit",
-            f"CDF_CLUSTER={self.CDF_CLUSTER}",
-            f"CDF_PROJECT={self.CDF_PROJECT}",
-        ]
         if self.LOGIN_FLOW != "token":
             lines += [
                 f"PROVIDER={self.PROVIDER}",
