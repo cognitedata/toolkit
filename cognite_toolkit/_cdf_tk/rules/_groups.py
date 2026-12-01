@@ -23,14 +23,13 @@ from cognite_toolkit._cdf_tk.client.resource_classes.group import (
     VisionModelAcl,
 )
 from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildWarning,
     Insight,
     InternalValidatorException,
-    Recommendation,
 )
 from cognite_toolkit._cdf_tk.exceptions import ToolkitWrongResourceError
 from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import GroupAllScopedIO, GroupIO, GroupResourceScopedIO
+from cognite_toolkit._cdf_tk.rule_registry import RecommendationRule, WarningRule
 from cognite_toolkit._cdf_tk.rules._base import (
     ResourceRef,
     RuleSetStatus,
@@ -41,6 +40,21 @@ from cognite_toolkit._cdf_tk.rules._base import (
 )
 
 DEPRECATED_FEATURES_URL = "https://docs.cognite.com/cdf/deprecated"
+
+_DEPRECATED_ACL_DATA_MODELING_ONLY = WarningRule(
+    code="DEPRECATED-FEATURE",
+    resource_types=("Group",),
+    context="Build with CDF",
+    alpha=True,
+    reported_when="The group grants an ACL for a deprecated API, and the project is `DATA_MODELING_ONLY`.",
+)
+_DEPRECATED_ACL_HYBRID = RecommendationRule(
+    code="DEPRECATED-FEATURE",
+    resource_types=("Group",),
+    context="Build with CDF",
+    alpha=True,
+    reported_when="The group grants an ACL for a deprecated API, and the project is hybrid.",
+)
 
 # The deprecated or retired API each ACL gives access to, see DEPRECATED_FEATURES_URL.
 DEPRECATED_API_BY_ACL: dict[type[Acl], str] = {
@@ -161,22 +175,18 @@ class GroupRuleSet(ToolkitRuleSet):
             f"Group '{usage.group_name}' has {usage.acl_name!r}, which gives access to the deprecated {usage.api}."
         )
         if status == "DATA_MODELING_ONLY":
-            insight: Insight = BuildWarning(
-                code="DEPRECATED-FEATURE",
+            insight: Insight = _DEPRECATED_ACL_DATA_MODELING_ONLY.create(
                 message=f"{message} This project is DATA_MODELING_ONLY, so it should not use deprecated resources.",
                 fix=f"Remove {usage.acl_name!r} from the group. See {DEPRECATED_FEATURES_URL} for the replacement.",
                 source_file=usage.source,
-                alpha=Flags.ALPHA_RULES.is_enabled(),
             )
         else:
-            insight = Recommendation(
-                code="DEPRECATED-FEATURE",
+            insight = _DEPRECATED_ACL_HYBRID.create(
                 message=message,
                 fix=(
                     f"Plan to move away from the {usage.api} and remove {usage.acl_name!r} from the group. "
                     f"See {DEPRECATED_FEATURES_URL} for the replacement and retirement date."
                 ),
                 source_file=usage.source,
-                alpha=Flags.ALPHA_RULES.is_enabled(),
             )
         return with_position(insight, keys=[usage.acl_name], key_occurrence=usage.occurrence)

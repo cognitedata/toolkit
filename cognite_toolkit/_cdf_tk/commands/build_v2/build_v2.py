@@ -87,6 +87,7 @@ from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
     ResourceType,
     SuccessExtra,
 )
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, WarningRule
 from cognite_toolkit._cdf_tk.ui import AuraColor, ToolkitPanel, ToolkitPanelSection, ToolkitTable, hanging_indent
 from cognite_toolkit._cdf_tk.utils import (
     calculate_directory_hash,
@@ -107,6 +108,9 @@ from cognite_toolkit._cdf_tk.utils.file import (
 from cognite_toolkit._cdf_tk.utils.git_helpers import Git
 from cognite_toolkit._cdf_tk.utils.hashing import calculate_hash_multi_file
 from cognite_toolkit._cdf_tk.validation import (
+    INVALID_FIELD,
+    UNRECOGNIZED_FIELD,
+    UNRECOGNIZED_VALUE,
     ValidationMessage,
     humanize_validation_error,
     humanize_validation_error_categorized,
@@ -118,6 +122,35 @@ SelectionSource = Literal["cli-arg", "config", "interactive"]
 # Precompiled once at import time so it isn't recompiled/looked up per file when
 # scanning 100s of resource files. Matches e.g. "# rules: ignore[UNGOVERNED-RESOURCE, INVALID-REFERENCED-RESOURCE]".
 _IGNORE_RULE_PATTERN = re.compile(r"#\s*rules?\s*:\s*ignore\s*\[([^\]]*)\]")
+
+
+_MISSING_FILE_SUFFIX = WarningRule(
+    code="MISSING-FILE-SUFFIX",
+    resource_types=("All",),
+    context="Build",
+    reported_when="The filename has no resource-type suffix, so the Cognite Toolkit skips the file.",
+)
+_INVALID_FILE_SUFFIX = ErrorRule(
+    code="INVALID-FILE-SUFFIX",
+    resource_types=("All",),
+    context="Build",
+    reported_when="The resource type in the filename is unknown for the folder.",
+)
+_UNREADABLE_FILE = ErrorRule(
+    code="UNREADABLE-FILE",
+    resource_types=("All",),
+    context="Build",
+    reported_when="The Cognite Toolkit can't read the file, or can't read the identifier of a resource in the file.",
+)
+_INVALID_FILE_CONTENT = ErrorRule(
+    code="INVALID-FILE-CONTENT",
+    resource_types=("All",),
+    context="Build",
+    reported_when="The YAML file is empty, or the Cognite Toolkit can't parse it.",
+)
+_VALIDATION_WARNING_RULES: dict[str, WarningRule] = {
+    rule.code: rule for rule in (UNRECOGNIZED_FIELD, UNRECOGNIZED_VALUE)
+}
 
 
 class BuildV2Command(ToolkitCommand):
@@ -1214,7 +1247,7 @@ class BuildV2Command(ToolkitCommand):
             return (
                 IgnoredFile(
                     filepath=resource_file,
-                    code="MISSING-FILE-SUFFIX",
+                    code=_MISSING_FILE_SUFFIX.code,
                     reason=f"Resource file {resource_file.name!r} is ignored because it does not have a suffix to indicate the resource type.",
                     fix=f"Rename it with the resource type: {resource_file.stem}.<ResourceType>{resource_file.suffix}.",
                 ),
@@ -1228,7 +1261,7 @@ class BuildV2Command(ToolkitCommand):
                 None,
                 FailedReadYAMLFile(
                     source_path=resource_file,
-                    code="INVALID-FILE-SUFFIX",
+                    code=_INVALID_FILE_SUFFIX.code,
                     error=f"Resource file {resource_file.name!r} has unknown resource type '{resource_type}' for folder '{resource_folder}'",
                 ),
                 None,
@@ -1251,7 +1284,7 @@ class BuildV2Command(ToolkitCommand):
             return FailedReadYAMLFile(
                 source_path=resource_file,
                 error=f"Failed to read resource file: {read_error!s}",
-                code="UNREADABLE-FILE",
+                code=_UNREADABLE_FILE.code,
             )
         # Ignore rules in file?
         rules_ignore = self._get_ignore_rule_codes(content)
@@ -1270,7 +1303,7 @@ class BuildV2Command(ToolkitCommand):
         elif parsed_yaml is None:
             return FailedReadYAMLFile(
                 source_path=resource_file,
-                code="INVALID-FILE-CONTENT",
+                code=_INVALID_FILE_CONTENT.code,
                 error="The YAML file is empty. Please add content to the file or remove it if it is not needed.",
                 unresolved_variables=unresolved_variables,
             )
@@ -1308,7 +1341,7 @@ class BuildV2Command(ToolkitCommand):
             position = yaml_error_position(yaml_error)
             return FailedReadYAMLFile(
                 source_path=resource_file,
-                code="INVALID-FILE-CONTENT",
+                code=_INVALID_FILE_CONTENT.code,
                 error=error,
                 unresolved_variables=unresolved_variables,
                 line=position.line if position else None,
@@ -1339,7 +1372,7 @@ class BuildV2Command(ToolkitCommand):
             except KeyError:
                 return FailedReadYAMLFile(
                     source_path=result.source_path,
-                    code="UNREADABLE-FILE",
+                    code=_UNREADABLE_FILE.code,
                     error=f"Failed to get identifier for resource file '{resource_file.name!r}' after validation error: {errors!s}",
                 )
         else:
@@ -1393,7 +1426,7 @@ class BuildV2Command(ToolkitCommand):
                 except KeyError:
                     return FailedReadYAMLFile(
                         source_path=result.source_path,
-                        code="UNREADABLE-FILE",
+                        code=_UNREADABLE_FILE.code,
                         error=f"Failed to get identifier for resource in file '{resource_file.name!r}' after validation error.",
                     )
             else:
@@ -1489,8 +1522,7 @@ class BuildV2Command(ToolkitCommand):
         syntax_error = None
         if errors:
             line, column = self._single_position(errors, positions)
-            syntax_error = BuildError(
-                code="INVALID-FIELD",
+            syntax_error = INVALID_FIELD.create(
                 message="\n".join(item.message for item in errors),
                 fix="Compare the YAML with reference documentation and make sure it is valid.",
                 source_file=resource_file,
@@ -1502,8 +1534,7 @@ class BuildV2Command(ToolkitCommand):
         for warning in warnings:
             line, column = self._single_position([warning], positions)
             syntax_warnings.append(
-                BuildWarning(
-                    code=warning.code,
+                _VALIDATION_WARNING_RULES[warning.code].create(
                     message=warning.message,
                     source_file=resource_file,
                     line=line,

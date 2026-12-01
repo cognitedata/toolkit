@@ -7,37 +7,20 @@ from tests.constants import REPO_ROOT
 CDF_TK_PATH = REPO_ROOT / "cognite_toolkit" / "_cdf_tk"
 _INSIGHT_CLASSES = frozenset({"BuildError", "BuildWarning", "DeployWarning", "Recommendation"})
 
-# Known direct constructions, per file relative to cognite_toolkit/_cdf_tk. Only decrease these counts:
-# migrate the call sites to RuleDefinition.create and lower (or remove) the entry.
+# The rule definitions create the insights.
+_RULE_REGISTRY_FILE = "rule_registry.py"
+# Known direct constructions, per file relative to cognite_toolkit/_cdf_tk. Only decrease these counts.
+# _build.py passes on the codes of failed reads, which are reported by rules defined elsewhere.
 _KNOWN_DIRECT_INSIGHTS: dict[str, int] = {
-    "commands/build_v2/_module_parser.py": 2,
-    "commands/build_v2/build_v2.py": 2,
-    "commands/build_v2/data_classes/_build.py": 4,
-    "resource_ios/_base_ios.py": 1,
-    "resource_ios/_data_organization.py": 1,
-    "resource_ios/_neat/_reader.py": 2,
-    "rules/_agents.py": 4,
-    "rules/_classic.py": 1,
-    "rules/_dependencies.py": 2,
-    "rules/_duplicates.py": 1,
-    "rules/_failing_jobs.py": 1,
-    "rules/_functions.py": 6,
-    "rules/_groups.py": 2,
-    "rules/_infield.py": 3,
-    "rules/_streams.py": 1,
-    "rules/_unused.py": 1,
-    "yaml_classes/base.py": 1,
-    "yaml_classes/containers.py": 4,
-    "yaml_classes/groups.py": 2,
-    "yaml_classes/sequence.py": 1,
-    "yaml_classes/streams.py": 1,
-    "yaml_classes/views.py": 2,
+    "commands/build_v2/data_classes/_build.py": 3,
 }
 
 
 def _count_direct_insights() -> Counter[str]:
     counts: Counter[str] = Counter()
     for py_file in CDF_TK_PATH.rglob("*.py"):
+        if py_file.relative_to(CDF_TK_PATH).as_posix() == _RULE_REGISTRY_FILE:
+            continue
         for node in ast.walk(ast.parse(py_file.read_text(encoding="utf-8"))):
             if not isinstance(node, ast.Call):
                 continue
