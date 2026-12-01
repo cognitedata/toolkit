@@ -86,7 +86,8 @@ class RuleDefinition(BaseModel, frozen=True):
     alpha: bool = False
 
     def model_post_init(self, context: Any, /) -> None:
-        _RULE_REGISTRY.append(self)
+        if self not in _RULE_REGISTRY:
+            _RULE_REGISTRY.append(self)
 
 
 class ErrorRule(RuleDefinition, frozen=True):
