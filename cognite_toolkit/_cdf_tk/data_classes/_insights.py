@@ -3,7 +3,7 @@ import io
 import json
 from collections import Counter, UserList, defaultdict
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias, TypeVar, cast
+from typing import Annotated, Any, ClassVar, Literal, Self, TypeVar, cast
 
 from pydantic import (
     BaseModel,
@@ -18,6 +18,7 @@ from pydantic_core.core_schema import ValidationInfo
 from cognite_toolkit._cdf_tk.constants import BUILD_FOLDER_ENCODING
 from cognite_toolkit._cdf_tk.data_classes._types import URL, AbsoluteFilePath
 from cognite_toolkit._cdf_tk.exceptions import ToolkitValidationError
+from cognite_toolkit._cdf_tk.rule_registry import InsightCode
 from cognite_toolkit._cdf_tk.utils.file import format_insight_source_file, relative_to_modules
 
 ERROR_TYPE: Literal["Error"] = "Error"
@@ -25,51 +26,6 @@ WARNING_TYPE: Literal["Warning"] = "Warning"
 RECOMMENDATION_TYPE: Literal["Recommendation"] = "Recommendation"
 T_Insight = TypeVar("T_Insight", bound="InsightDefinition")
 PATH_SEP_CSV = " | "  # Separator for multiple source files in CSV output
-
-# See technical_decision_log/TDL-0005-insight-code-naming.md for the code conventions.
-InsightCode: TypeAlias = Literal[
-    "ANTI-PATTERN",
-    "BLOCKED-RESOURCE",
-    "DEGRADED-PERFORMANCE",
-    "DEPRECATED-FEATURE",
-    "DUPLICATED-IDENTIFIER",
-    "EXCEEDED-LIMIT",
-    "FAILED-REQUEST",
-    "FAILING-JOB",
-    "INVALID-CREDENTIALS",
-    "INVALID-FIELD",
-    "INVALID-FILE-CONTENT",
-    "INVALID-FILE-SUFFIX",
-    "INVALID-REFERENCED-PROPERTY",
-    "INVALID-REFERENCED-RESOURCE",
-    "INVALID-REQUIREMENTS",
-    "INVALID-RESOURCE-CHANGE",
-    "INVALID-VALUE",
-    "INVALID-VARIABLE-PATH",
-    "INVALID-VARIABLE-TYPE",
-    "MISSING-CREDENTIALS",
-    "MISSING-FILE-SUFFIX",
-    "MISSING-READ-ACCESS",
-    "MISSING-REFERENCED-DIRECTORY",
-    "MISSING-REFERENCED-FILE",
-    "MISSING-REFERENCED-PROPERTY",
-    "MISSING-REFERENCED-RESOURCE",
-    "MISSING-VALUE",
-    "NONEMPTY-RESOURCE",
-    "REDUNDANT-PROPERTY",
-    "UNGOVERNED-RESOURCE",
-    "UNREADABLE-FILE",
-    "UNRECOGNIZED-FIELD",
-    "UNRECOGNIZED-VALUE",
-    "UNRESOLVED-VARIABLE",
-    "UNSUPPORTED-RESOURCE-CREATION",
-    "UNSUPPORTED-RESOURCE-REMOVAL",
-    "UNTRIGGERED-RESOURCE",
-    "UNUSED-RESOURCE",
-    "UNVERIFIED-CREDENTIALS",
-    "UNVERIFIED-REFERENCED-PROPERTY",
-    "UNVERIFIED-REFERENCED-RESOURCE",
-]
 
 
 class InsightDefinition(BaseModel):
@@ -234,73 +190,6 @@ Insight = Annotated[
 
 
 InsightListAdapter: TypeAdapter[list[Insight]] = TypeAdapter(list[Insight])
-
-RuleSeverity: TypeAlias = Literal["Error", "Warning", "Recommendation", "Skipped"]
-RuleContext: TypeAlias = Literal["Build", "Build with CDF", "Build capacity", "Deploy", "Check"]
-
-
-class RuleDefinition(BaseModel, frozen=True):
-    """A rule as listed in the rules library: a code reported for some resource types, in one context.
-
-    Several rules can share a code, for example, INVALID-RESOURCE-CHANGE for containers and for views.
-    The rules library documentation is generated from these definitions.
-
-    Args:
-        code: The insight code reported by the rule.
-        resource_types: The display names of the resource types the rule applies to, or "All".
-        severity: The severity of the insights. "Skipped" rules are reasons for skipping a resource on deploy.
-        context: When the rule runs, for example, "Build with CDF" for rules that need CDF credentials.
-        reported_when: A one-sentence description of the problem the rule reports.
-        alpha: Whether the rule only runs with the alpha-rules flag enabled.
-    """
-
-    code: InsightCode
-    resource_types: tuple[str, ...]
-    severity: RuleSeverity
-    context: RuleContext
-    reported_when: str
-    alpha: bool = False
-
-    def create(
-        self,
-        message: str,
-        fix: str | None = None,
-        source_file: Path | None = None,
-        source_url: str | None = None,
-        deploy_context: Any = None,
-    ) -> BuildError | BuildWarning | DeployWarning | Recommendation:
-        """Creates an insight reported by this rule.
-
-        Warnings from rules in the "Deploy" context are created as DeployWarning, carrying deploy_context
-        as their context. deploy_context is ignored for other rules.
-        """
-        if self.context == "Deploy" and self.severity == "Warning":
-            return DeployWarning(
-                code=self.code,
-                message=message,
-                fix=fix,
-                source_file=source_file,
-                source_url=source_url,
-                alpha=self.alpha,
-                context=deploy_context,
-            )
-        insight_cls: type[BuildError | BuildWarning | Recommendation]
-        if self.severity == "Error":
-            insight_cls = BuildError
-        elif self.severity == "Warning":
-            insight_cls = BuildWarning
-        elif self.severity == "Recommendation":
-            insight_cls = Recommendation
-        else:
-            raise ValueError(f"Rules with severity {self.severity!r} are not reported as insights.")
-        return insight_cls(
-            code=self.code,
-            message=message,
-            fix=fix,
-            source_file=source_file,
-            source_url=source_url,
-            alpha=self.alpha,
-        )
 
 
 def _normalize_csv_cell(text: str) -> str:

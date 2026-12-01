@@ -17,12 +17,7 @@ from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import (
 )
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._module import BuildVariable
 from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    Insight,
-    InternalValidatorException,
-    RuleDefinition,
-    T_Insight,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException, T_Insight
 from cognite_toolkit._cdf_tk.resource_ios import ResourceIO, ResourceType
 from cognite_toolkit._cdf_tk.utils._auxiliary import get_concrete_subclasses
 from cognite_toolkit._cdf_tk.utils.file import yaml_find_position
@@ -177,8 +172,6 @@ class ToolkitRuleSet(ABC):
     RESOURCE_TYPES: ClassVar[frozenset[ResourceType | Literal["ALL"]]] = frozenset()
     CONTEXT: ClassVar[frozenset[Literal["local", "cdf"]]] = frozenset()
     DISPLAY_NAME: ClassVar[str]
-    # The rules reported by the rule set. Rule sets not yet migrated are documented in _library.py.
-    RULES: ClassVar[tuple[RuleDefinition, ...]] = ()
 
     def __init__(self, client: ToolkitClient | None = None) -> None:
         self.client = client
