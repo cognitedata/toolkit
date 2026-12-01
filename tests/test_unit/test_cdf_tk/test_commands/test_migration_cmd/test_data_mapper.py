@@ -780,6 +780,26 @@ class TestChartMapper:
         assert len(aggregations) == 1
         assert aggregations[0].severity == Severity.skipped
 
+    def test_create_new_timeseries_core_keeps_unknown_fields(self) -> None:
+        ts_item = ChartTimeseriesUIElement.model_validate(
+            {
+                "id": "ts-ui-id",
+                "type": "timeseries",
+                "tsExternalId": "my_timeseries",
+                "color": "#ff0000",
+                "someUnknownField": "unknown-value",
+                "anotherUnknownField": {"nested": [1, 2, 3]},
+            }
+        )
+        node_id = NodeId(space="my_space", external_id="my_timeseries")
+        view_id = ViewId(space="cdf_cdm", external_id="CogniteTimeSeries", version="v1")
+
+        core_ts = ChartMapper._create_new_timeseries_core(ts_item, node_id, view_id, "ts-ui-id")
+
+        dumped = core_ts.model_dump(mode="json", by_alias=True, exclude_unset=True)
+        assert dumped["someUnknownField"] == "unknown-value"
+        assert dumped["anotherUnknownField"] == {"nested": [1, 2, 3]}
+
 
 class _ViewArgs(TypedDict):
     created_time: int

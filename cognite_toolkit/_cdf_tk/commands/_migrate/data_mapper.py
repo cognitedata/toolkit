@@ -927,8 +927,9 @@ class ChartMapper(DataMapper[ChartSelector, ChartResponse, ChartRequest]):
                 new_steps.append(step)
         return graph.model_copy(update={"steps": new_steps}) if has_changed else None
 
+    @classmethod
     def _create_new_timeseries_core(
-        self, ts_item: ChartTimeseriesUIElement, node_id: NodeId, consumer_view_id: ViewId | None, element_id: str
+        cls, ts_item: ChartTimeseriesUIElement, node_id: NodeId, consumer_view_id: ViewId | None, element_id: str
     ) -> ChartCoreTimeseriesUIElement:
         dumped = ts_item.model_dump(mode="json", by_alias=True, exclude_unset=True)
         dumped["nodeReference"] = node_id
