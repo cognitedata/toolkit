@@ -14,6 +14,7 @@ import yaml
 from _pytest.monkeypatch import MonkeyPatch
 from packaging.version import Version
 from questionary import Choice
+from rich import print as rich_print
 
 from cognite_toolkit._cdf_tk.commands._changes import Changes
 from cognite_toolkit._cdf_tk.commands.build_v2._module_parser import ModuleParser
@@ -375,14 +376,28 @@ class TestModulesCommand:
         # Clean up
         shutil.rmtree(mock_module_dir)
 
-    def test_list_json_output_is_parseable(self, tmp_path: Path, monkeypatch: MonkeyPatch, capsys) -> None:
+    def test_list_json_sends_diagnostics_to_stderr(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         lineage = _module_list_lineage(tmp_path)
-        _patch_modules_list(monkeypatch, lineage)
 
-        cmd = ModulesCommand(print_warning=False, skip_tracking=True)
+        def fake_verify(*_: object) -> None:
+            rich_print("WARNING: directory check")
+
+        def fake_tmp_build(*_: object, **__: object) -> BuildLineage:
+            rich_print("WARNING: build diagnostic")
+            return lineage
+
+        monkeypatch.setattr("cognite_toolkit._cdf_tk.commands.modules.verify_module_directory", fake_verify)
+        monkeypatch.setattr("cognite_toolkit._cdf_tk.commands.modules.BuildV2Command.tmp_build", fake_tmp_build)
+
+        cmd = ModulesCommand(skip_tracking=True)
         cmd.list(organization_dir=tmp_path, build_env_name="dev", output_format="json")
 
-        payload = json.loads(capsys.readouterr().out)
+        captured = capsys.readouterr()
+        payload = json.loads(captured.out)
+        assert "WARNING: directory check" in captured.err
+        assert "WARNING: build diagnostic" in captured.err
         assert payload == {
             "environment": "dev",
             "insights_summary": {
