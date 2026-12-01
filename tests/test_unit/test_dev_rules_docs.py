@@ -1,7 +1,7 @@
 """Tests for the dev.py command generating the rules library documentation."""
 
 import dev
-from cognite_toolkit._cdf_tk.data_classes._insights import RuleDefinition
+from cognite_toolkit._cdf_tk.rule_registry import RuleDefinition
 
 _CYCLE = RuleDefinition(
     code="INVALID-VALUE",
