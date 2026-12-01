@@ -33,7 +33,6 @@ from .api.apps import AppsAPI
 from .api.assets import AssetsAPI
 from .api.chart_scheduled_calculations import ChartScheduledCalculationsAPI
 from .api.charts_monitoring_job import ChartMonitoringJobsAPI
-from .api.chat_completions import ChatCompletionsAPI
 from .api.data_product_role_access_filters import DataProductRoleAccessFiltersAPI
 from .api.data_product_roles import DataProductRolesAPI
 from .api.data_product_versions import DataProductVersionsAPI
@@ -90,6 +89,7 @@ from .api.migration import (
     MigrationLookupAPI,
     ResourceViewMappingsAPI,
 )
+from .api.openai import OpenAIAPI
 from .api.postgres_gateway import PostgresGatewayAPI
 from .api.postgres_gateway_tables import PostgresGatewayTablesAPI
 from .api.postgres_gateway_users import PostgresGatewayUsersAPI
@@ -160,7 +160,6 @@ class ToolkitClientMock(ToolkitClient):
     sessions: MagicMock
     agents: MagicMock
     skills: MagicMock
-    chat_completions: MagicMock
     apps: MagicMock
     datapoint_subscriptions: MagicMock
     three_d: MagicMock
@@ -204,6 +203,7 @@ class ToolkitClientMock(ToolkitClient):
     sap_writeback: MagicMock
     integrations: MagicMock
     metering: MagicMock
+    openai: MagicMock
     user_profiles: MagicMock
     postgres_gateway: MagicMock
     units: MagicMock
@@ -288,7 +288,6 @@ class ToolkitClientMock(ToolkitClient):
 
         self.agents = MagicMock(spec=AgentsAPI)
         self.skills = MagicMock(spec=SkillsAPI)
-        self.chat_completions = MagicMock(spec=ChatCompletionsAPI)
         self.apps = MagicMock(spec=AppsAPI)
         self.apps.versions = MagicMock(spec=AppVersionsAPI)
         self.datapoint_subscriptions = MagicMock(spec=DatapointSubscriptionsAPI)
@@ -385,6 +384,7 @@ class ToolkitClientMock(ToolkitClient):
         self.integrations.configuration = MagicMock(spec_set=IntegrationConfigurationAPI)
         self.integrations.errors = MagicMock(spec_set=IntegrationErrorsAPI)
         self.metering = MagicMock(spec_set=MeteringAPI)
+        self.openai = MagicMock(spec_set=OpenAIAPI)
         self.user_profiles = MagicMock(spec_set=UserProfilesAPI)
 
         self.postgres_gateway = MagicMock(spec=PostgresGatewayAPI)

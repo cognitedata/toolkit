@@ -1,7 +1,7 @@
 """The LLM judge that scores agent answers.
 
 @cognite/cli scores with the Phoenix evaluators (@arizeai/phoenix-evals) and sends the judge prompt to CDF
-`POST /ai/chat/completions`. This module sends the same request: a system message that asks for a JSON object
+chat completions. This module sends the same prompt: a system message that asks for a JSON object
 with `explanation` and `label`, followed by the Phoenix prompt template with the case's values filled in.
 """
 
@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import ChatCompletionMessage, ChatCompletionRequest
+from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, OpenAIMessage
 
 from ._errors import AgentEvalError
 from ._judge_templates import JUDGE_TEMPLATES, JudgeTemplate
@@ -56,13 +56,13 @@ class CdfJudge:
         request = ChatCompletionRequest(
             model=self.model_id,
             messages=[
-                ChatCompletionMessage(role="system", content=json_response_instruction(labels)),
-                ChatCompletionMessage(role="user", content=render_template(template.template, variables)),
+                OpenAIMessage(role="system", content=json_response_instruction(labels)),
+                OpenAIMessage(role="user", content=render_template(template.template, variables)),
             ],
-            stream=False,
         )
         response = self.service.post_chat_completions(request)
-        label, explanation = _parse_classification(response.first_content(), labels)
+        content = response.choices[0].message.content if response.choices else None
+        label, explanation = _parse_classification(content or "", labels)
         return {"score": template.choices[label], "label": label, "explanation": explanation}
 
 
@@ -89,7 +89,7 @@ def _run_judge(
         raise
     except Exception as error:
         raise AgentEvalError(
-            f"Phoenix {scorer_type} judge failed ({error}). Judge uses CDF POST .../ai/chat/completions."
+            f"Phoenix {scorer_type} judge failed ({error}). Judge uses CDF POST .../ai/openai/chat/completions."
         ) from error
     return ScoreResult(
         case_id=case_id,

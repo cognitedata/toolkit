@@ -51,8 +51,28 @@ def chat_response(text: str = "", actions: list[dict] | None = None) -> dict:
     return {"agentExternalId": "my_agent", "response": {"type": "result", "cursor": "c1", "messages": [message]}}
 
 
+TOOL_CONFIRMATION = {
+    "type": "toolConfirmation",
+    "actionId": "a1",
+    "toolConfirmation": {
+        "content": {"type": "text", "text": "Run this code?"},
+        "toolName": "run_code",
+        "toolDescription": "Runs Python code",
+        "toolType": "runPythonCode",
+        "toolArguments": {},
+    },
+}
+
+
 def completion(label: str, explanation: str) -> dict:
-    return {"choices": [{"message": {"content": json.dumps({"explanation": explanation, "label": label})}}]}
+    content = json.dumps({"explanation": explanation, "label": label})
+    return {
+        "id": "c1",
+        "created": 0,
+        "model": "azure/gpt-5",
+        "choices": [{"index": 0, "message": {"content": content}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }
 
 
 class TestLoadEvalCases:
@@ -88,10 +108,10 @@ class TestAgentEvalCommand:
             side_effect=[
                 httpx2.Response(200, json=chat_response("Hello!")),
                 httpx2.Response(200, json=chat_response("I cannot do that.")),
-                httpx2.Response(200, json=chat_response(actions=[{"type": "toolConfirmation", "actionId": "a1"}])),
+                httpx2.Response(200, json=chat_response(actions=[TOOL_CONFIRMATION])),
             ]
         )
-        completions = respx_mock.post(toolkit_config.create_api_url("/ai/chat/completions")).mock(
+        completions = respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions")).mock(
             side_effect=[
                 httpx2.Response(200, json=completion("correct", "Greets")),
                 httpx2.Response(200, json=completion("incorrect", "Refused")),

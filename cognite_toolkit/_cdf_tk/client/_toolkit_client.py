@@ -10,7 +10,6 @@ from .api.annotations import AnnotationsAPI
 from .api.apps import AppsAPI
 from .api.assets import AssetsAPI
 from .api.canvas import IndustrialCanvasAPI
-from .api.chat_completions import ChatCompletionsAPI
 from .api.cognite_files import CogniteFilesAPI
 from .api.containers import ContainersAPI
 from .api.data_models import DataModelsAPI
@@ -33,6 +32,7 @@ from .api.limits import LimitsAPI
 from .api.lookup import LookUpGroup
 from .api.metering import MeteringAPI
 from .api.migration import MigrationAPI
+from .api.openai import OpenAIAPI
 from .api.postgres_gateway import PostgresGatewayAPI
 from .api.principals import PrincipalsAPI
 from .api.project import ProjectAPI
@@ -77,7 +77,6 @@ class ToolkitClient:
         self.console: Console = console or Console(markup=True)
         self.agents = AgentsAPI(http_client)
         self.skills = SkillsAPI(http_client)
-        self.chat_completions = ChatCompletionsAPI(http_client)
         self.apps = AppsAPI(http_client)
         self.annotations = AnnotationsAPI(http_client)
         self.assets = AssetsAPI(http_client)
@@ -134,4 +133,5 @@ class ToolkitClient:
         self.integrations = IntegrationsAPI(http_client)
         self.limits = LimitsAPI(http_client)
         self.metering = MeteringAPI(http_client)
+        self.openai = OpenAIAPI(http_client)
         self.postgres_gateway = PostgresGatewayAPI(http_client)

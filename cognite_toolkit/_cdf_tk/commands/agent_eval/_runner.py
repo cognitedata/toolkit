@@ -11,14 +11,13 @@ from typing import Protocol
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
-    AgentChatRequest,
+    AgentChatAgentMessage,
     AgentChatResponse,
-    AgentResponseMessage,
-    ChatCompletionRequest,
-    ChatCompletionResponse,
-    ChatTextContent,
-    UserChatMessage,
+    AgentChatResult,
+    AgentChatTextContent,
+    AgentChatUserMessage,
 )
+from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, ChatCompletionResponse
 
 from ._errors import AgentEvalError
 from ._suite import EvalCase
@@ -27,7 +26,7 @@ from ._suite import EvalCase
 class EvalChatService(Protocol):
     """The calls the runner and the judge make. `EvalService` implements them against CDF."""
 
-    def post_agent_chat(self, request: AgentChatRequest) -> AgentChatResponse: ...
+    def post_agent_chat(self, agent_external_id: str, messages: list[AgentChatUserMessage]) -> AgentChatResponse: ...
 
     def post_chat_completions(self, request: ChatCompletionRequest) -> ChatCompletionResponse: ...
 
@@ -38,15 +37,15 @@ class EvalService:
     def __init__(self, client: ToolkitClient) -> None:
         self.client = client
 
-    def post_agent_chat(self, request: AgentChatRequest) -> AgentChatResponse:
+    def post_agent_chat(self, agent_external_id: str, messages: list[AgentChatUserMessage]) -> AgentChatResponse:
         try:
-            return self.client.agents.chat(request)
+            return self.client.agents.chat(agent_external_id, messages)
         except ToolkitAPIError as error:
             raise wrap_api_error(error, "Agent chat") from error
 
     def post_chat_completions(self, request: ChatCompletionRequest) -> ChatCompletionResponse:
         try:
-            return self.client.chat_completions.create(request)
+            return self.client.openai.chat_completions(request)
         except ToolkitAPIError as error:
             raise wrap_api_error(error, "Chat completions") from error
 
@@ -106,24 +105,19 @@ def count_verdict_passes(results: Sequence[CaseResult]) -> int:
     return sum(1 for result in results if case_verdict_passed(result))
 
 
-def message_text(message: AgentResponseMessage) -> str:
-    if message.content is not None and isinstance(message.content.text, str) and message.content.text:
+def message_text(message: AgentChatAgentMessage) -> str:
+    if message.content.text:
         return message.content.text
-    parts = [
-        content.text
-        for reasoning in message.reasoning or []
-        for content in reasoning.content or []
-        if isinstance(content.text, str) and content.text
-    ]
+    parts = [content.text for reasoning in message.reasoning or [] for content in reasoning.content if content.text]
     return "\n".join(parts).strip()
 
 
 def extract_agent_output(response: AgentChatResponse) -> str:
     result = response.response
-    if result is None or result.type != "result" or not result.messages:
+    if not isinstance(result, AgentChatResult) or not result.messages:
         raise AgentEvalError("Unexpected agent chat response shape: no result messages")
     last = result.messages[-1]
-    action = next((action.type for action in last.actions or [] if action.type), None)
+    action = next((action.type for action in last.actions or []), None)
     if action is not None:
         raise AgentEvalError(
             f"Agent requested a {action} action, which agent-eval does not support yet",
@@ -134,10 +128,8 @@ def extract_agent_output(response: AgentChatResponse) -> str:
 
 def invoke_agent_case(service: EvalChatService, agent_external_id: str, input: str) -> str:
     """Send one user message and return the agent's answer."""
-    request = AgentChatRequest(
-        agent_external_id=agent_external_id, messages=[UserChatMessage(content=ChatTextContent(text=input))]
-    )
-    return extract_agent_output(service.post_agent_chat(request))
+    message = AgentChatUserMessage(content=AgentChatTextContent(text=input))
+    return extract_agent_output(service.post_agent_chat(agent_external_id, [message]))
 
 
 ScoreCase = Callable[[EvalCase, CaseRun], list[ScoreResult]]
