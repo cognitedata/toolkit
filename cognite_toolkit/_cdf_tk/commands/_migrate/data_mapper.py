@@ -931,14 +931,16 @@ class ChartMapper(DataMapper[ChartSelector, ChartResponse, ChartRequest]):
     def _create_new_timeseries_core(
         cls, ts_item: ChartTimeseriesUIElement, node_id: NodeId, consumer_view_id: ViewId | None, element_id: str
     ) -> ChartCoreTimeseriesUIElement:
-        dumped = ts_item.model_dump(mode="json", by_alias=True, exclude_unset=True)
+        # Keep all fields (including unknown ones) except those that only apply to classic timeseries.
+        classic_only_fields = set(ChartTimeseriesUIElement.model_fields) - set(
+            ChartCoreTimeseriesUIElement.model_fields
+        )
+        dumped = ts_item.model_dump(mode="json", by_alias=True, exclude_unset=True, exclude=classic_only_fields)
         dumped["nodeReference"] = node_id
         dumped["viewReference"] = consumer_view_id
         dumped["id"] = element_id
         dumped["type"] = "coreTimeseries"
-        # We ignore extra here to only include the fields that are shared between ChartTimeseries and ChartCoreTimeseries
-        core_timeseries = ChartCoreTimeseriesUIElement.model_validate(dumped, extra="ignore")
-        return core_timeseries
+        return ChartCoreTimeseriesUIElement.model_validate(dumped, extra="allow")
 
     def _get_node_id_consumer_view_id(
         self, ids: Sequence[InternalId | ExternalId]

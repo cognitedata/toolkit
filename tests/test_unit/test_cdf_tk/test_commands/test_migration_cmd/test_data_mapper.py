@@ -799,6 +799,7 @@ class TestChartMapper:
         dumped = core_ts.model_dump(mode="json", by_alias=True, exclude_unset=True)
         assert dumped["someUnknownField"] == "unknown-value"
         assert dumped["anotherUnknownField"] == {"nested": [1, 2, 3]}
+        assert "tsExternalId" not in dumped
 
 
 class _ViewArgs(TypedDict):
