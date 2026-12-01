@@ -31,12 +31,14 @@ from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitRequiredValueError,
 )
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
+    INVALID_REFERENCED_FILE_CONTENT,
     FailedReadExtra,
     ReadExtra,
     ResourceIO,
     SuccessExtra,
     WarningHandler,
 )
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.utils import (
     load_yaml_inject_variables,
     safe_read,
@@ -48,6 +50,13 @@ from cognite_toolkit._cdf_tk.yaml_classes import FileMetadataYAML, StreamlitYAML
 
 from ._data_organization import DataSetsIO
 from ._file import FileMetadataIO
+
+_MISSING_DIRECTORY = ErrorRule(
+    code="MISSING-REFERENCED-DIRECTORY",
+    resource_types=("Streamlit app",),
+    context="Build",
+    reported_when="The Streamlit app code directory is missing.",
+)
 
 
 @final
@@ -113,7 +122,7 @@ class StreamlitIO(ResourceIO[ExternalId, StreamlitRequest, StreamlitResponse, St
         app_path = filepath.with_name(identifier.external_id)
         if not app_path.is_dir():
             yield FailedReadExtra(
-                code="MISSING-REFERENCED-DIRECTORY",
+                code=_MISSING_DIRECTORY.code,
                 error=f"Cannot find Streamlit app code for {identifier.external_id!r}. Expected directory {app_path.as_posix()} to exist.",
                 source_path=app_path,
             )
@@ -158,7 +167,7 @@ class StreamlitIO(ResourceIO[ExternalId, StreamlitRequest, StreamlitResponse, St
 
             error_str = "\n - ".join(humanize_validation_error(e))
             yield FailedReadExtra(
-                code="INVALID-FILE-CONTENT",
+                code=INVALID_REFERENCED_FILE_CONTENT.code,
                 source_path=app_path,
                 error=f"Cannot create Streamlit app code for {identifier.external_id!r}.\n{error_str}",
             )
