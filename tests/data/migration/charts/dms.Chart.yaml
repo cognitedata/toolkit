@@ -39,6 +39,7 @@ data:
   coreTimeseriesCollection:
   - color: '#6929c4'
     createdAt: 1688642098750
+    customUnitLabel: knots
     displayMode: lines
     enabled: true
     id: 050ac967-54a1-45f7-8ab8-d010010057de
@@ -54,6 +55,7 @@ data:
     - -0.008
     - 0.247
     type: coreTimeseries
+    unit: ''
     viewReference:
       externalId: CogniteTimeSeries
       space: cdf_cdm
@@ -75,6 +77,7 @@ data:
     - -0.5530371237350451
     - 27.33133474719185
     type: coreTimeseries
+    unit: C
     viewReference:
       externalId: CogniteTimeSeries
       space: cdf_cdm
