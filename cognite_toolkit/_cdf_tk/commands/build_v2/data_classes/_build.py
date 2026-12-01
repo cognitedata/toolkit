@@ -2,6 +2,7 @@ import builtins
 import os
 import re
 from collections import UserList
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +32,7 @@ from cognite_toolkit._cdf_tk.data_classes._types import (
 from cognite_toolkit._cdf_tk.resource_ios import FunctionIO
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
     FailedReadExtra,
+    ReadExtra,
     ResourceIO,
     ResourceType,
     SuccessExtra,
@@ -199,6 +201,11 @@ class BuiltResource(BaseModel):
     def has_valid_syntax(self) -> bool:
         """Indicates whether the resource has valid syntax and can be further validated."""
         return not self.has_syntax_error and not self.failed_extra
+
+    @property
+    def read_extra_files(self) -> Sequence[ReadExtra]:
+        """List of extra files associated with the resource, such as sidecar files for agents or functions."""
+        return self.extra_files + self.failed_extra
 
     def as_request(
         self,
