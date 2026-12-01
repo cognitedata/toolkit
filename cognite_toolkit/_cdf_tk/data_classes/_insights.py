@@ -267,8 +267,23 @@ class RuleDefinition(BaseModel, frozen=True):
         fix: str | None = None,
         source_file: Path | None = None,
         source_url: str | None = None,
-    ) -> BuildError | BuildWarning | Recommendation:
-        """Creates an insight reported by this rule."""
+        deploy_context: Any = None,
+    ) -> BuildError | BuildWarning | DeployWarning | Recommendation:
+        """Creates an insight reported by this rule.
+
+        Warnings from rules in the "Deploy" context are created as DeployWarning, carrying deploy_context
+        as their context. deploy_context is ignored for other rules.
+        """
+        if self.context == "Deploy" and self.severity == "Warning":
+            return DeployWarning(
+                code=self.code,
+                message=message,
+                fix=fix,
+                source_file=source_file,
+                source_url=source_url,
+                alpha=self.alpha,
+                context=deploy_context,
+            )
         insight_cls: type[BuildError | BuildWarning | Recommendation]
         if self.severity == "Error":
             insight_cls = BuildError
