@@ -32,7 +32,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.statistics import ProjectSt
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import contains_unresolved_variable
 from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult
 from cognite_toolkit._cdf_tk.constants import URL
-from cognite_toolkit._cdf_tk.data_classes._insights import Insight, RuleDefinition
+from cognite_toolkit._cdf_tk.data_classes._insights import DeployWarning, Insight, RuleDefinition
 from cognite_toolkit._cdf_tk.data_classes._types import AbsoluteFilePath
 from cognite_toolkit._cdf_tk.resource_ios import ContainerIO, DataModelIO, ResourceIO, SpaceIO, ViewIO
 from cognite_toolkit._cdf_tk.utils import humanize_collection
@@ -281,7 +281,7 @@ def _source_file(ref: ResourceRef) -> Path:
     return ref.source
 
 
-def _exceeded_limit(ref: ResourceRef, message: str, fix: str, keys: Sequence[str] = ()) -> Insight:
+def _exceeded_limit(ref: ResourceRef, message: str, fix: str, keys: Sequence[str] = ()) -> Insight | DeployWarning:
     return with_position(
         _EXCEEDED_RESOURCE_LIMIT.create(message=message, fix=fix, source_file=_source_file(ref)),
         keys=keys,
@@ -657,7 +657,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
     @staticmethod
     def _missing_requires_recommendation(
         resource: ResourceRef, view_id: ViewId, sources: set[ContainerId], to_require: list[ContainerId]
-    ) -> Insight:
+    ) -> Insight | DeployWarning:
         source_names = [f"'{container_id}'" for container_id in sorted(sources, key=str)]
         source_text = (
             f"container {source_names[0]}"
