@@ -1,4 +1,4 @@
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -24,6 +24,7 @@ from cognite_toolkit._cdf_tk.client.api.transformation_notifications import Tran
 from cognite_toolkit._cdf_tk.client.api.transformation_schedules import TransformationSchedulesAPI
 from cognite_toolkit._cdf_tk.client.api.transformation_schema import TransformationSchemaAPI
 from cognite_toolkit._cdf_tk.client.api.views import ViewsAPI
+from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI
 
 from . import ToolkitClientConfig
 from .api.agents import AgentsAPI
@@ -32,6 +33,8 @@ from .api.apps import AppsAPI
 from .api.assets import AssetsAPI
 from .api.chart_scheduled_calculations import ChartScheduledCalculationsAPI
 from .api.charts_monitoring_job import ChartMonitoringJobsAPI
+from .api.data_product_role_access_filters import DataProductRoleAccessFiltersAPI
+from .api.data_product_roles import DataProductRolesAPI
 from .api.data_product_versions import DataProductVersionsAPI
 from .api.data_products import DataProductsAPI
 from .api.datapoint_subscription import DatapointSubscriptionsAPI
@@ -101,10 +104,14 @@ from .api.security_categories import SecurityCategoriesAPI
 from .api.sequence_rows import SequenceRowsAPI
 from .api.sequences import SequencesAPI
 from .api.sessions import SessionAPI
+from .api.signals import SignalsAPI
+from .api.simulator_integrations import SimulatorIntegrationsAPI
+from .api.simulator_logs import SimulatorLogsAPI
 from .api.simulator_model_revisions import SimulatorModelRevisionsAPI
 from .api.simulator_models import SimulatorModelsAPI
 from .api.simulator_routine_revisions import SimulatorRoutineRevisionsAPI
 from .api.simulator_routines import SimulatorRoutinesAPI
+from .api.simulator_runs import SimulatorRunsAPI
 from .api.simulators import SimulatorsAPI
 from .api.skills import SkillsAPI
 from .api.statistics import SpaceStatisticsAPI, StatisticsAPI
@@ -116,6 +123,8 @@ from .api.three_d import (
     ThreeDClassicModelsAPI,
     ThreeDClassicRevisionsAPI,
     ThreeDDMAssetMappingAPI,
+    ThreeDFilesAPI,
+    ThreeDJobsAPI,
     ThreeDMigrationAPI,
     ThreeDNodesAPI,
 )
@@ -171,6 +180,7 @@ class ToolkitClientMock(ToolkitClient):
     search_configurations: MagicMock
     signal_sinks: MagicMock
     signal_subscriptions: MagicMock
+    signals: MagicMock
     simulators: MagicMock
     datasets: MagicMock
     documents: MagicMock
@@ -223,6 +233,7 @@ class ToolkitClientMock(ToolkitClient):
         self.config.api_subversion = None
         self.config.debug = False
         self.config.is_strict_validation = True
+        self.config.is_sandbox = False
         self.config.headers = None
         _credentials = MagicMock()
         _credentials.authorization_header.return_value = ("Authorization", "Bearer mock-token")
@@ -287,6 +298,8 @@ class ToolkitClientMock(ToolkitClient):
         self.three_d.asset_mappings_classic = MagicMock(spec_set=ThreeDClassicAssetMappingAPI)
         self.three_d.asset_mappings_dm = MagicMock(spec_set=ThreeDDMAssetMappingAPI)
         self.three_d.migration = MagicMock(spec_set=ThreeDMigrationAPI)
+        self.three_d.files = MagicMock(spec_set=ThreeDFilesAPI)
+        self.three_d.jobs = MagicMock(spec_set=ThreeDJobsAPI)
         self.assets = MagicMock(spec_set=AssetsAPI)
         self.cognite_files = MagicMock(spec_set=CogniteFilesAPI)
         self.timeseries = MagicMock(spec=TimeSeriesAPI)
@@ -307,11 +320,15 @@ class ToolkitClientMock(ToolkitClient):
         self.search_configurations = MagicMock(spec_set=SearchConfigurationsAPI)
         self.signal_sinks = MagicMock(spec_set=SignalSinksAPI)
         self.signal_subscriptions = MagicMock(spec_set=SignalSubscriptionsAPI)
+        self.signals = MagicMock(spec_set=SignalsAPI)
         self.simulators = MagicMock(spec=SimulatorsAPI)
         self.simulators.models = MagicMock(spec_set=SimulatorModelsAPI)
         self.simulators.model_revisions = MagicMock(spec_set=SimulatorModelRevisionsAPI)
         self.simulators.routines = MagicMock(spec_set=SimulatorRoutinesAPI)
         self.simulators.routine_revisions = MagicMock(spec_set=SimulatorRoutineRevisionsAPI)
+        self.simulators.runs = MagicMock(spec_set=SimulatorRunsAPI)
+        self.simulators.integrations = MagicMock(spec_set=SimulatorIntegrationsAPI)
+        self.simulators.logs = MagicMock(spec_set=SimulatorLogsAPI)
         self.datasets = MagicMock(spec_set=DataSetsAPI)
         self.documents = MagicMock(spec_set=DocumentsAPI)
         self.extraction_pipelines = MagicMock(spec=ExtractionPipelinesAPI)
@@ -347,6 +364,8 @@ class ToolkitClientMock(ToolkitClient):
         self.workflows.tasks = MagicMock(spec_set=WorkflowTasksAPI)
         self.data_products = MagicMock(spec=DataProductsAPI)
         self.data_products.versions = MagicMock(spec_set=DataProductVersionsAPI)
+        self.data_products.roles = MagicMock(spec=DataProductRolesAPI)
+        self.data_products.roles.access_filters = MagicMock(spec_set=DataProductRoleAccessFiltersAPI)
         self.rulesets = MagicMock(spec=RuleSetsAPI)
         self.rulesets.versions = MagicMock(spec_set=RuleSetVersionsAPI)
 
@@ -372,6 +391,27 @@ class ToolkitClientMock(ToolkitClient):
         self.postgres_gateway.users = MagicMock(spec_set=PostgresGatewayUsersAPI)
         self.postgres_gateway.tables = MagicMock(spec_set=PostgresGatewayTablesAPI)
         self.units = MagicMock(spec_set=UnitsAPI)
+
+        self._mock_endpoint_urls()
+
+    def _mock_endpoint_urls(self) -> None:
+        """Deploy warnings use the endpoint URL of an API as their source, which must be a valid URL."""
+        parents: list[Any] = [self]
+        while parents:
+            parent = parents.pop()
+            for name, api in vars(parent).items():
+                if name.startswith("_") or not isinstance(api, MagicMock):
+                    continue
+                if isinstance(api, CDFResourceAPI):
+                    api.endpoint_url.side_effect = self._create_endpoint_url(api.__class__.__name__)
+                parents.append(api)
+
+    def _create_endpoint_url(self, api_name: str) -> Callable[[str], str]:
+        # The config is looked up on each call, as tests replace it after the mock is created.
+        def endpoint_url(method: str) -> str:
+            return f"{self.config.base_url}/api/v1/projects/{self.config.project}/{api_name}/{method}"
+
+        return endpoint_url
 
 
 @contextmanager

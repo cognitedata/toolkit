@@ -20,7 +20,6 @@ from cognite_toolkit._cdf_tk.client.resource_classes.sap_writeback import (
 )
 from cognite_toolkit._cdf_tk.exceptions import ToolkitRequiredValueError
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import ResourceIO
-from cognite_toolkit._cdf_tk.utils.file import sanitize_filename
 from cognite_toolkit._cdf_tk.yaml_classes import SAPEndpointYAML, SAPInstanceYAML, SchemaMappingYAML
 
 
@@ -38,7 +37,6 @@ class SchemaMappingIO(ResourceIO[ExternalId, SchemaMappingRequest, SchemaMapping
     resource_write_cls = SchemaMappingRequest
     kind = "SchemaMapping"
     yaml_cls = SchemaMappingYAML
-    support_update = False
     _doc_url = "Schema-Mappings/operation/create_schema_mappings"
 
     @property
@@ -56,10 +54,6 @@ class SchemaMappingIO(ResourceIO[ExternalId, SchemaMappingRequest, SchemaMapping
     @classmethod
     def dump_id(cls, id: ExternalId) -> dict[str, Any]:
         return id.dump()
-
-    @classmethod
-    def as_filename(cls, id: ExternalId) -> str:
-        return sanitize_filename(id.external_id)
 
     @classmethod
     def get_minimum_scope(cls, items: Sequence[SchemaMappingRequest]) -> ScopeDefinition:
@@ -84,6 +78,11 @@ class SchemaMappingIO(ResourceIO[ExternalId, SchemaMappingRequest, SchemaMapping
         if not ids:
             return []
         return self.client.sap_writeback.mappings.retrieve(list(ids), ignore_unknown_ids=True)
+
+    def update(self, items: Sequence[SchemaMappingRequest]) -> list[SchemaMappingResponse]:
+        if not items:
+            return []
+        return self.client.sap_writeback.mappings.update(list(items), mode="replace")
 
     def delete(self, ids: Sequence[ExternalId]) -> list[ExternalId]:
         id_list = list(ids)
@@ -128,10 +127,6 @@ class SAPInstanceIO(ResourceIO[ExternalId, SAPInstanceRequest, SAPInstanceRespon
     @classmethod
     def dump_id(cls, id: ExternalId) -> dict[str, Any]:
         return id.dump()
-
-    @classmethod
-    def as_filename(cls, id: ExternalId) -> str:
-        return sanitize_filename(id.external_id)
 
     @classmethod
     def get_minimum_scope(cls, items: Sequence[SAPInstanceRequest]) -> ScopeDefinition:
@@ -205,10 +200,6 @@ class SAPEndpointIO(ResourceIO[ExternalId, SAPEndpointRequest, SAPEndpointRespon
     @classmethod
     def dump_id(cls, id: ExternalId) -> dict[str, Any]:
         return id.dump()
-
-    @classmethod
-    def as_filename(cls, id: ExternalId) -> str:
-        return sanitize_filename(id.external_id)
 
     @classmethod
     def get_minimum_scope(cls, items: Sequence[SAPEndpointRequest]) -> ScopeDefinition:

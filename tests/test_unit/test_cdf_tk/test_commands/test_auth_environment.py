@@ -6,6 +6,7 @@ from unittest import mock
 
 import pytest
 
+from cognite_toolkit._cdf_tk.client.http_client._credential_provider import NoCredentials
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 from cognite_toolkit._cdf_tk.commands.auth.data_classes import LOGIN_FLOWS
 from cognite_toolkit._cdf_tk.commands.auth.data_classes._constants import parse_login_flow
@@ -153,6 +154,32 @@ class TestEnvironmentVariables:
         assert env_vars.CDF_CLIENT_TIMEOUT == 10
         assert env_vars.CDF_CLIENT_MAX_WORKERS == 5000
 
+    @mock.patch.dict(
+        os.environ,
+        {
+            **PROJECT_AND_CLUSTER,
+            "COGNITE_SANDBOX": "1",
+            "LOGIN_FLOW": "client_credentials",
+            "IDP_CLIENT_ID": "my-identifier",
+            "IDP_CLIENT_SECRET": "my-secret",
+            "IDP_TENANT_ID": "my_tenant.onmicrosoft.com",
+        },
+    )
+    def test_sandbox_forces_no_auth(self) -> None:
+        env_vars = EnvironmentVariables.create_from_environment()
+
+        config = env_vars.get_config(is_strict_validation=True)
+
+        assert env_vars.LOGIN_FLOW == "no_auth"
+        assert isinstance(config.credentials, NoCredentials)
+        assert config.is_sandbox is True
+
+    @mock.patch.dict(os.environ, {"COGNITE_SANDBOX": "", "LOGIN_FLOW": "no_auth", **PROJECT_AND_CLUSTER})
+    def test_not_sandbox_by_default(self) -> None:
+        config = EnvironmentVariables.create_from_environment().get_config(is_strict_validation=True)
+
+        assert config.is_sandbox is False
+
     @pytest.mark.parametrize(
         "token_url, expected",
         [
@@ -170,12 +197,32 @@ class TestEnvironmentVariables:
 
         assert env_vars.idp_token_url == expected
 
+    @pytest.mark.parametrize(
+        "cdf_url, expected_cluster",
+        [
+            pytest.param("https://westeurope-1.cognitedata.com", "westeurope-1", id="standard url"),
+            pytest.param("https://acme.plink.westeurope-1.cognitedata.com", "westeurope-1", id="private link"),
+            pytest.param("https://cdf.example.com", None, id="custom url"),
+        ],
+    )
+    def test_cluster_derived_from_cdf_url(self, cdf_url: str, expected_cluster: str | None) -> None:
+        with mock.patch.dict(os.environ, {"CDF_PROJECT": "my-project", "CDF_URL": cdf_url}, clear=True):
+            env_vars = EnvironmentVariables.create_from_environment()
+
+        assert env_vars.attempt_to_get_cdf_cluster() == expected_cluster
+
+    def test_cdf_cluster_missing_raises(self) -> None:
+        env_vars = EnvironmentVariables(CDF_PROJECT="my-project", CDF_URL="https://cdf.example.com")
+
+        with pytest.raises(ToolkitMissingValueError, match="CDF_CLUSTER is missing"):
+            _ = env_vars.idp_scopes
+
     def test_create_dot_env_file(self) -> None:
         env_vars = EnvironmentVariables(
-            "bluefield",
-            "cognite-toolkit",
-            "entra_id",
-            "client_credentials",
+            CDF_CLUSTER="bluefield",
+            CDF_PROJECT="cognite-toolkit",
+            PROVIDER="entra_id",
+            LOGIN_FLOW="client_credentials",
             IDP_CLIENT_ID="my-identifier",
             IDP_CLIENT_SECRET="my-secret",
             IDP_TENANT_ID="my_tenant.onmicrosoft.com",
@@ -309,6 +356,29 @@ class TestPromptUserEnvironmentVariables:
         assert env.CDF_PROJECT == "my-project"
         assert env.IDP_TENANT_ID == "my-tenant.onmicrosoft.com"
         assert not env.get_missing_vars()
+
+    def test_keeps_cdf_url_when_cluster_derived_from_url_is_unchanged(self) -> None:
+        cdf_url = "https://acme.plink.westeurope-1.cognitedata.com"
+        current = EnvironmentVariables(
+            CDF_PROJECT="my-project",
+            CDF_URL=cdf_url,
+            PROVIDER="entra_id",
+            LOGIN_FLOW="device_code",
+            IDP_TENANT_ID="my-tenant.onmicrosoft.com",
+        )
+        with MockQuestionary(
+            AUTH_MODULE,
+            answers=[
+                "entra_id",  # provider select
+                "westeurope-1",  # CDF cluster, the default derived from CDF_URL
+                "my-project",  # CDF project
+                "my-tenant.onmicrosoft.com",  # IDP_TENANT_ID
+                False,  # "change optional vars?"
+            ],
+        ):
+            env = prompt_user_environment_variables(current=current, login_flow="device_code")
+
+        assert env.cdf_url == cdf_url
 
 
 class TestParseLoginFlow:

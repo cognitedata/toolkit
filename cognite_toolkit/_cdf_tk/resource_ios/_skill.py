@@ -28,7 +28,6 @@ from cognite_toolkit._cdf_tk.utils import (
     humanize_collection,
     load_yaml_inject_variables,
     safe_read,
-    sanitize_filename,
 )
 from cognite_toolkit._cdf_tk.yaml_classes import SkillYAML
 from cognite_toolkit._cdf_tk.yaml_classes.skill import SkillMarkdown
@@ -68,10 +67,6 @@ class SkillIO(ResourceIO[ExternalId, SkillRequest, SkillResponse, SkillYAML]):
     @classmethod
     def dump_id(cls, id: ExternalId) -> dict[str, Any]:
         return id.dump()
-
-    @classmethod
-    def as_filename(cls, id: ExternalId) -> str:
-        return sanitize_filename(id.external_id)
 
     @classmethod
     def get_minimum_scope(cls, items: Sequence[SkillRequest]) -> ScopeDefinition:
@@ -156,11 +151,13 @@ class SkillIO(ResourceIO[ExternalId, SkillRequest, SkillResponse, SkillYAML]):
     def load_resource_file(
         self, filepath: Path, environment_variables: dict[str, str | None] | None = None
     ) -> list[dict[str, Any]]:
-        resources = load_yaml_inject_variables(
+        resources, warning = load_yaml_inject_variables(
             self.safe_read(filepath),
             environment_variables or {},
             original_filepath=filepath,
         )
+        if warning:
+            self._warn_missing_environment_variables(warning, filepath)
         raw_list = resources if isinstance(resources, list) else [resources]
         for item in raw_list:
             external_id = self.get_id(item).external_id

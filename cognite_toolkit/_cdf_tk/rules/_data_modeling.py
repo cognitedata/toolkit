@@ -1,8 +1,8 @@
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar, Literal, Self, TypeVar, cast
+from typing import Any, ClassVar, Literal, Self, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -17,6 +17,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import (
     DataModelRequest,
     DataModelResponse,
     DirectNodeRelation,
+    EnumProperty,
     RequiresConstraintDefinition,
     ReverseDirectRelationProperty,
     ViewCorePropertyRequest,
@@ -31,14 +32,8 @@ from cognite_toolkit._cdf_tk.client.resource_classes.statistics import ProjectSt
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import contains_unresolved_variable
 from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult
 from cognite_toolkit._cdf_tk.constants import URL
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildError,
-    BuildWarning,
-    Insight,
-    Recommendation,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight, RuleDefinition
 from cognite_toolkit._cdf_tk.data_classes._types import AbsoluteFilePath
-from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import ContainerIO, DataModelIO, ResourceIO, SpaceIO, ViewIO
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 
@@ -47,6 +42,7 @@ from ._base import (
     ResourceRef,
     RuleSetStatus,
     ToolkitRuleSet,
+    ValidationInput,
     identifier_values,
     quote_identifier,
     with_position,
@@ -78,6 +74,124 @@ _LocalView = tuple[ResourceRef, ViewRequest]
 _LocalDataModel = tuple[ResourceRef, DataModelRequest]
 _CountByResource = dict[str, int]
 _Container = ContainerRequest | ContainerResponse
+
+_UNVERIFIED_REFERENCED_PROPERTY = RuleDefinition(
+    code="UNVERIFIED-REFERENCED-PROPERTY",
+    resource_types=("View",),
+    severity="Warning",
+    context="Build",
+    reported_when=(
+        "A view references a container property or a direct relation that isn't in your modules, "
+        "and the Cognite Toolkit didn't check CDF."
+    ),
+)
+_MISSING_REFERENCED_PROPERTY = RuleDefinition(
+    code="MISSING-REFERENCED-PROPERTY",
+    resource_types=("View",),
+    severity="Error",
+    context="Build with CDF",
+    reported_when=(
+        "A view maps a container property, or a reverse direct relation goes through a direct relation, "
+        "that doesn't exist."
+    ),
+)
+_NOT_DIRECT_RELATION = RuleDefinition(
+    code="INVALID-REFERENCED-PROPERTY",
+    resource_types=("View",),
+    severity="Error",
+    context="Build",
+    reported_when="A reverse direct relation goes through a property that isn't a direct relation.",
+)
+_IMPLEMENTS_CYCLE = RuleDefinition(
+    code="INVALID-VALUE",
+    resource_types=("View",),
+    severity="Error",
+    context="Build",
+    alpha=True,
+    reported_when="Views implement each other in a cycle.",
+)
+_MISSING_PARENT_VIEWS = RuleDefinition(
+    code="MISSING-VALUE",
+    resource_types=("Data model",),
+    severity="Recommendation",
+    context="Build",
+    alpha=True,
+    reported_when="The data model doesn't include views that its views implement, so its GraphQL schema is invalid.",
+)
+_MISSING_REQUIRES_CONSTRAINT = RuleDefinition(
+    code="DEGRADED-PERFORMANCE",
+    resource_types=("View",),
+    severity="Recommendation",
+    context="Build",
+    alpha=True,
+    reported_when="None of the containers of the view require the containers mapped by the views it implements.",
+)
+_MISSING_REVERSE_RELATION_INDEX = RuleDefinition(
+    code="DEGRADED-PERFORMANCE",
+    resource_types=("View", "Container"),
+    severity="Recommendation",
+    context="Build",
+    alpha=True,
+    reported_when="A reverse direct relation goes through a direct relation that has no cursorable B-tree index.",
+)
+_INVALID_CONTAINER_CHANGE = RuleDefinition(
+    code="INVALID-RESOURCE-CHANGE",
+    resource_types=("Container",),
+    severity="Error",
+    context="Build with CDF",
+    reported_when="A deployed property is changed in a way CDF doesn't support, or `usedFor` is changed.",
+)
+_INVALID_VIEW_CHANGE = RuleDefinition(
+    code="INVALID-RESOURCE-CHANGE",
+    resource_types=("View",),
+    severity="Error",
+    context="Build with CDF",
+    reported_when="Properties or `implements` are changed without a new view version.",
+)
+_INVALID_DATA_MODEL_CHANGE = RuleDefinition(
+    code="INVALID-RESOURCE-CHANGE",
+    resource_types=("Data model",),
+    severity="Error",
+    context="Build with CDF",
+    reported_when="The version of a view in the data model is changed without a new data model version.",
+)
+_UNSUPPORTED_CONTAINER_REMOVAL = RuleDefinition(
+    code="UNSUPPORTED-RESOURCE-REMOVAL",
+    resource_types=("Container",),
+    severity="Warning",
+    context="Build with CDF",
+    reported_when="Properties, or enum values of a property, that are deployed are missing from the local file.",
+)
+_UNSUPPORTED_VIEW_REMOVAL = RuleDefinition(
+    code="UNSUPPORTED-RESOURCE-REMOVAL",
+    resource_types=("View",),
+    severity="Warning",
+    context="Build with CDF",
+    reported_when="Properties that are deployed for the same view version are missing from the local file.",
+)
+_UNSUPPORTED_DATA_MODEL_REMOVAL = RuleDefinition(
+    code="UNSUPPORTED-RESOURCE-REMOVAL",
+    resource_types=("Data model",),
+    severity="Warning",
+    context="Build with CDF",
+    reported_when="Views that are deployed for the same data model version are missing from the local file.",
+)
+_EXCEEDED_RESOURCE_LIMIT = RuleDefinition(
+    code="EXCEEDED-LIMIT",
+    resource_types=("Container", "View", "Data model"),
+    severity="Error",
+    context="Build with CDF",
+    reported_when="The container or view has more properties, or the data model has more views, than the project allows.",
+)
+_EXCEEDED_PROJECT_CAPACITY = RuleDefinition(
+    code="EXCEEDED-LIMIT",
+    resource_types=("Space", "Container", "View", "Data model", "Instance"),
+    severity="Error",
+    context="Build capacity",
+    reported_when=(
+        "The deployment would take the project total over its limit, including the limit for soft-deleted instances."
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -131,6 +245,24 @@ class DataModelingLimits(BaseModel):
         )
 
 
+@dataclass
+class _DataModelingInventory:
+    """The data modeling resources used by one validation.
+
+    The local resources are loaded up front. The CDF resources and limits are added as they are retrieved, such
+    that each is requested at most once, and a failure is only reported by the first check requesting it.
+    """
+
+    containers: dict[ContainerId, _LocalContainer] = field(default_factory=dict)
+    views: dict[ViewId, _LocalView] = field(default_factory=dict)
+    data_models: dict[DataModelId, _LocalDataModel] = field(default_factory=dict)
+    cdf_containers: dict[ContainerId, ContainerResponse] = field(default_factory=dict)
+    requested_container_ids: set[ContainerId] = field(default_factory=set)
+    cdf_views: dict[ViewId, ViewResponse] = field(default_factory=dict)
+    requested_view_ids: set[ViewId] = field(default_factory=set)
+    limits: DataModelingLimits | None = None
+
+
 def _count_phrase(count_by_resource: _CountByResource) -> str:
     """For example, '1 node and 2 edges'. Resource names are plural, such as 'nodes' and 'data models'."""
     return humanize_collection(
@@ -149,15 +281,9 @@ def _source_file(ref: ResourceRef) -> Path:
     return ref.source
 
 
-def _exceeded_limit(ref: ResourceRef, message: str, fix: str, keys: Sequence[str] = ()) -> BuildError:
+def _exceeded_limit(ref: ResourceRef, message: str, fix: str, keys: Sequence[str] = ()) -> Insight:
     return with_position(
-        BuildError(
-            code="EXCEEDED-LIMIT",
-            message=message,
-            fix=fix,
-            source_file=_source_file(ref),
-            alpha=Flags.ALPHA_RULES.is_enabled(),
-        ),
+        _EXCEEDED_RESOURCE_LIMIT.create(message=message, fix=fix, source_file=_source_file(ref)),
         keys=keys,
         values=identifier_values(ref.identifier),
         variables=ref.variables,
@@ -185,22 +311,25 @@ class DataModelingRuleSet(ToolkitRuleSet):
     )
     CONTEXT = frozenset({"local"})
     DISPLAY_NAME = "Data modeling"
+    RULES = (
+        _UNVERIFIED_REFERENCED_PROPERTY,
+        _MISSING_REFERENCED_PROPERTY,
+        _NOT_DIRECT_RELATION,
+        _IMPLEMENTS_CYCLE,
+        _MISSING_PARENT_VIEWS,
+        _MISSING_REQUIRES_CONSTRAINT,
+        _MISSING_REVERSE_RELATION_INDEX,
+        _INVALID_CONTAINER_CHANGE,
+        _INVALID_VIEW_CHANGE,
+        _INVALID_DATA_MODEL_CHANGE,
+        _UNSUPPORTED_CONTAINER_REMOVAL,
+        _UNSUPPORTED_VIEW_REMOVAL,
+        _UNSUPPORTED_DATA_MODEL_REMOVAL,
+        _EXCEEDED_RESOURCE_LIMIT,
+        _EXCEEDED_PROJECT_CAPACITY,
+    )
 
-    def __init__(
-        self,
-        resources: Sequence[ResourceRef] | None = None,
-        results: Sequence[DeploymentResult] | None = None,
-        client: ToolkitClient | None = None,
-    ) -> None:
-        super().__init__(resources, results, client)
-        self._local_by_io: dict[type[Any], dict[Any, tuple[ResourceRef, Any]]] = {}
-        self._limits: DataModelingLimits | None = None
-        self._cdf_containers: dict[ContainerId, ContainerResponse] = {}
-        self._requested_container_ids: set[ContainerId] = set()
-        self._cdf_views: dict[ViewId, ViewResponse] = {}
-        self._requested_view_ids: set[ViewId] = set()
-
-    def get_status(self) -> RuleSetStatus:
+    def get_status(self, data: ValidationInput) -> RuleSetStatus:
         if self.client is None:
             return RuleSetStatus(
                 code="reduced",
@@ -209,7 +338,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
                     "within the provided modules, but not validate against CDF."
                 ),
             )
-        if not self.results:
+        if not data.results:
             return RuleSetStatus(
                 code="ready",
                 message=(
@@ -225,57 +354,57 @@ class DataModelingRuleSet(ToolkitRuleSet):
             ),
         )
 
-    def validate(self) -> Iterable[Insight | InternalValidatorException]:
-        yield from self._check_schema_references()
-        if Flags.ALPHA_RULES.is_enabled():
-            yield from self._check_schema_design()
-        if self.client is None:
-            return
-        yield from self._validate_data_modeling_changes(self.client)
-        yield from self._check_data_modeling_limits(self.client)
-        if self.results:
-            yield from self._check_data_modeling_capacity(self.client, self.results)
-
-    def _check_schema_references(self) -> Iterable[Insight | InternalValidatorException]:
+    def validate(self, data: ValidationInput) -> Iterable[Insight | InternalValidatorException]:
         try:
-            local_containers = self._load_containers()
-            local_views = self._load_views()
+            inventory = self._load_inventory(data)
         except Exception as e:
             yield InternalValidatorException(
-                message=f"Failed to load local containers and views: {e}",
+                message=f"Failed to load local data modeling resources: {e}",
                 source="DataModeling",
             )
             return
-        references = self._find_references(local_views)
-        yield from self._validate_references(references, local_containers, local_views)
-
-    def _check_schema_design(self) -> Iterable[Insight | InternalValidatorException]:
-        """Checks the implements graph of views, and the requires constraints and indexes needed for queries."""
-        try:
-            local_containers = self._load_containers()
-            local_views = self._load_views()
-        except Exception:
-            # Already reported by the schema reference check.
+        yield from self._check_schema_references(inventory)
+        yield from self._check_schema_design(inventory)
+        if self.client is None:
             return
-        implements_graph, view_error = self._implements_graph(local_views)
+        yield from self._validate_data_modeling_changes(self.client, inventory)
+        yield from self._check_data_modeling_limits(self.client, inventory)
+        if data.results:
+            yield from self._check_data_modeling_capacity(self.client, inventory, data.results)
+
+    def _check_schema_references(
+        self, inventory: _DataModelingInventory
+    ) -> Iterable[Insight | InternalValidatorException]:
+        references = self._find_references(inventory.views)
+        yield from self._validate_references(inventory, references)
+
+    def _check_schema_design(self, inventory: _DataModelingInventory) -> Iterable[Insight | InternalValidatorException]:
+        """Checks the implements graph of views, and the requires constraints and indexes needed for queries."""
+        model_view_ids = {
+            view_id for _, data_model in inventory.data_models.values() for view_id in data_model.views or []
+        }
+        implements_graph, view_error = self._implements_graph(inventory, model_view_ids)
         if view_error is not None:
             yield view_error
         cycles = self._implements_cycles(implements_graph)
-        yield from self._check_implements_cycles(cycles, local_views)
+        yield from self._check_implements_cycles(cycles, inventory.views)
         in_cycle = {view_id for cycle in cycles for view_id in cycle}
-        yield from self._check_requires_constraints(local_containers, local_views, skip=in_cycle)
-        yield from self._check_reverse_relation_indexes(local_containers, local_views)
+        yield from self._check_requires_constraints(inventory, skip=in_cycle)
+        yield from self._check_reverse_relation_indexes(inventory)
+        yield from self._check_missing_parent_views(inventory.data_models, implements_graph)
 
     def _implements_graph(
-        self, local_views: dict[ViewId, _LocalView]
+        self, inventory: _DataModelingInventory, other_view_ids: set[ViewId] | None = None
     ) -> tuple[dict[ViewId, list[ViewId]], InternalValidatorException | None]:
-        """The implemented views by view, for the local views and the CDF views they implement, directly or
-        transitively. Local views take precedence over their deployed version. Views not found are leaves."""
-        graph = {view_id: list(view_request.implements or []) for view_id, (_, view_request) in local_views.items()}
+        """The implemented views by view, for the local views, the other views, and the CDF views they implement,
+        directly or transitively. Local views take precedence over their deployed version. Views not found are
+        leaves."""
+        graph = {view_id: list(view_request.implements or []) for view_id, (_, view_request) in inventory.views.items()}
         first_error: InternalValidatorException | None = None
         frontier = {parent_id for parents in graph.values() for parent_id in parents if parent_id not in graph}
+        frontier |= {view_id for view_id in other_view_ids or set() if view_id not in graph}
         while frontier:
-            cdf_views, error = self._retrieve_views(frontier)
+            cdf_views, error = self._retrieve_views(inventory, frontier)
             first_error = first_error or error
             for view_id in frontier:
                 graph[view_id] = list(cdf_views[view_id].implements or []) if view_id in cdf_views else []
@@ -293,12 +422,10 @@ class DataModelingRuleSet(ToolkitRuleSet):
             resource, _ = local_views[local_view_id]
             path = " -> ".join(str(view_id) for view_id in (*cycle, cycle[0]))
             yield with_position(
-                BuildError(
-                    code="INVALID-VALUE",
+                _IMPLEMENTS_CYCLE.create(
                     message=f"Detected a cycle of view implements: {path}.",
                     fix="Remove one of the implements in the cycle. Views cannot inherit from themselves.",
                     source_file=_source_file(resource),
-                    alpha=Flags.ALPHA_RULES.is_enabled(),
                 ),
                 keys=["implements"],
                 variables=resource.variables,
@@ -344,17 +471,63 @@ class DataModelingRuleSet(ToolkitRuleSet):
             cls._find_cycles(parent_id, implements_graph, visited, path, cycles)
         path.pop()
 
+    @classmethod
+    def _check_missing_parent_views(
+        cls, local_data_models: dict[DataModelId, _LocalDataModel], implements_graph: dict[ViewId, list[ViewId]]
+    ) -> Iterable[Insight]:
+        """Recommends adding the views implemented, directly or transitively, by the views of a data model to it.
+
+        The implemented views become interfaces in the GraphQL schema generated for the data model, and the
+        schema is invalid if an interface is not part of the data model.
+        """
+        for model_id, (resource, data_model) in local_data_models.items():
+            model_views = data_model.views or []
+            included = set(model_views)
+            missing: list[ViewId] = []
+            for view_id in model_views:
+                for ancestor_id in cls._ancestors(view_id, implements_graph):
+                    if ancestor_id not in included and ancestor_id not in missing:
+                        missing.append(ancestor_id)
+            if not missing:
+                continue
+            noun = "view" if len(missing) == 1 else "views"
+            labels = humanize_collection([f"'{view_id}'" for view_id in missing], sort=False)
+            yield with_position(
+                _MISSING_PARENT_VIEWS.create(
+                    message=(
+                        f"Data model {quote_identifier(model_id)} is missing the {noun} {labels}, implemented by "
+                        "its views. Implemented views become interfaces in the GraphQL schema of the data model, "
+                        "and the schema is invalid if an interface is not part of the data model."
+                    ),
+                    fix=f"Add {labels} to the views of the data model.",
+                    source_file=_source_file(resource),
+                ),
+                keys=["views"],
+                variables=resource.variables,
+            )
+
+    @staticmethod
+    def _ancestors(view_id: ViewId, implements_graph: dict[ViewId, list[ViewId]]) -> list[ViewId]:
+        """The views implemented by the view, directly or transitively, in depth-first order."""
+        ancestors: list[ViewId] = []
+        stack = list(reversed(implements_graph.get(view_id, [])))
+        while stack:
+            parent_id = stack.pop()
+            if parent_id == view_id or parent_id in ancestors:
+                continue
+            ancestors.append(parent_id)
+            stack.extend(reversed(implements_graph.get(parent_id, [])))
+        return ancestors
+
     def _check_requires_constraints(
-        self,
-        local_containers: dict[ContainerId, _LocalContainer],
-        local_views: dict[ViewId, _LocalView],
-        skip: set[ViewId],
+        self, inventory: _DataModelingInventory, skip: set[ViewId]
     ) -> Iterable[Insight | InternalValidatorException]:
         """Recommends requires constraints from the containers of a view to the containers of the views it implements.
 
         Queries through a view are optimized when one of its containers requires, directly or transitively,
         all the other containers the view maps to.
         """
+        local_containers, local_views = inventory.containers, inventory.views
         ancestors_by_view = {
             view_id: self._view_precedence(view_id, local_views)[1:]
             for view_id, (_, view_request) in local_views.items()
@@ -366,7 +539,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             for ancestor_id in ancestors
             if ancestor_id not in local_views
         }
-        cdf_views, view_error = self._retrieve_views(remote_ancestor_ids)
+        cdf_views, view_error = self._retrieve_views(inventory, remote_ancestor_ids)
         if view_error is not None:
             yield view_error
 
@@ -386,7 +559,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             has_unresolved = False
             first_error: InternalValidatorException | None = None
             for source in sources:
-                reachable, unresolved, error = self._required_containers({source}, local_containers)
+                reachable, unresolved, error = self._required_containers({source}, inventory)
                 first_error = first_error or error
                 has_unresolved = has_unresolved or bool(unresolved)
                 missing_by_source[source] = frozenset(targets - reachable)
@@ -398,7 +571,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             missing = min(missing_by_source.values(), key=lambda m: (len(m), sorted(str(c) for c in m)))
             best_sources = {source for source, source_missing in missing_by_source.items() if source_missing == missing}
             yield self._missing_requires_recommendation(
-                resource, view_id, best_sources, self._minimal_requires(set(missing), local_containers)
+                resource, view_id, best_sources, self._minimal_requires(set(missing), inventory)
             )
 
     @staticmethod
@@ -434,19 +607,20 @@ class DataModelingRuleSet(ToolkitRuleSet):
         return containers
 
     def _required_containers(
-        self, starts: set[ContainerId], local_containers: dict[ContainerId, _LocalContainer]
+        self, starts: set[ContainerId], inventory: _DataModelingInventory
     ) -> tuple[set[ContainerId], set[ContainerId], InternalValidatorException | None]:
         """The containers required, directly or transitively, by the start containers, including the start containers.
 
         Returns the reachable containers, the reachable containers that were not found locally or in CDF, and any
         error from retrieving containers from CDF.
         """
+        local_containers = inventory.containers
         reachable = set(starts)
         unresolved: set[ContainerId] = set()
         first_error: InternalValidatorException | None = None
         frontier = set(starts)
         while frontier:
-            cdf_containers, error = self._retrieve_containers(frontier - set(local_containers))
+            cdf_containers, error = self._retrieve_containers(inventory, frontier - set(local_containers))
             first_error = first_error or error
             next_frontier: set[ContainerId] = set()
             for container_id in frontier:
@@ -465,14 +639,12 @@ class DataModelingRuleSet(ToolkitRuleSet):
             frontier = next_frontier
         return reachable, unresolved, first_error
 
-    def _minimal_requires(
-        self, missing: set[ContainerId], local_containers: dict[ContainerId, _LocalContainer]
-    ) -> list[ContainerId]:
+    def _minimal_requires(self, missing: set[ContainerId], inventory: _DataModelingInventory) -> list[ContainerId]:
         """The missing containers that are not already required by another missing container."""
         # Retrieved in one request, instead of one request per container below.
-        self._retrieve_containers(missing - set(local_containers))
+        self._retrieve_containers(inventory, missing - set(inventory.containers))
         required_by = {
-            container_id: self._required_containers({container_id}, local_containers)[0] - {container_id}
+            container_id: self._required_containers({container_id}, inventory)[0] - {container_id}
             for container_id in missing
         }
         minimal = [
@@ -485,7 +657,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
     @staticmethod
     def _missing_requires_recommendation(
         resource: ResourceRef, view_id: ViewId, sources: set[ContainerId], to_require: list[ContainerId]
-    ) -> Recommendation:
+    ) -> Insight:
         source_names = [f"'{container_id}'" for container_id in sorted(sources, key=str)]
         source_text = (
             f"container {source_names[0]}"
@@ -495,8 +667,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
         required = humanize_collection([f"'{container_id}'" for container_id in to_require], sort=False)
         constraints = "a 'requires' constraint" if len(to_require) == 1 else "'requires' constraints"
         return with_position(
-            Recommendation(
-                code="DEGRADED-PERFORMANCE",
+            _MISSING_REQUIRES_CONSTRAINT.create(
                 message=(
                     f"View '{view_id}' is not optimized for querying. None of its own containers require "
                     f"{required}, mapped by the views it implements."
@@ -506,16 +677,16 @@ class DataModelingRuleSet(ToolkitRuleSet):
                     f"must then exist in {required} before they can be written to the requiring container."
                 ),
                 source_file=_source_file(resource),
-                alpha=Flags.ALPHA_RULES.is_enabled(),
             ),
             keys=["implements"],
             variables=resource.variables,
         )
 
     def _check_reverse_relation_indexes(
-        self, local_containers: dict[ContainerId, _LocalContainer], local_views: dict[ViewId, _LocalView]
+        self, inventory: _DataModelingInventory
     ) -> Iterable[Insight | InternalValidatorException]:
         """Recommends a cursorable B-tree index on the direct relations that reverse direct relations go through."""
+        local_containers, local_views = inventory.containers, inventory.views
         relations = [
             relation
             for relation in self._find_references(local_views).reverse_direct_relations
@@ -524,7 +695,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
         needed_view_ids = {
             relation.through: self._reverse_fetch_ids(relation.through, local_views)[1] for relation in relations
         }
-        cdf_views, view_error = self._retrieve_views(set().union(*needed_view_ids.values()))
+        cdf_views, view_error = self._retrieve_views(inventory, set().union(*needed_view_ids.values()))
         if view_error is not None:
             yield view_error
 
@@ -542,7 +713,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             if property_id
             not in (local_containers[container_id][1].properties if container_id in local_containers else {})
         }
-        cdf_containers, container_error = self._retrieve_containers(remote_ids)
+        cdf_containers, container_error = self._retrieve_containers(inventory, remote_ids)
         if container_error is not None:
             yield container_error
 
@@ -598,8 +769,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
     ) -> Iterable[Insight]:
         for resource in relation.resources:
             yield with_position(
-                Recommendation(
-                    code="DEGRADED-PERFORMANCE",
+                _MISSING_REVERSE_RELATION_INDEX.create(
                     message=(
                         f"The reverse direct relation through '{relation.through}' in "
                         f"{self._referenced_by(resource)} cannot be queried efficiently, since the direct relation "
@@ -610,7 +780,6 @@ class DataModelingRuleSet(ToolkitRuleSet):
                         f"in container '{container_id}'."
                     ),
                     source_file=_source_file(resource),
-                    alpha=Flags.ALPHA_RULES.is_enabled(),
                 ),
                 values=[relation.through.identifier],
                 variables=resource.variables,
@@ -638,11 +807,9 @@ class DataModelingRuleSet(ToolkitRuleSet):
         )
 
     def _validate_references(
-        self,
-        references: _SchemaReferences,
-        local_containers: dict[ContainerId, _LocalContainer],
-        local_views: dict[ViewId, _LocalView],
+        self, inventory: _DataModelingInventory, references: _SchemaReferences
     ) -> Iterable[Insight | InternalValidatorException]:
+        local_containers, local_views = inventory.containers, inventory.views
         missing_container_properties: list[_ContainerPropertyReference] = []
         for property_ref in references.container_properties:
             if contains_unresolved_variable(property_ref.label):
@@ -679,22 +846,20 @@ class DataModelingRuleSet(ToolkitRuleSet):
             yield from self._unverified_properties(missing_container_properties)
             yield from self._unverified_reverses(missing_reverses)
             return
-        yield from self._validate_missing_in_cdf(
-            missing_container_properties, missing_reverses, local_containers, local_views
-        )
+        yield from self._validate_missing_in_cdf(inventory, missing_container_properties, missing_reverses)
 
     def _validate_missing_in_cdf(
         self,
+        inventory: _DataModelingInventory,
         missing_properties: list[_ContainerPropertyReference],
         missing_reverses: list[_ReverseDirectRelationReference],
-        local_containers: dict[ContainerId, _LocalContainer],
-        local_views: dict[ViewId, _LocalView],
     ) -> Iterable[Insight | InternalValidatorException]:
+        local_containers, local_views = inventory.containers, inventory.views
         container_ids, view_ids = self._ids_to_fetch(missing_properties, missing_reverses, local_views)
-        cdf_containers, container_error = self._retrieve_containers(container_ids)
+        cdf_containers, container_error = self._retrieve_containers(inventory, container_ids)
         if container_error is not None:
             yield container_error
-        cdf_views, view_error = self._retrieve_views(view_ids)
+        cdf_views, view_error = self._retrieve_views(inventory, view_ids)
         if view_error is not None:
             yield view_error
 
@@ -877,41 +1042,34 @@ class DataModelingRuleSet(ToolkitRuleSet):
             return cdf_container.properties[property_identifier]
         return None
 
-    def _load_containers(self) -> dict[ContainerId, _LocalContainer]:
-        return self._load_local(ContainerIO(self._load_client()))
-
-    def _load_views(self) -> dict[ViewId, _LocalView]:
-        return self._load_local(ViewIO(self._load_client()))
-
-    def _load_data_models(self) -> dict[DataModelId, _LocalDataModel]:
-        return self._load_local(DataModelIO(self._load_client()))
-
-    def _load_local(
-        self,
-        crud: ResourceIO[_resource_base.T_Identifier, _resource_base.T_RequestResource, Any, Any],
-    ) -> dict[_resource_base.T_Identifier, tuple[ResourceRef, _resource_base.T_RequestResource]]:
-        """Loads the local resources of the CRUD's type, the same way ``cdf deploy`` does. Cached per CRUD type."""
-        crud_type = type(crud)
-        if crud_type not in self._local_by_io:
-            local_by_id: dict[Any, tuple[ResourceRef, Any]] = {}
-            for resource, validatable in self.resources.get_refs_and_resource_of_type(crud):
-                if isinstance(resource.source, Path):
-                    local_by_id[crud.get_id(validatable.request)] = (resource, validatable.request)
-            self._local_by_io[crud_type] = local_by_id
-        return cast(
-            dict[_resource_base.T_Identifier, tuple[ResourceRef, _resource_base.T_RequestResource]],
-            self._local_by_io[crud_type],
+    def _load_inventory(self, data: ValidationInput) -> _DataModelingInventory:
+        client = self._load_client()
+        return _DataModelingInventory(
+            containers=self._load_local(data, ContainerIO(client)),
+            views=self._load_local(data, ViewIO(client)),
+            data_models=self._load_local(data, DataModelIO(client)),
         )
 
+    @staticmethod
+    def _load_local(
+        data: ValidationInput,
+        crud: ResourceIO[_resource_base.T_Identifier, _resource_base.T_RequestResource, Any, Any],
+    ) -> dict[_resource_base.T_Identifier, tuple[ResourceRef, _resource_base.T_RequestResource]]:
+        """Loads the local resources of the CRUD's type, the same way ``cdf deploy`` does."""
+        return {
+            crud.get_id(validatable.request): (resource, validatable.request)
+            for resource, validatable in data.get_refs_and_resource_of_type(crud)
+            if isinstance(resource.source, Path)
+        }
+
     def _retrieve_containers(
-        self, container_ids: set[ContainerId]
+        self, inventory: _DataModelingInventory, container_ids: set[ContainerId]
     ) -> tuple[dict[ContainerId, ContainerResponse], InternalValidatorException | None]:
-        """Retrieves containers from CDF. Each container is requested at most once, so a failure is only reported
-        to the first caller."""
+        """Retrieves containers from CDF, unless already requested for the inventory."""
         if not container_ids or self.client is None:
             return {}, None
-        to_request = container_ids - self._requested_container_ids
-        self._requested_container_ids.update(to_request)
+        to_request = container_ids - inventory.requested_container_ids
+        inventory.requested_container_ids.update(to_request)
         error: InternalValidatorException | None = None
         if to_request:
             try:
@@ -922,22 +1080,21 @@ class DataModelingRuleSet(ToolkitRuleSet):
                     source=ContainerIO.kind,
                 )
             else:
-                self._cdf_containers.update({item.as_id(): item for item in items})
+                inventory.cdf_containers.update({item.as_id(): item for item in items})
         return {
-            container_id: self._cdf_containers[container_id]
+            container_id: inventory.cdf_containers[container_id]
             for container_id in container_ids
-            if container_id in self._cdf_containers
+            if container_id in inventory.cdf_containers
         }, error
 
     def _retrieve_views(
-        self, view_ids: set[ViewId]
+        self, inventory: _DataModelingInventory, view_ids: set[ViewId]
     ) -> tuple[dict[ViewId, ViewResponse], InternalValidatorException | None]:
-        """Retrieves views, with inherited properties, from CDF. Each view is requested at most once, so a failure
-        is only reported to the first caller."""
+        """Retrieves views, with inherited properties, from CDF, unless already requested for the inventory."""
         if not view_ids or self.client is None:
             return {}, None
-        to_request = view_ids - self._requested_view_ids
-        self._requested_view_ids.update(to_request)
+        to_request = view_ids - inventory.requested_view_ids
+        inventory.requested_view_ids.update(to_request)
         error: InternalValidatorException | None = None
         if to_request:
             try:
@@ -948,15 +1105,14 @@ class DataModelingRuleSet(ToolkitRuleSet):
                     source=ViewIO.kind,
                 )
             else:
-                self._cdf_views.update({item.as_id(): item for item in items})
-        return {view_id: self._cdf_views[view_id] for view_id in view_ids if view_id in self._cdf_views}, error
+                inventory.cdf_views.update({item.as_id(): item for item in items})
+        return {view_id: inventory.cdf_views[view_id] for view_id in view_ids if view_id in inventory.cdf_views}, error
 
     def _unverified_properties(self, missing_properties: list[_ContainerPropertyReference]) -> Iterable[Insight]:
         for ref in missing_properties:
             for resource in ref.resources:
                 yield with_position(
-                    BuildWarning(
-                        code="UNVERIFIED-REFERENCED-PROPERTY",
+                    _UNVERIFIED_REFERENCED_PROPERTY.create(
                         message=(
                             f"Missing container property '{ref.label}'. "
                             f"It is referenced by {self._referenced_by(resource)}."
@@ -975,8 +1131,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
         for ref in missing_reverses:
             for resource in ref.resources:
                 yield with_position(
-                    BuildWarning(
-                        code="UNVERIFIED-REFERENCED-PROPERTY",
+                    _UNVERIFIED_REFERENCED_PROPERTY.create(
                         message=(
                             f"Missing direct relation '{ref.through}'. "
                             f"It is referenced by {self._referenced_by(resource)}."
@@ -994,8 +1149,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
     def _unknown_property_errors(self, ref: _ContainerPropertyReference) -> Iterable[Insight]:
         for resource in ref.resources:
             yield with_position(
-                BuildError(
-                    code="MISSING-REFERENCED-PROPERTY",
+                _MISSING_REFERENCED_PROPERTY.create(
                     message=f"Container property '{ref.label}' does not exist locally or in CDF. "
                     f"It is referenced by {quote_identifier(resource.identifier)}.",
                     fix="Ensure that the container property exists or remove the reference to it.",
@@ -1008,8 +1162,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
     def _unknown_reverse_errors(self, ref: _ReverseDirectRelationReference) -> Iterable[Insight]:
         for resource in ref.resources:
             yield with_position(
-                BuildError(
-                    code="MISSING-REFERENCED-PROPERTY",
+                _MISSING_REFERENCED_PROPERTY.create(
                     message=f"Direct relation '{ref.through}' does not exist locally or in CDF. "
                     f"It is referenced by {quote_identifier(resource.identifier)}.",
                     fix="Ensure that the direct relation exists or remove the reference to it.",
@@ -1022,8 +1175,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
     def _not_direct_errors(self, ref: _ReverseDirectRelationReference) -> Iterable[Insight]:
         for resource in ref.resources:
             yield with_position(
-                BuildError(
-                    code="INVALID-REFERENCED-PROPERTY",
+                _NOT_DIRECT_RELATION.create(
                     message=(
                         f"Reverse direct relation through '{ref.through}' points at '{ref.through.identifier}', "
                         "which is not a direct relation."
@@ -1045,28 +1197,30 @@ class DataModelingRuleSet(ToolkitRuleSet):
         if resource not in resources:
             resources.append(resource)
 
-    def _validate_data_modeling_changes(self, client: ToolkitClient) -> Iterable[Insight | InternalValidatorException]:
+    def _validate_data_modeling_changes(
+        self, client: ToolkitClient, inventory: _DataModelingInventory
+    ) -> Iterable[Insight | InternalValidatorException]:
         """Reports local container, view and data model changes that CDF will silently drop on deploy.
 
         Containers cannot have properties removed, and views and data models are immutable per version.
         Today this is only discovered during (or after) ``cdf deploy``. This surfaces the same findings
         during ``cdf build``.
         """
-        yield from self._compare_data_modeling_resource(ContainerIO(client))
-        yield from self._compare_data_modeling_resource(ViewIO(client))
-        yield from self._compare_data_modeling_resource(DataModelIO(client))
+        yield from self._compare_data_modeling_resource(ContainerIO(client), inventory.containers)
+        yield from self._compare_data_modeling_resource(ViewIO(client), inventory.views)
+        yield from self._compare_data_modeling_resource(DataModelIO(client), inventory.data_models)
 
     def _compare_data_modeling_resource(
         self,
         crud: ResourceIO[
             _resource_base.T_Identifier, _resource_base.T_RequestResource, _resource_base.T_ResponseResource, Any
         ],
+        local_by_id: Mapping[_resource_base.T_Identifier, tuple[ResourceRef, _resource_base.T_RequestResource]],
     ) -> Iterable[Insight | InternalValidatorException]:
         """Compare one data-modeling resource type against CDF."""
+        if not local_by_id:
+            return
         try:
-            local_by_id = self._load_local(crud)
-            if not local_by_id:
-                return
             cdf_items = crud.retrieve(list(local_by_id.keys()))
         except ToolkitAPIError as e:
             yield InternalValidatorException(
@@ -1143,14 +1297,16 @@ class DataModelingRuleSet(ToolkitRuleSet):
         Per CDF's container property update rules: the type (including list state, collation and, for
         direct relations, the target container), and autoIncrement can never change. A property can go
         from nullable to non-nullable, but not the other way around. Everything else (name, description,
-        defaultValue) is metadata and can always change.
+        defaultValue) is metadata and can always change. Enum values can be added, while removed enum
+        values are reported separately as a warning.
 
         Fields left unset locally (list, collation, ...) fall back to CDF's own defaults, so an omitted
         field is never treated as a change: only fields the local YAML actually set are compared.
         """
         local_type, cdf_type = local_property.type, cdf_property.type
         if type(local_type) is not type(cdf_type) or any(
-            field_name != "type" and getattr(local_type, field_name) != getattr(cdf_type, field_name)
+            field_name not in {"type", "values", "unit"}
+            and getattr(local_type, field_name) != getattr(cdf_type, field_name)
             for field_name in local_type.model_fields_set
         ):
             return True
@@ -1162,6 +1318,15 @@ class DataModelingRuleSet(ToolkitRuleSet):
         if cdf_property.nullable is False and local_property.nullable is True:
             return True
         return False
+
+    @staticmethod
+    def _removed_enum_values(
+        local_property: ContainerPropertyDefinition, cdf_property: ContainerPropertyDefinition
+    ) -> list[str]:
+        local_type, cdf_type = local_property.type, cdf_property.type
+        if not isinstance(local_type, EnumProperty) or not isinstance(cdf_type, EnumProperty):
+            return []
+        return sorted(set(cdf_type.values) - set(local_type.values))
 
     def _container_insights(
         self,
@@ -1183,8 +1348,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             removed = sorted(set(cdf_properties) - set(local_properties))
             affected = humanize_collection([f"{name!r}" for name in sorted({*removed, *changed})])
             yield with_position(
-                BuildError(
-                    code="INVALID-RESOURCE-CHANGE",
+                _INVALID_CONTAINER_CHANGE.create(
                     message=(
                         f"Local config for container {container_id} has some properties {affected} that have been modified in a way CDF "
                         f"does not support. Deploying the current local YAML config will not apply these changes to the container in CDF."
@@ -1199,8 +1363,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
         missing = sorted(set(cdf_properties) - set(local_properties))
         if missing and not changed:
             yield with_position(
-                BuildWarning(
-                    code="UNSUPPORTED-RESOURCE-REMOVAL",
+                _UNSUPPORTED_CONTAINER_REMOVAL.create(
                     message=(
                         f"Local config for container {container_id} is missing properties "
                         f"{humanize_collection([f'{name!r}' for name in missing])} that have previously been deployed to CDF. "
@@ -1214,6 +1377,27 @@ class DataModelingRuleSet(ToolkitRuleSet):
                 keys=["properties"],
             )
 
+        for name in sorted(set(cdf_properties) & set(local_properties)):
+            if name in changed:
+                continue
+            removed_values = self._removed_enum_values(local_properties[name], cdf_properties[name])
+            if not removed_values:
+                continue
+            yield with_position(
+                _UNSUPPORTED_CONTAINER_REMOVAL.create(
+                    message=(
+                        f"Local config for container {container_id} is missing enum values "
+                        f"{humanize_collection([f'{value!r}' for value in removed_values])} of property {name!r} that have previously been deployed to CDF. "
+                        f"Deploying the current local YAML config will not remove or rename them in the container in CDF, since this is not a supported operation."
+                    ),
+                    fix=(
+                        f"Add the enum values back to your local YAML config, or use 'cdf modules pull' to sync your local container config with the deployed version. See {URL.dm_changes_docs}."
+                    ),
+                    source_file=source_path,
+                ),
+                keys=[name, "properties"],
+            )
+
         # usedFor defaults to "node" when omitted, both locally and by CDF, so an omitted local value is
         # treated as an explicit "node" request rather than "no change requested".
         local_used_for = local_request.used_for or "node"
@@ -1221,8 +1405,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             # usedFor cannot change once set; every other top-level container field (name, description)
             # is metadata and CDF applies changes to it without restriction, so it is not checked here.
             yield with_position(
-                BuildError(
-                    code="INVALID-RESOURCE-CHANGE",
+                _INVALID_CONTAINER_CHANGE.create(
                     message=(
                         f"Local config for container {container_id} has modified usedFor ('{local_used_for}') compared to the deployed "
                         f"container in CDF ('{cdf_response.used_for}'). CDF does not support changing the usedFor of an existing container, so deploying the current "
@@ -1256,8 +1439,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
         if changed:
             affected = humanize_collection([f"{name!r}" for name in sorted({*removed, *changed})])
             yield with_position(
-                BuildError(
-                    code="INVALID-RESOURCE-CHANGE",
+                _INVALID_VIEW_CHANGE.create(
                     message=(
                         f"Local config for view {view_id} has some properties {affected} that have been modified in a way CDF "
                         f"does not support without a version bump. Deploying the current local YAML config will not apply "
@@ -1272,8 +1454,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             )
         elif removed:
             yield with_position(
-                BuildWarning(
-                    code="UNSUPPORTED-RESOURCE-REMOVAL",
+                _UNSUPPORTED_VIEW_REMOVAL.create(
                     message=(
                         f"Local config for view {view_id} is missing properties "
                         f"{humanize_collection([f'{name!r}' for name in removed])} that have previously been deployed to CDF for the "
@@ -1290,8 +1471,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             # implements can break clients relying on inherited properties, so it requires a version bump.
             # name, description and filter are metadata/query-only and can always change.
             yield with_position(
-                BuildError(
-                    code="INVALID-RESOURCE-CHANGE",
+                _INVALID_VIEW_CHANGE.create(
                     message=(
                         f"Local config for view {view_id} has changed implements compared to the view version already deployed to CDF"
                     ),
@@ -1330,8 +1510,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
                     for view_id, local_version in version_changed
                 ]
             )
-            insight = BuildError(
-                code="INVALID-RESOURCE-CHANGE",
+            insight = _INVALID_DATA_MODEL_CHANGE.create(
                 message=(
                     f"Local config for data model {data_model_id} has changed the view version of {changes} compared to the existing deployed data model version in CDF. "
                     "View version used by a data model can only be updated if you also update the data model version."
@@ -1348,8 +1527,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
 
         if removed:
             yield with_position(
-                BuildWarning(
-                    code="UNSUPPORTED-RESOURCE-REMOVAL",
+                _UNSUPPORTED_DATA_MODEL_REMOVAL.create(
                     message=(
                         f"Local config for data model {data_model_id} is missing the view(s) "
                         f"{humanize_collection([f'{view_id!s}' for view_id in removed])} compared to the existing deployed data model version in CDF. "
@@ -1363,36 +1541,28 @@ class DataModelingRuleSet(ToolkitRuleSet):
                 keys=["views"],
             )
 
-    def _check_data_modeling_limits(self, client: ToolkitClient) -> Iterable[Insight | InternalValidatorException]:
+    def _check_data_modeling_limits(
+        self, client: ToolkitClient, inventory: _DataModelingInventory
+    ) -> Iterable[Insight | InternalValidatorException]:
         """Checks property and per-resource data modeling limits from the local configuration."""
-        try:
-            containers = self._load_containers()
-            views = self._load_views()
-            data_models = self._load_data_models()
-        except Exception as error:
-            yield InternalValidatorException(
-                message=f"Failed to load local data modeling resources for limit checks: {error}",
-                source="DataModeling",
-            )
+        if not (inventory.containers or inventory.views or inventory.data_models):
             return
-        if not (containers or views or data_models):
-            return
-        limits, limits_error = self._retrieve_limits(client)
+        limits, limits_error = self._retrieve_limits(client, inventory)
         if limits is None:
             if limits_error is not None:
                 yield limits_error
             return
-        yield from self._check_local_limits(limits, containers, views, data_models)
+        yield from self._check_local_limits(limits, inventory.containers, inventory.views, inventory.data_models)
 
     def _check_data_modeling_capacity(
-        self, client: ToolkitClient, results: Sequence[DeploymentResult]
+        self, client: ToolkitClient, inventory: _DataModelingInventory, results: Sequence[DeploymentResult]
     ) -> Iterable[Insight | InternalValidatorException]:
         """Checks that the project capacity (how many spaces, views, instances, and so on would exist
         after deploy) stays within the data modeling limits.
 
         Deployment results are the only way to know what would be created and deleted.
         """
-        limits, limits_error = self._retrieve_limits(client)
+        limits, limits_error = self._retrieve_limits(client, inventory)
         if limits is None:
             if limits_error is not None:
                 yield limits_error
@@ -1406,13 +1576,14 @@ class DataModelingRuleSet(ToolkitRuleSet):
             return
         yield from self._check_project_capacity(client, limits, statistics, results)
 
+    @staticmethod
     def _retrieve_limits(
-        self, client: ToolkitClient
+        client: ToolkitClient, inventory: _DataModelingInventory
     ) -> tuple[DataModelingLimits | None, InternalValidatorException | None]:
-        if self._limits is not None:
-            return self._limits, None
+        if inventory.limits is not None:
+            return inventory.limits, None
         try:
-            self._limits = DataModelingLimits.from_responses(
+            inventory.limits = DataModelingLimits.from_responses(
                 client.limits.list(limit=None, prefix=_DATA_MODELING_LIMIT_PREFIX)
             )
         except ToolkitAPIError as error:
@@ -1423,7 +1594,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             return None, InternalValidatorException(
                 message=f"Failed to parse data modeling limits: {error}", source="DataModeling"
             )
-        return self._limits, None
+        return inventory.limits, None
 
     def _check_local_limits(
         self,
@@ -1512,8 +1683,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
             change = f"create {_count_phrase(created)} and delete {_count_phrase(deleted)}, changing"
         else:
             change = f"create {_count_phrase(created)}, increasing"
-        yield BuildError(
-            code="EXCEEDED-LIMIT",
+        yield _EXCEEDED_PROJECT_CAPACITY.create(
             message=(
                 f"Deploying would {change} the total number of {noun} from {current} to {projected}, "
                 f"which exceeds the project limit of {limit}."
@@ -1523,7 +1693,6 @@ class DataModelingRuleSet(ToolkitRuleSet):
                 f"The project currently has {current} of {limit} {noun}."
             ),
             source_url=endpoint_url,
-            alpha=Flags.ALPHA_RULES.is_enabled(),
         )
 
     @classmethod
@@ -1535,8 +1704,7 @@ class DataModelingRuleSet(ToolkitRuleSet):
         projected = current + deleted_count
         if not deleted_count or projected <= limit:
             return
-        yield BuildError(
-            code="EXCEEDED-LIMIT",
+        yield _EXCEEDED_PROJECT_CAPACITY.create(
             message=(
                 f"Deploying would delete {_count_phrase(deleted)}, increasing the number of soft-deleted instances "
                 f"from {current} to {projected}, which exceeds the project limit of {limit}."
@@ -1546,7 +1714,6 @@ class DataModelingRuleSet(ToolkitRuleSet):
                 f"{limit}. The project currently has {current} soft-deleted instances."
             ),
             source_url=endpoint_url,
-            alpha=Flags.ALPHA_RULES.is_enabled(),
         )
 
     @staticmethod
