@@ -37,12 +37,21 @@ from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
     ResourceType,
     SuccessExtra,
 )
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.utils.file import find_variable_position
 
 from ._config import DeployProtection, VariableLocation, VariableSource
 from ._module import BuildVariable, FailedReadYAMLFile, IgnoredFile, ModuleId
 
 UNRESOLVED_VARIABLE_PATTERN = re.compile(r"\{\{.*?\}\}")
+
+
+_UNRESOLVED_VARIABLE = ErrorRule(
+    code="UNRESOLVED-VARIABLE",
+    resource_types=("All",),
+    context="Build",
+    reported_when="A variable placeholder has no value.",
+)
 
 
 def contains_unresolved_variable(value: object) -> bool:
@@ -323,8 +332,7 @@ class BuiltModule(BaseModel):
         for variable in variables:
             position = find_variable_position(path, variable)
             insights.append(
-                BuildError(
-                    code="UNRESOLVED-VARIABLE",
+                _UNRESOLVED_VARIABLE.create(
                     message=f"Unresolved variable {{{{ {variable} }}}}",
                     fix="Make sure to define the variable in the 'config.<env>.yaml' file and that it is "
                     "correctly placed in the variables section matching the file path",
