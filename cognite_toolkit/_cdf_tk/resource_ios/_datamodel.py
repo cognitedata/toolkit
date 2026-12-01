@@ -109,6 +109,7 @@ from cognite_toolkit._cdf_tk.exceptions import (
 )
 from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
+    REJECTED_VALUE,
     FailedReadExtra,
     ReadExtra,
     ResourceContainerIO,
@@ -116,6 +117,7 @@ from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
     SuccessExtra,
     WarningHandler,
 )
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, WarningRule
 from cognite_toolkit._cdf_tk.utils import (
     GraphQLParser,
     calculate_hash,
@@ -146,6 +148,43 @@ from cognite_toolkit._cdf_tk.yaml_classes.view_field_definitions import (
     EdgeConnectionDefinition,
     ReverseDirectRelationConnectionDefinition,
     ViewReference,
+)
+
+_UNSUPPORTED_SPACE_REMOVAL = WarningRule(
+    code="UNSUPPORTED-RESOURCE-REMOVAL",
+    resource_types=("Space",),
+    context="Deploy",
+    reported_when="The space is global and can't be deleted.",
+)
+_EXCEEDED_LIMIT = WarningRule(
+    code="EXCEEDED-LIMIT",
+    resource_types=("Container", "View"),
+    context="Deploy",
+    reported_when="A large set of resources depend on each other, and the deployment might fail because of API batch size limits.",
+)
+_EXCEEDED_DESCRIPTION_LIMIT = WarningRule(
+    code="EXCEEDED-LIMIT",
+    resource_types=("Data model",),
+    context="Deploy",
+    reported_when="The description is longer than the limit, and the Cognite Toolkit truncates it.",
+)
+_INVALID_CONTAINER_CHANGE = WarningRule(
+    code="INVALID-RESOURCE-CHANGE",
+    resource_types=("Container",),
+    context="Deploy",
+    reported_when="CDF doesn't apply a container change during deployment.",
+)
+_UNVERIFIED_REFERENCED_RESOURCE = WarningRule(
+    code="UNVERIFIED-REFERENCED-RESOURCE",
+    resource_types=("Container", "View"),
+    context="Deploy",
+    reported_when="The referenced containers or views weren't found, or you lack access to them.",
+)
+_MISSING_GRAPHQL_FILE = ErrorRule(
+    code="MISSING-REFERENCED-FILE",
+    resource_types=("Data model",),
+    context="Build",
+    reported_when="The GraphQL file for the data model is missing.",
 )
 
 
@@ -224,7 +263,7 @@ class SpaceIO(ResourceContainerIO[SpaceId, SpaceRequest, SpaceResponse, SpaceYAM
         is_global = {space.space for space in existing if space.is_global}
         if is_global:
             self._warn(
-                "UNSUPPORTED-RESOURCE-REMOVAL",
+                _UNSUPPORTED_SPACE_REMOVAL,
                 f"Spaces {humanize_collection(is_global)} are global and cannot be deleted, skipping delete, for these.",
                 source_url=self.client.spaces.endpoint_url("delete"),
             )
@@ -457,7 +496,7 @@ class ContainerIO(ResourceContainerIO[ContainerId, ContainerRequest, ContainerRe
         batches, oversized_sccs = pack_into_batches(dependencies_by_id, containers_by_id, CONTAINER_UPSERT_BATCH_LIMIT)
         for scc in oversized_sccs:
             self._warn(
-                "EXCEEDED-LIMIT",
+                _EXCEEDED_LIMIT,
                 f"Found a strongly interdependent set of {len(scc)} containers: {humanize_collection(scc)}. "
                 "This might indicate a data model design issue, and the deployment might fail due to API batch size limits.",
                 source_url=self.client.containers.endpoint_url("upsert"),
@@ -545,7 +584,7 @@ class ContainerIO(ResourceContainerIO[ContainerId, ContainerRequest, ContainerRe
             lines.append(f"• Indexes missing in your local YAML: {', '.join(only_in_cdf_indexes)}")
 
         self._warn(
-            "INVALID-RESOURCE-CHANGE",
+            _INVALID_CONTAINER_CHANGE,
             "\n".join(lines),
             source_url=self.client.containers.endpoint_url("upsert"),
             fix=(
@@ -646,7 +685,7 @@ class ContainerIO(ResourceContainerIO[ContainerId, ContainerRequest, ContainerRe
                 self._container_by_id[container.as_id()] = container
         if warn and (missing_container_ids := set(container_ids) - set(self._container_by_id.keys())):
             self._warn(
-                "UNVERIFIED-REFERENCED-RESOURCE",
+                _UNVERIFIED_REFERENCED_RESOURCE,
                 f"Containers {humanize_collection(missing_container_ids)} not found or you don't have permission to access them.",
                 source_url=self.client.containers.endpoint_url("retrieve"),
             )
@@ -838,7 +877,7 @@ class ViewIO(ResourceIO[ViewId, ViewRequest, ViewResponse, ViewYAML]):
                 ]
             except ToolkitCycleError as e:
                 self._warn(
-                    "INVALID-VALUE",
+                    REJECTED_VALUE,
                     f"Failed to sort implements for view {resource.as_id()}: {e}",
                     source_url=self.client.views.endpoint_url("retrieve"),
                 )
@@ -939,7 +978,7 @@ class ViewIO(ResourceIO[ViewId, ViewRequest, ViewResponse, ViewYAML]):
         batches, oversized_sccs = pack_into_batches(dependencies_by_id, views_by_id, VIEW_UPSERT_BATCH_LIMIT)
         for scc in oversized_sccs:
             self._warn(
-                "EXCEEDED-LIMIT",
+                _EXCEEDED_LIMIT,
                 f"Found a strongly interdependent set of {len(scc)} views: {humanize_collection(scc)}. "
                 "This might indicate a data model design issue, and the deployment might fail due to API batch size limits.",
                 source_url=self.client.views.endpoint_url("upsert"),
@@ -1064,7 +1103,7 @@ class ViewIO(ResourceIO[ViewId, ViewRequest, ViewResponse, ViewYAML]):
         view_by_ids = self._lookup_views(view_ids)
         if missing_view_ids := set(view_ids) - set(view_by_ids.keys()):
             self._warn(
-                "UNVERIFIED-REFERENCED-RESOURCE",
+                _UNVERIFIED_REFERENCED_RESOURCE,
                 f"Views {humanize_collection(missing_view_ids)} not found or you don't have permission to access them, skipping dependency check.",
                 source_url=self.client.views.endpoint_url("retrieve"),
             )
@@ -1570,7 +1609,7 @@ class GraphQLIO(
 
         if not graphql_file.is_file():
             yield FailedReadExtra(
-                code="MISSING-REFERENCED-FILE",
+                code=_MISSING_GRAPHQL_FILE.code,
                 error=f"Cannot find GraphQL file for data model {identifier}. Expected {graphql_file.name} adjacent to {filepath.as_posix()}.",
                 source_path=graphql_file,
             )
@@ -1669,7 +1708,9 @@ class GraphQLIO(
             suffix = f"{self._hash_name}{hash_}"
             if len(description) + len(suffix) > 1024:
                 self._warn(
-                    "EXCEEDED-LIMIT", f"Description is above limit for {model_id}. Truncating...", source_file=filepath
+                    _EXCEEDED_DESCRIPTION_LIMIT,
+                    f"Description is above limit for {model_id}. Truncating...",
+                    source_file=filepath,
                 )
                 description = description[: 1024 - len(suffix) + 1 - 3] + "..."
             description += f" {suffix}"

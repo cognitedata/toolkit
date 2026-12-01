@@ -49,6 +49,7 @@ from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitRequiredValueError,
 )
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import FailedReadExtra, ReadExtra, ResourceIO, SuccessExtra
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, WarningRule
 from cognite_toolkit._cdf_tk.utils import (
     calculate_hash,
     load_yaml_inject_variables,
@@ -65,6 +66,20 @@ from ._raw import RawDatabaseIO, RawTableIO
 
 if TYPE_CHECKING:
     from cognite_toolkit._cdf_tk.commands.build_v2.data_classes import BuildVariable
+
+
+_MISSING_FILE = ErrorRule(
+    code="MISSING-REFERENCED-FILE",
+    resource_types=("Extraction pipeline",),
+    context="Build",
+    reported_when="The documentation file is missing.",
+)
+_INVALID_CONFIG = WarningRule(
+    code="INVALID-VALUE",
+    resource_types=("Extraction pipeline config",),
+    context="Deploy",
+    reported_when="The config isn't a valid YAML mapping.",
+)
 
 
 @final
@@ -141,7 +156,7 @@ class ExtractionPipelineIO(
         if not documentation_file.is_file():
             yield FailedReadExtra(
                 source_path=documentation_file,
-                code="MISSING-REFERENCED-FILE",
+                code=_MISSING_FILE.code,
                 error=f"Documentation file {documentation_file.as_posix()} not found or is not a file",
             )
             return
@@ -347,9 +362,9 @@ class ExtractionPipelineConfigIO(
             )
         if source_file is None:
             source_url = self.client.extraction_pipelines.configs.endpoint_url("retrieve")
-            self._warn("INVALID-VALUE", message, source_url=source_url)
+            self._warn(_INVALID_CONFIG, message, source_url=source_url)
         else:
-            self._warn("INVALID-VALUE", message, source_file=source_file)
+            self._warn(_INVALID_CONFIG, message, source_file=source_file)
         return {}
 
     def _get_id(self, resource: dict[str, Any], default: str) -> str:
