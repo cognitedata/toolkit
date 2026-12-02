@@ -90,6 +90,13 @@ class EvalCase:
     tools: list[EvalTool] | None = None
 
 
+def _has_tools(case: EvalCase, scorer: Scorer) -> bool:
+    """Whether the scorer can run: non-tool scorers always can, tool scorers need tools."""
+    if isinstance(scorer, ToolSelectionScorer | ToolInvocationScorer):
+        return bool(scorer.tools if scorer.tools is not None else case.tools)
+    return True
+
+
 def load_eval_cases(directory: Path) -> list[EvalCase]:
     """Load the eval cases in `eval/eval.yaml` of a directory."""
     path = directory / EVAL_DIR / EVAL_CASES_FILE
@@ -117,9 +124,15 @@ def load_eval_cases(directory: Path) -> list[EvalCase]:
     if not cases:
         raise AgentEvalError("No eval cases found.", hint=f"Add a cases list to {source}.")
     for case in cases:
-        if not any(turn.scorers for turn in case.turns):
+        scorers = [scorer for turn in case.turns for scorer in turn.scorers or []]
+        if not scorers:
             raise AgentEvalError(
                 f'Case "{case.id}" ({case.source}) has no scored turns',
                 hint="Add scorers to at least one turn in each case.",
+            )
+        if not any(_has_tools(case, scorer) for scorer in scorers):
+            raise AgentEvalError(
+                f'Case "{case.id}" ({case.source}) has only tool scorers and no tools',
+                hint="Add a tools field to the scorer, case, or eval.yaml root, or add another scorer.",
             )
     return cases

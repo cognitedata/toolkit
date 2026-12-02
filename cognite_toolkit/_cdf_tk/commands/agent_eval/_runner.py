@@ -203,7 +203,10 @@ def run_case(case: EvalCase, service: EvalChatService, agent_external_id: str, s
             agent_turn = invoke_agent_case(service, agent_external_id, turn.input, cursor)
         except Exception as error:
             return CaseResult(case, [], False, invoke_error=_annotate_turn_failure(error, turn_index, len(case.turns)))
-        cursor = agent_turn.cursor or cursor
+        cursor = agent_turn.cursor
+        if cursor is None and turn_index < len(case.turns) - 1:
+            error = AgentEvalError("Agent response has no cursor, so the conversation cannot be continued")
+            return CaseResult(case, [], False, invoke_error=_annotate_turn_failure(error, turn_index, len(case.turns)))
         turns.append(TurnRun(turn.input, agent_turn.output, agent_turn.tool_calls))
     run = CaseRun(case.id, turns)
     try:

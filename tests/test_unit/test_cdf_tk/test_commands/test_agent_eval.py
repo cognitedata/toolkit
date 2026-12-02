@@ -103,6 +103,11 @@ class TestLoadEvalCases:
                 'Case "a" (eval/eval.yaml) has no scored turns',
                 id="no scored turns",
             ),
+            pytest.param(
+                "cases:\n  - id: a\n    turns:\n      - input: Hi\n        scorers:\n          - type: toolSelection\n",
+                'Case "a" (eval/eval.yaml) has only tool scorers and no tools',
+                id="only tool scorers without tools",
+            ),
         ],
     )
     def test_invalid_suites(self, tmp_path: Path, suite: str, message: str) -> None:

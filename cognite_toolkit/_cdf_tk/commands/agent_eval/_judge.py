@@ -21,6 +21,7 @@ from ._suite import (
     EvalTool,
     FaithfulnessScorer,
     Scorer,
+    ToolInvocationScorer,
     ToolSelectionScorer,
 )
 
@@ -174,6 +175,8 @@ def evaluate_scorer(
         variables = {"input": current_question, "output": turn.output, "context": scorer.ground_truth}
         return _run_judge(judge, case.id, turn_index, scorer.type, variables)
 
+    if not isinstance(scorer, ToolSelectionScorer | ToolInvocationScorer):
+        raise AgentEvalError(f"Unsupported scorer type: {scorer.type}")
     tools = scorer.tools if scorer.tools is not None else case.tools
     if not tools:
         if warn is not None:
