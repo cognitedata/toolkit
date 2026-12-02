@@ -20,7 +20,7 @@ from rich import print
 
 # Imported first, as importing the rules or data classes packages first fails on a circular import.
 import cognite_toolkit._cdf_tk.commands  # noqa: F401
-from cognite_toolkit._cdf_tk.data_classes._insights import RuleDefinition
+from cognite_toolkit._cdf_tk.rule_registry import RuleDefinition
 from cognite_toolkit._cdf_tk.rules import get_rules_library
 
 REPO_ROOT = Path(__file__).parent
