@@ -15,7 +15,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletio
 from ._errors import AgentEvalError
 from ._judge_templates import JUDGE_TEMPLATES, JudgeTemplate
 from ._runner import CaseRun, EvalChatService, ScoreResult
-from ._suite import CorrectnessScorer, EvalCase, Scorer
+from ._suite import CorrectnessScorer, EvalCase
 
 DEFAULT_JUDGE_MODEL = "azure/gpt-5"
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
@@ -102,7 +102,9 @@ def _run_judge(
     )
 
 
-def evaluate_scorer(case: EvalCase, turn_index: int, scorer: Scorer, run: CaseRun, judge: CdfJudge) -> ScoreResult:
+def evaluate_scorer(
+    case: EvalCase, turn_index: int, scorer: CorrectnessScorer, run: CaseRun, judge: CdfJudge
+) -> ScoreResult:
     """Score one scorer on one turn."""
     if turn_index >= len(run.turns):
         raise AgentEvalError(
@@ -110,13 +112,11 @@ def evaluate_scorer(case: EvalCase, turn_index: int, scorer: Scorer, run: CaseRu
             hint="This is an internal mismatch between scored turns and executed turns.",
         )
     turn = run.turns[turn_index]
-    if isinstance(scorer, CorrectnessScorer):
-        variables = {
-            "input": f"User question:\n{turn.input}\n\nCriteria:\n{scorer.criteria}",
-            "output": turn.output,
-        }
-        return _run_judge(judge, case.id, turn_index, scorer.type, variables)
-    raise AgentEvalError(f'Scorer type "{getattr(scorer, "type", "?")}" is not supported yet.')
+    variables = {
+        "input": f"User question:\n{turn.input}\n\nCriteria:\n{scorer.criteria}",
+        "output": turn.output,
+    }
+    return _run_judge(judge, case.id, turn_index, scorer.type, variables)
 
 
 def make_case_scorer(judge: CdfJudge) -> Callable[[EvalCase, CaseRun], list[ScoreResult]]:

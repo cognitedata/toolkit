@@ -4,7 +4,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import questionary
 from rich.markup import escape
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
@@ -28,37 +30,54 @@ class AgentEvalResult:
 class AgentEvalCommand(ToolkitCommand):
     """Runs eval suites (`eval/eval.yaml`) against Atlas AI agents."""
 
-    def eval(self, client: ToolkitClient, external_id: str, directory: Path | None = None) -> AgentEvalResult:
+    def eval(self, client: ToolkitClient, external_id: str | None, directory: Path | None = None) -> AgentEvalResult:
         """Run the eval cases of an agent project directory.
 
         Args:
             client: Toolkit client used to call CDF.
-            external_id: External ID of the deployed agent to evaluate.
+            external_id: External ID of the deployed agent to evaluate. If None, the user selects one.
             directory: Directory with `eval/eval.yaml` (or `eval.yaml`). Defaults to the current working directory.
 
         Returns:
             The eval summary. `has_failures` is True if any case did not meet expectations.
         """
         out = client.console
-        if not external_id.strip():
+        if external_id is not None and not external_id.strip():
             raise AgentEvalError("--external-id cannot be empty.", hint="Provide a valid agent external ID.")
-        agent_external_id = external_id.strip()
         directory = (directory or Path.cwd()).resolve()
         cases = load_eval_cases(directory)
+        agent_external_id = external_id.strip() if external_id is not None else self._select_agent(client)
 
         service = EvalService(client)
         judge_model_id = DEFAULT_JUDGE_MODEL
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
         score_case = make_case_scorer(CdfJudge(judge_model_id, service))
-        summary = run_eval(cases, service, agent_external_id, score_case)
+        columns = (SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn())
+        with Progress(*columns, console=out, transient=True) as progress:
+            task = progress.add_task(f"Running eval cases against {escape(agent_external_id)}", total=len(cases))
 
-        for result in summary.results:
-            self._print_case_result(result, out.print)
+            def on_case_done(result: CaseResult) -> None:
+                self._print_case_result(result, progress.console.print)
+                progress.advance(task)
+
+            summary = run_eval(cases, service, agent_external_id, score_case, on_case_done)
 
         has_failures = any(not case_verdict_passed(result) for result in summary.results)
         met = f"{count_verdict_passes(summary.results)}/{len(summary.results)} cases met expectations"
         out.print(f"\n[bold {'red' if has_failures else 'green'}]{met}[/]")
         return AgentEvalResult(summary=summary, has_failures=has_failures)
+
+    @staticmethod
+    def _select_agent(client: ToolkitClient) -> str:
+        agents = sorted(client.agents.list(limit=None), key=lambda agent: agent.name.casefold())
+        if not agents:
+            raise AgentEvalError(
+                f"No agents found in project {client.config.project}.", hint="Deploy an agent before running evals."
+            )
+        choices = [
+            questionary.Choice(title=f"{agent.name} ({agent.external_id})", value=agent.external_id) for agent in agents
+        ]
+        return questionary.select("Select the agent to evaluate", choices=choices).unsafe_ask()
 
     @staticmethod
     def _print_case_result(result: CaseResult, write: Callable[[str], None]) -> None:

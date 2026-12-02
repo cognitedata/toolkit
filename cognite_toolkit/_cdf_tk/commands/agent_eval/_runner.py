@@ -150,6 +150,16 @@ def run_case(case: EvalCase, service: EvalChatService, agent_external_id: str, s
 
 
 def run_eval(
-    cases: Sequence[EvalCase], service: EvalChatService, agent_external_id: str, score_case: ScoreCase
+    cases: Sequence[EvalCase],
+    service: EvalChatService,
+    agent_external_id: str,
+    score_case: ScoreCase,
+    on_case_done: Callable[[CaseResult], None] | None = None,
 ) -> EvalSummary:
-    return EvalSummary(results=[run_case(case, service, agent_external_id, score_case) for case in cases])
+    summary = EvalSummary()
+    for case in cases:
+        result = run_case(case, service, agent_external_id, score_case)
+        summary.results.append(result)
+        if on_case_done is not None:
+            on_case_done(result)
+    return summary

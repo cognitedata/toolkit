@@ -53,7 +53,11 @@ class RunApp(typer.Typer):
 
     @staticmethod
     def agent_eval(
-        external_id: str = typer.Option(..., "--external-id", help="External ID of the deployed agent to evaluate"),
+        external_id: str | None = typer.Option(
+            None,
+            "--external-id",
+            help="External ID of the deployed agent to evaluate. If not given, you select one from the project.",
+        ),
         directory: Path | None = typer.Argument(
             None,
             help="Agent directory, with eval/eval.yaml. Defaults to the current directory.",
@@ -72,6 +76,9 @@ class RunApp(typer.Typer):
         Examples:
           Run the eval suite in the current directory against a deployed agent:
           cdf dev run agent-eval --external-id my_agent
+
+          Select the agent from a list of the agents in the project:
+          cdf dev run agent-eval
         """
         client = EnvironmentVariables.create_from_environment().get_client()
         cmd = AgentEvalCommand()

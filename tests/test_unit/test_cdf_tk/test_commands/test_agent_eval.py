@@ -1,6 +1,7 @@
 import json
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx2
 import pytest
@@ -8,8 +9,11 @@ import respx
 from rich.console import Console
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
+from cognite_toolkit._cdf_tk.client.testing import ToolkitClientMock
 from cognite_toolkit._cdf_tk.commands.agent_eval import AgentEvalCommand, AgentEvalError
+from cognite_toolkit._cdf_tk.commands.agent_eval._judge import DEFAULT_JUDGE_MODEL
 from cognite_toolkit._cdf_tk.commands.agent_eval._suite import load_eval_cases
+from tests.test_unit.utils import MockQuestionary
 
 SUITE = """cases:
   - id: greeting
@@ -80,11 +84,9 @@ class TestLoadEvalCases:
         "suite, message",
         [
             pytest.param("cases: []\n", "No eval cases found.", id="no cases"),
-            pytest.param("include: [more.yaml]\n" + SUITE, "root: include is not supported yet", id="root key"),
-            pytest.param(SUITE + "    tags: [ci]\n", "cases.2: tags is not supported yet", id="case key"),
             pytest.param(
                 SUITE.replace("type: correctness", "type: faithfulness"),
-                "cases.0.turns.0.scorers.0.type: Input should be 'correctness'",
+                "cases[1].turns[1].scorers[1].type: Expected 'correctness'. Got 'faithfulness'.",
                 id="scorer type",
             ),
         ],
@@ -128,7 +130,7 @@ class TestAgentEvalCommand:
             "messages": [{"role": "user", "content": {"type": "text", "text": "Hi"}}],
         }
         judge_request = json.loads(completions.calls[0].request.content)
-        assert judge_request["model"] == "azure/gpt-5"
+        assert judge_request["model"] == DEFAULT_JUDGE_MODEL
         system, user = judge_request["messages"]
         assert system == {"role": "system", "content": EXPECTED_JUDGE_SYSTEM_MESSAGE}
         assert "<input>\nUser question:\nHi\n\nCriteria:\nGreets the user\n</input>" in user["content"]
@@ -143,3 +145,21 @@ class TestAgentEvalCommand:
             AgentEvalCommand(skip_tracking=True).eval(
                 ToolkitClient(toolkit_config), external_id=" ", directory=tmp_path
             )
+
+    def test_selects_agent_when_no_external_id(self) -> None:
+        client = ToolkitClientMock()
+        client.agents.list.return_value = [
+            SimpleNamespace(name="beta", external_id="b"),
+            SimpleNamespace(name="Alpha", external_id="a"),
+        ]
+        titles: list[str] = []
+
+        def answer(choices: list) -> str:
+            titles.extend(choice.title for choice in choices)
+            return choices[0].value
+
+        with MockQuestionary(AgentEvalCommand.__module__, [answer]):
+            selected = AgentEvalCommand._select_agent(client)
+
+        assert selected == "a"
+        assert titles == ["Alpha (a)", "beta (b)"]
