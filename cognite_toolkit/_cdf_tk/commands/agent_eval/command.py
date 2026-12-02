@@ -51,7 +51,13 @@ class AgentEvalCommand(ToolkitCommand):
         service = EvalService(client)
         judge_model_id = DEFAULT_JUDGE_MODEL
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
-        score_case = make_case_scorer(CdfJudge(judge_model_id, service))
+
+        def warn(message: str, hint: str | None) -> None:
+            out.print(f"[yellow]{escape(message)}[/]")
+            if hint:
+                out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
+
+        score_case = make_case_scorer(CdfJudge(judge_model_id, service), warn)
         columns = (SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn())
         with Progress(*columns, console=out, transient=True) as progress:
             task = progress.add_task(f"Running eval cases against {escape(agent_external_id)}", total=len(cases))

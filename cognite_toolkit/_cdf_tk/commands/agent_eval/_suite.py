@@ -1,12 +1,13 @@
 """Eval suite files (`eval/eval.yaml`) and how they are loaded into eval cases.
 
 The schema matches `cognite agents eval` in @cognite/cli, so that the same suite can be run with either
-tool. Supported so far: one suite file with single-turn cases and correctness scorers.
+tool. Supported so far: one suite file with multi-turn cases, the four scorers, and `tools` on the root,
+a case, or a scorer.
 """
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
@@ -26,24 +27,58 @@ class _EvalModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="ignore")
 
 
+class EvalTool(_EvalModel):
+    """A tool the judge expects the agent to call (runtime name), used by the tool scorers."""
+
+    name: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+
+
+ToolList = Annotated[list[EvalTool], Field(min_length=1)]
+
+
 class CorrectnessScorer(_EvalModel):
     type: Literal["correctness"]
     criteria: str = Field(min_length=1)
 
 
+class FaithfulnessScorer(_EvalModel):
+    type: Literal["faithfulness"]
+    ground_truth: str = Field(min_length=1)
+
+
+class ToolSelectionScorer(_EvalModel):
+    type: Literal["toolSelection"]
+    tools: ToolList | None = None
+
+
+class ToolInvocationScorer(_EvalModel):
+    type: Literal["toolInvocation"]
+    tools: ToolList | None = None
+
+
+Scorer = Annotated[
+    CorrectnessScorer | FaithfulnessScorer | ToolSelectionScorer | ToolInvocationScorer,
+    Field(discriminator="type"),
+]
+
+
 class EvalTurn(_EvalModel):
     input: str = Field(min_length=1)
-    scorers: list[CorrectnessScorer] = Field(min_length=1)
+    # A turn without scorers only moves the conversation forward.
+    scorers: Annotated[list[Scorer], Field(min_length=1)] | None = None
 
 
 class EvalCaseYAML(_EvalModel):
     id: str = Field(min_length=1)
-    turns: list[EvalTurn] = Field(min_length=1, max_length=1)
+    tools: ToolList | None = None
+    turns: list[EvalTurn] = Field(min_length=1)
 
 
 class EvalSuiteYAML(_EvalModel):
     """The root eval suite file, `eval/eval.yaml`."""
 
+    tools: ToolList | None = None
     cases: list[EvalCaseYAML] | None = None
 
 
@@ -52,6 +87,7 @@ class EvalCase:
     id: str
     turns: list[EvalTurn]
     source: str
+    tools: list[EvalTool] | None = None
 
 
 def load_eval_cases(directory: Path) -> list[EvalCase]:
@@ -69,7 +105,21 @@ def load_eval_cases(directory: Path) -> list[EvalCase]:
         issues = "\n".join(f"  - {issue}" for issue in humanize_validation_error(error, EvalSuiteYAML))
         raise AgentEvalError(f"Invalid {path}:\n{issues}") from None
     source = path.relative_to(directory).as_posix()
-    cases = [EvalCase(id=case.id, turns=case.turns, source=source) for case in suite.cases or []]
+    cases = [
+        EvalCase(
+            id=case.id,
+            turns=case.turns,
+            source=source,
+            tools=case.tools if case.tools is not None else suite.tools,
+        )
+        for case in suite.cases or []
+    ]
     if not cases:
         raise AgentEvalError("No eval cases found.", hint=f"Add a cases list to {source}.")
+    for case in cases:
+        if not any(turn.scorers for turn in case.turns):
+            raise AgentEvalError(
+                f'Case "{case.id}" ({case.source}) has no scored turns',
+                hint="Add scorers to at least one turn in each case.",
+            )
     return cases

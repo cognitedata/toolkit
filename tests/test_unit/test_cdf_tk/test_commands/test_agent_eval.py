@@ -50,9 +50,18 @@ def write_suite(root: Path, content: str) -> Path:
     return root
 
 
-def chat_response(text: str = "", actions: list[dict] | None = None) -> dict:
+def chat_response(
+    text: str = "", actions: list[dict] | None = None, cursor: str = "c1", reasoning: list[dict] | None = None
+) -> dict:
     message = {"role": "agent", "content": {"type": "text", "text": text}, "actions": actions or []}
-    return {"agentExternalId": "my_agent", "response": {"type": "result", "cursor": "c1", "messages": [message]}}
+    if reasoning is not None:
+        message["reasoning"] = reasoning
+    return {"agentExternalId": "my_agent", "response": {"type": "result", "cursor": cursor, "messages": [message]}}
+
+
+def tool_call_reasoning(name: str, input: dict) -> list[dict]:
+    call = {"id": "t1", "name": name, "toolType": "queryKnowledgeGraph", "input": input, "result": {}}
+    return [{"content": [{"type": "text", "text": "Looking up"}], "data": [{"type": "toolCall", "toolCall": call}]}]
 
 
 TOOL_CONFIRMATION = {
@@ -85,9 +94,14 @@ class TestLoadEvalCases:
         [
             pytest.param("cases: []\n", "No eval cases found.", id="no cases"),
             pytest.param(
-                SUITE.replace("type: correctness", "type: faithfulness"),
-                "cases[1].turns[1].scorers[1].type: Expected 'correctness'. Got 'faithfulness'.",
+                SUITE.replace("type: correctness", "type: unknown"),
+                "Input tag 'unknown' found using 'type' does not match any of the expected tags",
                 id="scorer type",
+            ),
+            pytest.param(
+                "cases:\n  - id: a\n    turns:\n      - input: Hi\n",
+                'Case "a" (eval/eval.yaml) has no scored turns',
+                id="no scored turns",
             ),
         ],
     )
@@ -98,6 +112,27 @@ class TestLoadEvalCases:
             load_eval_cases(tmp_path)
 
         assert message in exc_info.value.message
+
+    def test_case_tools_override_root_tools(self, tmp_path: Path) -> None:
+        write_suite(
+            tmp_path,
+            """tools:
+  - {name: root_tool, description: From the root}
+cases:
+  - id: inherits
+    turns:
+      - {input: Hi, scorers: [{type: toolSelection}]}
+  - id: overrides
+    tools:
+      - {name: case_tool, description: From the case}
+    turns:
+      - {input: Hi, scorers: [{type: toolSelection}]}
+""",
+        )
+
+        cases = load_eval_cases(tmp_path)
+
+        assert [[tool.name for tool in case.tools or []] for case in cases] == [["root_tool"], ["case_tool"]]
 
 
 @pytest.mark.usefixtures("disable_gzip")
@@ -163,3 +198,87 @@ class TestAgentEvalCommand:
 
         assert selected == "a"
         assert titles == ["Alpha (a)", "beta (b)"]
+
+    def test_multi_turn_case_with_tool_scorers(
+        self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter
+    ) -> None:
+        write_suite(
+            tmp_path,
+            """cases:
+  - id: pump
+    tools:
+      - {name: find_assets, description: Finds assets}
+    turns:
+      - input: Which pumps do we have?
+      - input: Which one is the oldest?
+        scorers:
+          - {type: faithfulness, groundTruth: P-101 is the oldest pump}
+          - {type: toolSelection}
+          - {type: toolInvocation, tools: [{name: find_assets, description: Finds assets}]}
+""",
+        )
+        chat = respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat")).mock(
+            side_effect=[
+                httpx2.Response(200, json=chat_response("P-101 and P-102.", cursor="c1")),
+                httpx2.Response(
+                    200,
+                    json=chat_response(
+                        "P-101.", cursor="c2", reasoning=tool_call_reasoning("find_assets", {"query": "pump"})
+                    ),
+                ),
+            ]
+        )
+        completions = respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions")).mock(
+            side_effect=[
+                httpx2.Response(200, json=completion("faithful", "Matches")),
+                httpx2.Response(200, json=completion("correct", "Right tool")),
+                httpx2.Response(200, json=completion("correct", "Right arguments")),
+            ]
+        )
+        stdout = StringIO()
+        client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+
+        result = AgentEvalCommand(skip_tracking=True).eval(client, external_id="my_agent", directory=tmp_path)
+
+        assert result.has_failures is False
+        assert "cursor" not in json.loads(chat.calls[0].request.content)
+        assert json.loads(chat.calls[1].request.content)["cursor"] == "c1"
+        faithfulness, selection, invocation = (
+            json.loads(call.request.content)["messages"][1]["content"] for call in completions.calls
+        )
+        history = "Conversation so far:\nUser: Which pumps do we have?\nAssistant: P-101 and P-102.\n"
+        assert f"{history}Current question:\nWhich one is the oldest?" in faithfulness
+        assert "P-101 is the oldest pump" in faithfulness
+        assert "find_assets: Finds assets\n</available_tools>" in selection
+        assert "<output>\nfind_assets\n</output>" in selection
+        assert '<output>\nfind_assets(query="pump")\n</output>' in invocation
+        assert "1/1 cases met expectations" in stdout.getvalue()
+
+    def test_skips_tool_scorer_without_tools(
+        self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter
+    ) -> None:
+        write_suite(
+            tmp_path,
+            """cases:
+  - id: greeting
+    turns:
+      - input: Hi
+        scorers:
+          - {type: correctness, criteria: Greets the user}
+          - {type: toolSelection}
+""",
+        )
+        respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat")).mock(
+            return_value=httpx2.Response(200, json=chat_response("Hello!"))
+        )
+        completions = respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions")).mock(
+            return_value=httpx2.Response(200, json=completion("correct", "Greets"))
+        )
+        stdout = StringIO()
+        client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+
+        result = AgentEvalCommand(skip_tracking=True).eval(client, external_id="my_agent", directory=tmp_path)
+
+        assert result.has_failures is False
+        assert completions.call_count == 1
+        assert 'Skipping toolSelection scorer on case "greeting": no tools available.' in stdout.getvalue()
