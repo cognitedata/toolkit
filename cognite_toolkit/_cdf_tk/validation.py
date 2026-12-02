@@ -6,6 +6,7 @@ from typing import Any, Final, Literal, NamedTuple, TypeAlias, TypeVar
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails
 
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, WarningRule
 from cognite_toolkit._cdf_tk.tk_warnings import (
     WarningList,
 )
@@ -28,6 +29,26 @@ ValidationCode: TypeAlias = Literal["INVALID-FIELD", "UNRECOGNIZED-FIELD", "UNRE
 INVALID_FIELD_CODE: Final = "INVALID-FIELD"
 UNRECOGNIZED_FIELD_CODE: Final = "UNRECOGNIZED-FIELD"
 UNRECOGNIZED_VALUE_CODE: Final = "UNRECOGNIZED-VALUE"
+
+
+INVALID_FIELD = ErrorRule(
+    code="INVALID-FIELD",
+    resource_types=("All",),
+    context="Build",
+    reported_when="The YAML doesn't match the resource schema. For example, a required field is missing, or a field has the wrong type.",
+)
+UNRECOGNIZED_FIELD = WarningRule(
+    code="UNRECOGNIZED-FIELD",
+    resource_types=("All",),
+    context="Build",
+    reported_when="A field isn't part of the resource schema. The Cognite Toolkit deploys the field unchanged.",
+)
+UNRECOGNIZED_VALUE = WarningRule(
+    code="UNRECOGNIZED-VALUE",
+    resource_types=("All", "Group"),
+    context="Build",
+    reported_when="A value isn't a known option, for example, an unknown capability name in a group. The Cognite Toolkit deploys the value unchanged.",
+)
 
 
 class ValidationMessage(NamedTuple):
