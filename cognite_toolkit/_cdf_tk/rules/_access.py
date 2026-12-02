@@ -9,12 +9,7 @@ from cognite_toolkit._cdf_tk.client.identifiers import InternalId
 from cognite_toolkit._cdf_tk.client.resource_classes.group import AllScope, SessionsAcl
 from cognite_toolkit._cdf_tk.client.resource_classes.session import SessionResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.transformation import TransformationResponse
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildError,
-    BuildWarning,
-    Insight,
-    Recommendation,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight
 from cognite_toolkit._cdf_tk.exceptions import AuthorizationError, SandboxUnavailableError
 from cognite_toolkit._cdf_tk.resource_ios import (
     FunctionScheduleIO,
@@ -22,6 +17,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     ResourceType,
     TransformationIO,
 )
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, RecommendationRule, WarningRule
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 from cognite_toolkit._cdf_tk.utils.time import ms_to_datetime
 
@@ -34,6 +30,32 @@ from ._base import (
 )
 
 VALID_SESSION_STATUSES = frozenset({"READY", "ACTIVE"})
+
+_COMPUTE_RESOURCE_TYPES = ("Transformation", "Function schedule", "Hosted extractor destination")
+_UNVERIFIED_CREDENTIALS = WarningRule(
+    code="UNVERIFIED-CREDENTIALS",
+    resource_types=_COMPUTE_RESOURCE_TYPES,
+    context="Check",
+    reported_when="The Cognite Toolkit can't verify the credentials, because it lacks sessionsAcl:LIST.",
+)
+_INVALID_CREDENTIALS = ErrorRule(
+    code="INVALID-CREDENTIALS",
+    resource_types=_COMPUTE_RESOURCE_TYPES,
+    context="Check",
+    reported_when="The credentials are no longer valid, for example, because the session is expired, revoked, or missing.",
+)
+_EXPIRING_CREDENTIALS_SOON = WarningRule(
+    code="EXPIRING-CREDENTIALS",
+    resource_types=_COMPUTE_RESOURCE_TYPES,
+    context="Check",
+    reported_when="The credentials expire within the warning period, by default 3 days.",
+)
+_EXPIRING_CREDENTIALS = RecommendationRule(
+    code="EXPIRING-CREDENTIALS",
+    resource_types=_COMPUTE_RESOURCE_TYPES,
+    context="Check",
+    reported_when="The credentials expire within the recommendation period, by default 7 days.",
+)
 
 
 def retrieve_sessions(client: ToolkitClient, session_ids: set[int]) -> dict[int, SessionResponse] | None:
@@ -144,8 +166,7 @@ class AccessRuleSet(ToolkitRuleSet):
             yield InternalValidatorException(message=f"Failed to verify sessions in CDF: {e}", source="Session")
             return
         if sessions is None:
-            yield BuildWarning(
-                code="UNVERIFIED-CREDENTIALS",
+            yield _UNVERIFIED_CREDENTIALS.create(
                 message=(
                     f"Couldn't verify the credentials of {len(computes)} transformations, function schedules, "
                     "and hosted extractor destinations."
@@ -216,8 +237,7 @@ class AccessRuleSet(ToolkitRuleSet):
                 first_expiry = expires
 
         if invalid:
-            return BuildError(
-                code="INVALID-CREDENTIALS",
+            return _INVALID_CREDENTIALS.create(
                 message=f"{compute.display_name} has credentials that are no longer valid, as {humanize_collection(invalid)}.",
                 source_url=compute.url,
                 fix=compute.fix,
@@ -227,9 +247,8 @@ class AccessRuleSet(ToolkitRuleSet):
         remaining = first_expiry - now
         if remaining > self.recommendation_period:
             return None
-        insight_cls = BuildWarning if remaining <= self.warning_period else Recommendation
-        return insight_cls(
-            code="EXPIRING-CREDENTIALS",
+        rule = _EXPIRING_CREDENTIALS_SOON if remaining <= self.warning_period else _EXPIRING_CREDENTIALS
+        return rule.create(
             message=(
                 f"{compute.display_name} has credentials that expire {self._humanize_remaining(remaining)}, "
                 f"on {first_expiry:%Y-%m-%d %H:%M} UTC."
