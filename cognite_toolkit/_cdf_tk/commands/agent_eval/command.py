@@ -36,7 +36,7 @@ class AgentEvalCommand(ToolkitCommand):
         Args:
             client: Toolkit client used to call CDF.
             external_id: External ID of the deployed agent to evaluate. If None, the user selects one.
-            directory: Directory with `eval/eval.yaml` (or `eval.yaml`). Defaults to the current working directory.
+            directory: Directory with `eval/eval.yaml`. Defaults to the current working directory.
 
         Returns:
             The eval summary. `has_failures` is True if any case did not meet expectations.
