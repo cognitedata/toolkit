@@ -10,9 +10,14 @@ import respx
 from rich.console import Console
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
+    AgentChatResponse,
+    AgentChatToolConfirmationRequest,
+)
 from cognite_toolkit._cdf_tk.client.testing import ToolkitClientMock
 from cognite_toolkit._cdf_tk.commands.agent_eval import AgentEvalCommand, AgentEvalError
 from cognite_toolkit._cdf_tk.commands.agent_eval._judge import DEFAULT_JUDGE_MODEL
+from cognite_toolkit._cdf_tk.commands.agent_eval._runner import MAX_ROUND_TRIPS, EvalRunner
 from cognite_toolkit._cdf_tk.commands.agent_eval._suite import load_eval_cases
 from cognite_toolkit._cdf_tk.commands.agent_eval.command import AgentEvalResult
 from cognite_toolkit._cdf_tk.utils.file import yaml_safe_dump
@@ -342,13 +347,17 @@ class TestAgentEvalCommand:
         agent_chat.side_effect = [
             agent_reply(actions=[TOOL_CONFIRMATION], cursor="c1"),
             agent_reply(actions=[USER_SESSION], cursor="c2"),
-            agent_reply("Done.", cursor="c3", tool_calls={"run_code": {}}),
+            # The real call reports an argument the confirmation left out.
+            agent_reply("Done.", cursor="c3", tool_calls={"run_code": {"timeout": 10}}),
         ]
         sessions = respx_mock.post(toolkit_config.create_api_url("/sessions")).mock(
             side_effect=[
                 httpx2.Response(403, json={"error": {"code": 403, "message": "One-shot not supported"}}),
                 httpx2.Response(200, json={"items": [{"id": 1, "nonce": "n1", "status": "READY"}]}),
             ]
+        )
+        revoke = respx_mock.post(toolkit_config.create_api_url("/sessions/revoke")).mock(
+            return_value=httpx2.Response(200, json={"items": [{"id": 1}]})
         )
         judge.return_value = judge_reply("correct", "Ran the code")
 
@@ -374,8 +383,10 @@ class TestAgentEvalCommand:
             {"items": [{"oneshotTokenExchange": True}]},
             {"items": [{"tokenExchange": True}]},
         ]
+        assert [request_body(call) for call in revoke.calls] == [{"items": [{"id": 1}]}]
+        assert 'Approved tool call run_code on case "runs".' in output
         # The call recorded from the confirmation is replaced by the real call, so it is judged once.
-        assert "<output>\nrun_code()\n</output>" in request_body(judge.calls[0])["messages"][1]["content"]
+        assert "<output>\nrun_code(timeout=10)\n</output>" in request_body(judge.calls[0])["messages"][1]["content"]
 
     def test_fail_on_tool_confirmation(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
         agent_chat.return_value = agent_reply(actions=[TOOL_CONFIRMATION])
@@ -387,7 +398,7 @@ class TestAgentEvalCommand:
         assert result.has_failures is True
         assert agent_chat.call_count == 1
         assert judge.call_count == 0
-        assert "Agent requested tool confirmation (run_code) but --fail-on-tool-confirmation is set" in output
+        assert "Agent requested tool confirmation (run_code), and tool confirmations are set to fail the case" in output
 
     def test_stops_action_loop(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
         agent_chat.return_value = agent_reply(actions=[TOOL_CONFIRMATION])
@@ -395,5 +406,24 @@ class TestAgentEvalCommand:
         result, output = run_eval(suite(case("loops", turn("Run code", correctness("Runs the code")))))
 
         assert result.has_failures is True
-        assert agent_chat.call_count == 8
-        assert "Agent chat exceeded 8 round trips (action loop?)" in output
+        assert agent_chat.call_count == MAX_ROUND_TRIPS
+        assert f"Agent chat exceeded {MAX_ROUND_TRIPS} round trips (action loop?)" in output
+
+    def test_finds_action_in_earlier_message(self) -> None:
+        response = AgentChatResponse.model_validate(
+            {
+                "agentExternalId": "my_agent",
+                "response": {
+                    "type": "result",
+                    "messages": [
+                        {"role": "agent", "content": {"type": "text", "text": ""}, "actions": [TOOL_CONFIRMATION]},
+                        {"role": "agent", "content": {"type": "text", "text": "Waiting"}},
+                    ],
+                },
+            }
+        )
+
+        reply = EvalRunner._as_reply(response)
+
+        assert isinstance(reply.pending_action, AgentChatToolConfirmationRequest)
+        assert [call.name for call in reply.tool_calls] == ["run_code"]

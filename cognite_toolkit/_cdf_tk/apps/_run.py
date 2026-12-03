@@ -53,23 +53,29 @@ class RunApp(typer.Typer):
 
     @staticmethod
     def agent_eval(
-        external_id: str | None = typer.Option(
-            None,
-            "--external-id",
-            help="External ID of the deployed agent to evaluate. If not given, you select one from the project.",
-        ),
-        directory: Path | None = typer.Argument(
-            None,
-            help="Agent directory, with eval/eval.yaml. Defaults to the current directory.",
-            exists=True,
-            file_okay=False,
-            dir_okay=True,
-        ),
-        fail_on_tool_confirmation: bool = typer.Option(
-            False,
-            "--fail-on-tool-confirmation",
-            help="Fail a case when the agent asks to confirm a tool call. By default, tool calls are approved.",
-        ),
+        external_id: Annotated[
+            str | None,
+            typer.Option(
+                "--external-id",
+                help="External ID of the deployed agent to evaluate. If not given, you select one from the project.",
+            ),
+        ] = None,
+        directory: Annotated[
+            Path | None,
+            typer.Argument(
+                help="Agent directory, with eval/eval.yaml. Defaults to the current directory.",
+                exists=True,
+                file_okay=False,
+                dir_okay=True,
+            ),
+        ] = None,
+        fail_on_tool_confirmation: Annotated[
+            bool,
+            typer.Option(
+                "--fail-on-tool-confirmation",
+                help="Fail a case when the agent asks to confirm a tool call. By default, tool calls are approved.",
+            ),
+        ] = False,
     ) -> None:
         """Run eval cases for an Atlas AI agent
 

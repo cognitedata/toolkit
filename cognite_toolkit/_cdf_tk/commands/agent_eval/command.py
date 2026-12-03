@@ -73,7 +73,7 @@ class AgentEvalCommand(ToolkitCommand):
             service,
             CdfJudge(judge_model_id, service),
             warn=warn,
-            allow_tool_confirmation=not fail_on_tool_confirmation,
+            fail_on_tool_confirmation=fail_on_tool_confirmation,
         )
 
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
