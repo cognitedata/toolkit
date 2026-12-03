@@ -4,8 +4,6 @@ The chat loop, the parsing of agent responses and the pass/fail rules match `cog
 in @cognite/cli.
 """
 
-from typing import Protocol
-
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
@@ -15,14 +13,6 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
 from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, ChatCompletionResponse
 
 from ._errors import AgentEvalError
-
-
-class EvalChatService(Protocol):
-    """The calls the runner and the judge make. `EvalService` implements them against CDF."""
-
-    def post_agent_chat(self, messages: list[AgentChatUserMessage], cursor: str | None = None) -> AgentChatResponse: ...
-
-    def post_chat_completions(self, request: ChatCompletionRequest) -> ChatCompletionResponse: ...
 
 
 class EvalService:

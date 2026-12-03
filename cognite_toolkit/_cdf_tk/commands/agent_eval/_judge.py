@@ -16,7 +16,7 @@ from . import AgentEvalError
 from ._judge_templates import JudgeTemplate
 from ._models import Classification, ScoreResult
 from ._scorers import ScorerBase, ScoringContext
-from ._service import EvalChatService
+from ._service import EvalService
 
 DEFAULT_JUDGE_MODEL = "azure/gpt-5"
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
@@ -48,7 +48,7 @@ def json_response_instruction(labels: Sequence[str]) -> str:
 class CdfJudge:
     """Classifies an answer with a judge prompt template, using a CDF language model."""
 
-    def __init__(self, model_id: str, service: EvalChatService) -> None:
+    def __init__(self, model_id: str, service: EvalService) -> None:
         self.model_id = model_id
         self.service = service
 

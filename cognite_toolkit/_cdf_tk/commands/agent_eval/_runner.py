@@ -19,7 +19,7 @@ from ._errors import AgentEvalError
 from ._judge import CdfJudge
 from ._models import CaseRun, ScoreResult, ToolCall, TurnRun
 from ._scorers import ScoringContext
-from ._service import EvalChatService
+from ._service import EvalService
 from ._suite import EvalCase
 
 WarnFn = Callable[[str, str | None], None]
@@ -84,7 +84,7 @@ def _turn_failure(error: Exception, turn_index: int, turn_count: int) -> AgentEv
 
 
 class Runner:
-    def __init__(self, service: EvalChatService, judge: CdfJudge, warn: WarnFn | None = None) -> None:
+    def __init__(self, service: EvalService, judge: CdfJudge, warn: WarnFn | None = None) -> None:
         self._service = service
         self._judge = judge
         self._warn = warn
