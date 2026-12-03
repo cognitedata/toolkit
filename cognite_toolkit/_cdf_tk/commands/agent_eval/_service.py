@@ -1,8 +1,4 @@
-"""Runs eval cases against an agent: chats with the agent turn by turn and scores the answers.
-
-The chat loop, the parsing of agent responses and the pass/fail rules match `cognite agents eval`
-in @cognite/cli.
-"""
+"""The CDF calls made during an eval: agent chat and chat completions, with API errors as `AgentEvalError`."""
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError

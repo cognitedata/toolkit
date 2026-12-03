@@ -74,7 +74,7 @@ class FaithfulnessScorer(ScorerBase):
         return {"input": context.question, "output": context.turn.output, "context": self.ground_truth}
 
 
-class ToolScorer(ScorerBase):
+class ToolScorer(ScorerBase, ABC):
     """A scorer that judges the agent's tool calls against the available tools. Skipped if there are none."""
 
     tools: ToolList | None = None

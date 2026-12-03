@@ -12,7 +12,7 @@ from typing import Any
 
 from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, OpenAIMessage
 
-from . import AgentEvalError
+from ._errors import AgentEvalError
 from ._judge_templates import JudgeTemplate
 from ._models import Classification, ScoreResult
 from ._scorers import ScorerBase, ScoringContext

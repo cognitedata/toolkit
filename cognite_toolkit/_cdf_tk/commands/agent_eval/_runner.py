@@ -83,13 +83,16 @@ def _turn_failure(error: Exception, turn_index: int, turn_count: int) -> AgentEv
     return AgentEvalError(prefix + message, hint=hint)
 
 
-class Runner:
+class EvalRunner:
+    """Runs eval cases against the service's agent and scores the answers with the judge."""
+
     def __init__(self, service: EvalService, judge: CdfJudge, warn: WarnFn | None = None) -> None:
         self._service = service
         self._judge = judge
         self._warn = warn
 
-    def run_case(self, case: EvalCase) -> "CaseResult":
+    def run_case(self, case: EvalCase) -> CaseResult:
+        """Chat through the case's turns, then score them. Failures are recorded on the result, not raised."""
         try:
             run = self._run_conversation(case)
         except AgentEvalError as error:

@@ -15,8 +15,8 @@ from ._errors import AgentEvalError
 from ._judge import DEFAULT_JUDGE_MODEL, CdfJudge
 from ._runner import (
     CaseResult,
+    EvalRunner,
     EvalSummary,
-    Runner,
     case_verdict_passed,
     count_verdict_passes,
 )
@@ -62,7 +62,7 @@ class AgentEvalCommand(ToolkitCommand):
 
         service = EvalService(client, agent_external_id)
         judge_model_id = DEFAULT_JUDGE_MODEL
-        runner = Runner(service, CdfJudge(judge_model_id, service), warn=warn)
+        runner = EvalRunner(service, CdfJudge(judge_model_id, service), warn=warn)
 
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
 
