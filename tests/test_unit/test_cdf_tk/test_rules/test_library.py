@@ -13,11 +13,6 @@ _RULE_REGISTRY_FILE = "rule_registry.py"
 # _build.py passes on the codes of failed reads, which are reported by rules defined elsewhere.
 _KNOWN_DIRECT_INSIGHTS: dict[str, int] = {
     "commands/build_v2/data_classes/_build.py": 3,
-    "rules/_functions.py": 6,
-    "rules/_groups.py": 2,
-    "rules/_infield.py": 3,
-    "rules/_streams.py": 1,
-    "rules/_unused.py": 1,
 }
 
 
