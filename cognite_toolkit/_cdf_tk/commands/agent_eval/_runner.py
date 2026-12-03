@@ -4,12 +4,9 @@ The chat loop, the parsing of agent responses and the pass/fail rules match `cog
 in @cognite/cli.
 """
 
-import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
-
-from pydantic import JsonValue
+from typing import Protocol
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
@@ -23,7 +20,8 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
 from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, ChatCompletionResponse
 
 from ._errors import AgentEvalError
-from ._suite import EvalCase, EvalTool
+from ._models import CaseRun, ScoreResult, ToolCall, TurnRun
+from ._suite import EvalCase
 
 
 class EvalChatService(Protocol):
@@ -64,41 +62,10 @@ def wrap_api_error(error: ToolkitAPIError, label: str) -> AgentEvalError:
 
 
 @dataclass
-class ToolCall:
-    name: str
-    input: dict[str, JsonValue] = field(default_factory=dict)
-    result: dict[str, JsonValue] = field(default_factory=dict)
-
-
-@dataclass
 class AgentTurn:
     output: str
     tool_calls: list[ToolCall]
     cursor: str | None
-
-
-@dataclass
-class TurnRun:
-    input: str
-    output: str
-    tool_calls: list[ToolCall] = field(default_factory=list)
-
-
-@dataclass
-class CaseRun:
-    case_id: str
-    turns: list[TurnRun]
-
-
-@dataclass
-class ScoreResult:
-    case_id: str
-    turn_index: int
-    scorer_type: str
-    score: int | float
-    passed: bool
-    label: str | None = None
-    explanation: str | None = None
 
 
 @dataclass
@@ -125,22 +92,6 @@ def case_verdict_passed(result: CaseResult) -> bool:
 
 def count_verdict_passes(results: Sequence[CaseResult]) -> int:
     return sum(1 for result in results if case_verdict_passed(result))
-
-
-def compact_json(value: Any) -> str:
-    try:
-        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
-    except (TypeError, ValueError):
-        return str(value)
-
-
-def format_tool_invocation(call: ToolCall) -> str:
-    arguments = ", ".join(f"{key}={compact_json(value)}" for key, value in call.input.items())
-    return f"{call.name}({arguments})"
-
-
-def format_tool_names(calls: Sequence[ToolCall | EvalTool]) -> str:
-    return ", ".join(call.name for call in calls)
 
 
 def message_text(message: AgentChatAgentMessage) -> str:

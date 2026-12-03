@@ -7,75 +7,35 @@ a case, or a scorer.
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from pydantic.alias_generators import to_camel
+from pydantic import Field, ValidationError
 from yaml import YAMLError
 
 from cognite_toolkit._cdf_tk.utils.file import read_yaml_content
 from cognite_toolkit._cdf_tk.validation import humanize_validation_error
 
 from ._errors import AgentEvalError
+from ._models import EvalModel, EvalTool, ToolList
+from ._scorers import Scorer, ToolScorer
 
 EVAL_DIR = "eval"
 EVAL_CASES_FILE = "eval.yaml"
 
 
-class _EvalModel(BaseModel):
-    # Unknown keys are dropped, as valibot's `object` does in the CLI.
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="ignore")
-
-
-class EvalTool(_EvalModel):
-    """A tool the judge expects the agent to call (runtime name), used by the tool scorers."""
-
-    name: str = Field(min_length=1)
-    description: str = Field(min_length=1)
-
-
-ToolList = Annotated[list[EvalTool], Field(min_length=1)]
-
-
-class CorrectnessScorer(_EvalModel):
-    type: Literal["correctness"]
-    criteria: str = Field(min_length=1)
-
-
-class FaithfulnessScorer(_EvalModel):
-    type: Literal["faithfulness"]
-    ground_truth: str = Field(min_length=1)
-
-
-class ToolSelectionScorer(_EvalModel):
-    type: Literal["toolSelection"]
-    tools: ToolList | None = None
-
-
-class ToolInvocationScorer(_EvalModel):
-    type: Literal["toolInvocation"]
-    tools: ToolList | None = None
-
-
-Scorer = Annotated[
-    CorrectnessScorer | FaithfulnessScorer | ToolSelectionScorer | ToolInvocationScorer,
-    Field(discriminator="type"),
-]
-
-
-class EvalTurn(_EvalModel):
+class EvalTurn(EvalModel):
     input: str = Field(min_length=1)
     # A turn without scorers only moves the conversation forward.
     scorers: Annotated[list[Scorer], Field(min_length=1)] | None = None
 
 
-class EvalCaseYAML(_EvalModel):
+class EvalCaseYAML(EvalModel):
     id: str = Field(min_length=1)
     tools: ToolList | None = None
     turns: list[EvalTurn] = Field(min_length=1)
 
 
-class EvalSuiteYAML(_EvalModel):
+class EvalSuiteYAML(EvalModel):
     """The root eval suite file, `eval/eval.yaml`."""
 
     tools: ToolList | None = None
@@ -88,13 +48,6 @@ class EvalCase:
     turns: list[EvalTurn]
     source: str
     tools: list[EvalTool] | None = None
-
-
-def _has_tools(case: EvalCase, scorer: Scorer) -> bool:
-    """Whether the scorer can run: non-tool scorers always can, tool scorers need tools."""
-    if isinstance(scorer, ToolSelectionScorer | ToolInvocationScorer):
-        return bool(scorer.tools if scorer.tools is not None else case.tools)
-    return True
 
 
 def load_eval_cases(directory: Path) -> list[EvalCase]:
@@ -130,7 +83,7 @@ def load_eval_cases(directory: Path) -> list[EvalCase]:
                 f'Case "{case.id}" ({case.source}) has no scored turns',
                 hint="Add scorers to at least one turn in each case.",
             )
-        if not any(_has_tools(case, scorer) for scorer in scorers):
+        if not case.tools and all(isinstance(scorer, ToolScorer) and not scorer.tools for scorer in scorers):
             raise AgentEvalError(
                 f'Case "{case.id}" ({case.source}) has only tool scorers and no tools',
                 hint="Add a tools field to the scorer, case, or eval.yaml root, or add another scorer.",

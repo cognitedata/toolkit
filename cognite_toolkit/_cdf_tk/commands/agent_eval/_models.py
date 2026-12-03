@@ -1,0 +1,71 @@
+"""Data shared by the suite loader, the scorers and the runner: tools, recorded turns and score results."""
+
+import json
+from dataclasses import dataclass, field
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic.alias_generators import to_camel
+
+
+class EvalModel(BaseModel):
+    """Base class for the models of the eval suite files."""
+
+    # Unknown keys are dropped, as valibot's `object` does in the CLI.
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="ignore")
+
+
+class EvalTool(EvalModel):
+    """A tool the judge expects the agent to call (runtime name), used by the tool scorers."""
+
+    name: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+
+
+ToolList = Annotated[list[EvalTool], Field(min_length=1)]
+
+
+def compact_json(value: JsonValue) -> str:
+    try:
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+@dataclass
+class ToolCall:
+    """A tool call the agent made while answering a turn."""
+
+    name: str
+    input: dict[str, JsonValue] = field(default_factory=dict)
+    result: dict[str, JsonValue] = field(default_factory=dict)
+
+    def format_invocation(self) -> str:
+        arguments = ", ".join(f"{key}={compact_json(value)}" for key, value in self.input.items())
+        return f"{self.name}({arguments})"
+
+
+@dataclass
+class TurnRun:
+    """One turn as it was run: the user's input and the agent's answer."""
+
+    input: str
+    output: str
+    tool_calls: list[ToolCall] = field(default_factory=list)
+
+
+@dataclass
+class CaseRun:
+    case_id: str
+    turns: list[TurnRun]
+
+
+@dataclass
+class ScoreResult:
+    case_id: str
+    turn_index: int
+    scorer_type: str
+    score: int | float
+    passed: bool
+    label: str | None = None
+    explanation: str | None = None

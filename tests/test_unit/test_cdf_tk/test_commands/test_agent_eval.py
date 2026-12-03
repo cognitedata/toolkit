@@ -51,12 +51,15 @@ def write_suite(root: Path, content: str) -> Path:
 
 
 def chat_response(
-    text: str = "", actions: list[dict] | None = None, cursor: str = "c1", reasoning: list[dict] | None = None
+    text: str = "", actions: list[dict] | None = None, cursor: str | None = "c1", reasoning: list[dict] | None = None
 ) -> dict:
     message = {"role": "agent", "content": {"type": "text", "text": text}, "actions": actions or []}
     if reasoning is not None:
         message["reasoning"] = reasoning
-    return {"agentExternalId": "my_agent", "response": {"type": "result", "cursor": cursor, "messages": [message]}}
+    response: dict = {"type": "result", "messages": [message]}
+    if cursor is not None:
+        response["cursor"] = cursor
+    return {"agentExternalId": "my_agent", "response": response}
 
 
 def tool_call_reasoning(name: str, input: dict) -> list[dict]:
@@ -258,6 +261,56 @@ class TestAgentEvalCommand:
         assert "<output>\nfind_assets\n</output>" in selection
         assert '<output>\nfind_assets(query="pump")\n</output>' in invocation
         assert "1/1 cases met expectations" in stdout.getvalue()
+
+    @pytest.mark.parametrize(
+        "replies, message",
+        [
+            pytest.param(
+                [httpx2.Response(200, json=chat_response("Hi!", cursor=None))],
+                "turn 1/3: Agent response has no cursor, so the conversation cannot be continued",
+                id="no cursor",
+            ),
+            pytest.param(
+                [
+                    httpx2.Response(200, json=chat_response("Hi!")),
+                    httpx2.Response(400, json={"error": {"code": 400, "message": "Bad turn"}}),
+                ],
+                "turn 2/3: Agent chat failed (400): Bad turn",
+                id="chat error",
+            ),
+        ],
+    )
+    def test_multi_turn_failure_stops_case(
+        self,
+        tmp_path: Path,
+        toolkit_config: ToolkitClientConfig,
+        respx_mock: respx.MockRouter,
+        replies: list[httpx2.Response],
+        message: str,
+    ) -> None:
+        write_suite(
+            tmp_path,
+            """cases:
+  - id: chat
+    turns:
+      - input: Hi
+      - input: Which pumps do we have?
+      - input: Which one is the oldest?
+        scorers:
+          - {type: correctness, criteria: Names the oldest pump}
+""",
+        )
+        chat = respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat")).mock(side_effect=replies)
+        completions = respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions"))
+        stdout = StringIO()
+        client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+
+        result = AgentEvalCommand(skip_tracking=True).eval(client, external_id="my_agent", directory=tmp_path)
+
+        assert result.has_failures is True
+        assert chat.call_count == len(replies)
+        assert completions.call_count == 0
+        assert message in stdout.getvalue()
 
     def test_skips_tool_scorer_without_tools(
         self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter
