@@ -13,11 +13,11 @@ from cognite_toolkit._cdf_tk.client.api.project import ProjectAPI
 from cognite_toolkit._cdf_tk.client.cdf_client.api import CDFResourceAPI, Endpoint
 from cognite_toolkit._cdf_tk.client.cdf_client.responses import PagedResponse
 from cognite_toolkit._cdf_tk.client.http_client import (
+    FailedResponse,
     HTTPClient,
     ItemsSuccessResponse,
     RequestMessage,
     SuccessResponse,
-    ToolkitAPIError,
 )
 from cognite_toolkit._cdf_tk.client.identifiers import ApplicationId
 from cognite_toolkit._cdf_tk.client.resource_classes.application import ApplicationRequest, ApplicationResponse
@@ -94,13 +94,8 @@ class ApplicationsAPI(CDFResourceAPI[ApplicationResponse]):
             response = self._http_client.request_single_retries(request)
             if isinstance(response, SuccessResponse):
                 results.append(ApplicationResponse.model_validate_json(response.body))
-                continue
-            try:
+            elif not (ignore_unknown_ids and isinstance(response, FailedResponse) and response.status_code == 404):
                 response.get_success_or_raise(request)
-            except ToolkitAPIError as e:
-                if ignore_unknown_ids and e.code == 404:
-                    continue
-                raise
         return results
 
     def update(
