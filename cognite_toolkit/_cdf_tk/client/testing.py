@@ -29,6 +29,7 @@ from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI
 from . import ToolkitClientConfig
 from .api.agents import AgentsAPI
 from .api.app_versions import AppVersionsAPI
+from .api.applications import ApplicationsAPI
 from .api.apps import AppsAPI
 from .api.assets import AssetsAPI
 from .api.chart_scheduled_calculations import ChartScheduledCalculationsAPI
@@ -169,6 +170,7 @@ class ToolkitClientMock(ToolkitClient):
     migration: MagicMock
     principals: MagicMock
     organizations: MagicMock
+    applications: MagicMock
     sessions: MagicMock
     agents: MagicMock
     skills: MagicMock
@@ -295,6 +297,7 @@ class ToolkitClientMock(ToolkitClient):
         self.organizations.projects = MagicMock(spec_set=OrganizationProjectsAPI)
         self.organizations.admin = MagicMock(spec=OrganizationAdminAPI)
         self.organizations.admin.projects = MagicMock(spec_set=OrganizationAdminProjectsAPI)
+        self.applications = MagicMock(spec_set=ApplicationsAPI)
         self.sessions = MagicMock(spec_set=SessionAPI)
 
         def create_single(item: Any) -> Any:
