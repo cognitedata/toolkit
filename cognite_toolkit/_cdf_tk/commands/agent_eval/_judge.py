@@ -15,8 +15,8 @@ from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletio
 from . import AgentEvalError
 from ._judge_templates import JudgeTemplate
 from ._models import Classification, ScoreResult
-from ._runner import EvalChatService
 from ._scorers import ScorerBase, ScoringContext
+from ._service import EvalChatService
 
 DEFAULT_JUDGE_MODEL = "azure/gpt-5"
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")

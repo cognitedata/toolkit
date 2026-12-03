@@ -15,12 +15,12 @@ from ._errors import AgentEvalError
 from ._judge import DEFAULT_JUDGE_MODEL, CdfJudge
 from ._runner import (
     CaseResult,
-    EvalService,
     EvalSummary,
     Runner,
     case_verdict_passed,
     count_verdict_passes,
 )
+from ._service import EvalService
 from ._suite import load_eval_cases
 
 
