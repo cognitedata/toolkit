@@ -18,9 +18,22 @@ from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._module import (
     NonExistingModuleName,
 )
 from cognite_toolkit._cdf_tk.constants import EXCL_FILES, MODULES, RESOURCE_FOLDERS_WITH_CODE_BUNDLES
-from cognite_toolkit._cdf_tk.data_classes._insights import BuildError
 from cognite_toolkit._cdf_tk.data_classes._types import AbsoluteFilePath, RelativeDirPath, RelativeFilePath
 from cognite_toolkit._cdf_tk.resource_ios import RESOURCE_BASE_IO_BY_FOLDER_NAME_INCLUDE_ALPHA, ResourceTypes
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
+
+_INVALID_VARIABLE_PATH = ErrorRule(
+    code="INVALID-VARIABLE-PATH",
+    resource_types=("Config file",),
+    context="Build",
+    reported_when="A variable path doesn't match the folder structure in the modules directory.",
+)
+_INVALID_VARIABLE_TYPE = ErrorRule(
+    code="INVALID-VARIABLE-TYPE",
+    resource_types=("Config file",),
+    context="Build",
+    reported_when="A list variable mixes or uses unsupported types.",
+)
 
 
 class ModuleParser:
@@ -280,8 +293,7 @@ class ModuleParser:
                                 is_selected=path in selected_paths,
                                 iteration=iteration,
                                 source=source,
-                                error=BuildError(
-                                    code="INVALID-VARIABLE-PATH",
+                                error=_INVALID_VARIABLE_PATH.create(
                                     message=f"Invalid variable path: {'.'.join(subpath.parts)}. This does not correspond to the "
                                     f"folder structure inside the {MODULES} directory.",
                                     fix="Ensure that the variable paths correspond to the folder structure inside the modules directory.",
@@ -314,8 +326,7 @@ class ModuleParser:
                                 is_selected=path in selected_paths,
                                 iteration=iteration,
                                 source=source,
-                                error=BuildError(
-                                    code="INVALID-VARIABLE-TYPE",
+                                error=_INVALID_VARIABLE_TYPE.create(
                                     message=f"Invalid variable type in list for variable {'.'.join(subpath.parts)}.",
                                     fix="Ensure that all items in the list are of the same supported type either (str, int, float, bool) or dict.",
                                     source_file=source.file,
