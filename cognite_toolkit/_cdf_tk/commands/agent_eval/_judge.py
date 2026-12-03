@@ -12,9 +12,8 @@ from typing import Any
 
 from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, OpenAIMessage
 
-from ._errors import AgentEvalError
 from ._judge_templates import JudgeTemplate
-from ._models import CaseRun, ScoreResult
+from ._models import CaseRun, Classification, ScoreResult
 from ._runner import EvalChatService
 from ._scorers import ScoringContext
 from ._suite import EvalCase
@@ -53,7 +52,7 @@ class CdfJudge:
         self.model_id = model_id
         self.service = service
 
-    def classify(self, template: JudgeTemplate, variables: dict[str, str]) -> dict[str, Any]:
+    def classify(self, template: JudgeTemplate, variables: dict[str, str]) -> Classification:
         labels = list(template.choices)
         request = ChatCompletionRequest(
             model=self.model_id,
@@ -65,7 +64,7 @@ class CdfJudge:
         response = self.service.post_chat_completions(request)
         content = response.choices[0].message.content if response.choices else None
         label, explanation = _parse_classification(content or "", labels)
-        return {"score": template.choices[label], "label": label, "explanation": explanation}
+        return Classification(label=label, score=template.choices[label], explanation=explanation)
 
 
 def _parse_classification(content: str, labels: Sequence[str]) -> tuple[str, str]:
@@ -89,14 +88,9 @@ def make_case_scorer(judge: CdfJudge, warn: WarnFn | None = None) -> Callable[[E
     """Scores all scorers of all turns of a case, in order. Skipped scorers are left out, with a warning."""
 
     def score_case(case: EvalCase, run: CaseRun) -> list[ScoreResult]:
-        if len(run.turns) < len(case.turns):
-            raise AgentEvalError(
-                f'Only {len(run.turns)} of {len(case.turns)} turns of case "{case.id}" ({case.source}) were run.',
-                hint="This is an internal mismatch between scored turns and executed turns.",
-            )
         results: list[ScoreResult] = []
-        for turn_index, turn in enumerate(case.turns):
-            context = ScoringContext(case.id, turn_index, run.turns[turn_index], run.turns[:turn_index], case.tools)
+        for turn_index, (turn, turn_run) in enumerate(zip(case.turns, run.turns, strict=True)):
+            context = ScoringContext(case.id, turn_index, turn_run, run.turns[:turn_index], case.tools)
             for scorer in turn.scorers or []:
                 result = scorer.evaluate(context, judge)
                 if result is not None:

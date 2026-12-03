@@ -25,11 +25,8 @@ class EvalTool(EvalModel):
 ToolList = Annotated[list[EvalTool], Field(min_length=1)]
 
 
-def compact_json(value: JsonValue) -> str:
-    try:
-        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
-    except (TypeError, ValueError):
-        return str(value)
+def _compact_json(value: JsonValue) -> str:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 @dataclass
@@ -41,7 +38,8 @@ class ToolCall:
     result: dict[str, JsonValue] = field(default_factory=dict)
 
     def format_invocation(self) -> str:
-        arguments = ", ".join(f"{key}={compact_json(value)}" for key, value in self.input.items())
+        """The call as `name(key=<compact JSON>, ...)`."""
+        arguments = ", ".join(f"{key}={_compact_json(value)}" for key, value in self.input.items())
         return f"{self.name}({arguments})"
 
 
@@ -58,6 +56,15 @@ class TurnRun:
 class CaseRun:
     case_id: str
     turns: list[TurnRun]
+
+
+@dataclass(frozen=True)
+class Classification:
+    """The judge's verdict: one of the template's labels, its score, and why."""
+
+    label: str
+    score: int | float
+    explanation: str
 
 
 @dataclass

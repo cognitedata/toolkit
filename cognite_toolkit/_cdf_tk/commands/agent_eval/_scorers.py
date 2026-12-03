@@ -8,22 +8,21 @@ label passes. Adding a scorer means adding a class here and to `Scorer`.
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, ClassVar, Literal, Protocol
+from typing import Annotated, ClassVar, Literal, Protocol
 
 from pydantic import Field
 
 from ._errors import AgentEvalError
 from ._judge_templates import JUDGE_TEMPLATES, JudgeTemplate
-from ._models import EvalModel, EvalTool, ScoreResult, ToolList, TurnRun
+from ._models import Classification, EvalModel, EvalTool, ScoreResult, ToolList, TurnRun
 
-PASS_THRESHOLD = 0.5
 NO_TOOLS_CALLED = "No tools called"
 
 
 class Judge(Protocol):
     """Classifies an answer with a judge prompt template. `CdfJudge` implements it against CDF."""
 
-    def classify(self, template: JudgeTemplate, variables: dict[str, str]) -> dict[str, Any]: ...
+    def classify(self, template: JudgeTemplate, variables: dict[str, str]) -> Classification: ...
 
 
 @dataclass(frozen=True)
@@ -60,34 +59,27 @@ class ScorerBase(EvalModel, ABC):
     def judge_variables(self, context: ScoringContext) -> dict[str, str] | None:
         """The template variables for the turn, or None if the scorer cannot run on it."""
 
-    def passed(self, label: str | None, score: int | float) -> bool:
-        if label in self.template.choices:
-            return label == self.passing_label
-        return score >= PASS_THRESHOLD
-
     def evaluate(self, context: ScoringContext, judge: Judge) -> ScoreResult | None:
         """Score the turn. Returns None if the scorer is skipped."""
         variables = self.judge_variables(context)
         if variables is None:
             return None
         try:
-            result = judge.classify(self.template, variables)
+            verdict = judge.classify(self.template, variables)
         except AgentEvalError:
             raise
         except Exception as error:
             raise AgentEvalError(
                 f"Phoenix {self.type} judge failed ({error}). Judge uses CDF POST .../ai/openai/chat/completions."
             ) from error
-        score = result["score"]
-        label = result.get("label")
         return ScoreResult(
             case_id=context.case_id,
             turn_index=context.turn_index,
             scorer_type=self.type,
-            score=score,
-            passed=self.passed(label, score),
-            label=label,
-            explanation=result.get("explanation"),
+            score=verdict.score,
+            passed=verdict.label == self.passing_label,
+            label=verdict.label,
+            explanation=verdict.explanation,
         )
 
 
@@ -123,7 +115,7 @@ class ToolScorer(ScorerBase):
         """The agent's tool calls, as the judge sees them."""
 
     def judge_variables(self, context: ScoringContext) -> dict[str, str] | None:
-        tools = self.tools if self.tools is not None else context.tools
+        tools = self.tools or context.tools
         if not tools:
             return None
         return {

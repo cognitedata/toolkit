@@ -133,33 +133,39 @@ def invoke_agent_case(
     return extract_agent_turn(service.post_agent_chat(agent_external_id, [message], cursor=cursor))
 
 
-def _annotate_turn_failure(error: Exception, turn_index: int, turn_count: int) -> Exception:
-    if turn_count <= 1:
-        return error
+def _turn_failure(error: Exception, turn_index: int, turn_count: int) -> AgentEvalError:
+    """The error of a failed turn, prefixed with which turn it was (`turn 2/3: ...`) in a multi-turn case."""
     message = error.message if isinstance(error, AgentEvalError) else str(error)
     hint = error.hint if isinstance(error, AgentEvalError) else None
-    annotated = AgentEvalError(f"turn {turn_index + 1}/{turn_count}: {message}", hint=hint)
-    annotated.__cause__ = error
-    return annotated
+    prefix = f"turn {turn_index + 1}/{turn_count}: " if turn_count > 1 else ""
+    return AgentEvalError(prefix + message, hint=hint)
+
+
+def run_conversation(case: EvalCase, service: EvalChatService, agent_external_id: str) -> CaseRun:
+    """Chat through the turns of a case, each one continuing the conversation at the previous answer's cursor."""
+    turns: list[TurnRun] = []
+    cursor: str | None = None
+    for turn_index, turn in enumerate(case.turns):
+        is_last_turn = turn_index == len(case.turns) - 1
+        try:
+            agent_turn = invoke_agent_case(service, agent_external_id, turn.input, cursor)
+            if agent_turn.cursor is None and not is_last_turn:
+                raise AgentEvalError("Agent response has no cursor, so the conversation cannot be continued")
+        except Exception as error:
+            raise _turn_failure(error, turn_index, len(case.turns)) from error
+        cursor = agent_turn.cursor
+        turns.append(TurnRun(turn.input, agent_turn.output, agent_turn.tool_calls))
+    return CaseRun(case.id, turns)
 
 
 ScoreCase = Callable[[EvalCase, CaseRun], list[ScoreResult]]
 
 
 def run_case(case: EvalCase, service: EvalChatService, agent_external_id: str, score_case: ScoreCase) -> CaseResult:
-    turns: list[TurnRun] = []
-    cursor: str | None = None
-    for turn_index, turn in enumerate(case.turns):
-        try:
-            agent_turn = invoke_agent_case(service, agent_external_id, turn.input, cursor)
-        except Exception as error:
-            return CaseResult(case, [], False, invoke_error=_annotate_turn_failure(error, turn_index, len(case.turns)))
-        cursor = agent_turn.cursor
-        if cursor is None and turn_index < len(case.turns) - 1:
-            error = AgentEvalError("Agent response has no cursor, so the conversation cannot be continued")
-            return CaseResult(case, [], False, invoke_error=_annotate_turn_failure(error, turn_index, len(case.turns)))
-        turns.append(TurnRun(turn.input, agent_turn.output, agent_turn.tool_calls))
-    run = CaseRun(case.id, turns)
+    try:
+        run = run_conversation(case, service, agent_external_id)
+    except AgentEvalError as error:
+        return CaseResult(case, [], False, invoke_error=error)
     try:
         scores = score_case(case, run)
     except Exception as error:
