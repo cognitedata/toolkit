@@ -156,7 +156,7 @@ class ExtractionPipelineIO(
         if not documentation_file.is_file():
             yield FailedReadExtra(
                 source_path=documentation_file,
-                code=_MISSING_FILE.code,
+                rule=_MISSING_FILE,
                 error=f"Documentation file {documentation_file.as_posix()} not found or is not a file",
             )
             return
