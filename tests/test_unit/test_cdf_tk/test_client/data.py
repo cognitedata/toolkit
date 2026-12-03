@@ -124,6 +124,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.organization import (
     OrgRequest,
     OrgResponse,
 )
+from cognite_toolkit._cdf_tk.client.resource_classes.organization_user import OrganizationUser
 from cognite_toolkit._cdf_tk.client.resource_classes.postgres_gateway_table import (
     RawRowsTableRequest,
     RawRowsTableResponse,
@@ -814,6 +815,10 @@ def get_example_minimum_responses(resource_cls: type[BaseModelObject]) -> dict[s
             "name": "my-project",
             "clusterName": "westeurope-1",
             "projectAdminGroupId": "admin-group",
+        },
+        OrganizationUser: {
+            "id": "abcdefghijklmnopqrstuv",
+            "pictureUrl": "https://example.com/avatar.png",
         },
         ChartMonitoringJobResponse: {
             "id": 401,

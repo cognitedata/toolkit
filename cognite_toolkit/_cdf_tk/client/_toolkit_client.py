@@ -34,6 +34,7 @@ from .api.lookup import LookUpGroup
 from .api.metering import MeteringAPI
 from .api.migration import MigrationAPI
 from .api.openai import OpenAIAPI
+from .api.organization_users import OrganizationUsersAPI
 from .api.organizations import OrganizationsAPI
 from .api.postgres_gateway import PostgresGatewayAPI
 from .api.principals import PrincipalsAPI
@@ -124,6 +125,7 @@ class ToolkitClient:
         self.migration = MigrationAPI(self.instances, http_client)
         self.charts = ChartsAPI(http_client)
         self.project = ProjectAPI(http_client)
+        self.organization_users = OrganizationUsersAPI(http_client=http_client, project_api=self.project)
         self.principals = PrincipalsAPI(http_client=http_client, project_api=self.project)
         self.organizations = OrganizationsAPI(http_client=http_client, project_api=self.project)
         self.sessions = SessionAPI(http_client)
