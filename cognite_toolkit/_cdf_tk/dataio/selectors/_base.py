@@ -1,3 +1,4 @@
+import re
 from abc import ABC
 from pathlib import Path
 from typing import Annotated, TypeAlias
@@ -84,4 +85,10 @@ class DataSelector(SelectorObject, ABC):
             A list of Paths to the data files that match this selector.
         """
         data_file_prefix = manifest_file.name.removesuffix(DATA_MANIFEST_SUFFIX)
-        return [file for file in input_dir.glob(f"{data_file_prefix}*") if not file.name.endswith(DATA_MANIFEST_SUFFIX)]
+        # Files are named either '<prefix>.<kind>.<format>' or '<prefix>-part-<NNNN>.<kind>.<format>'.
+        pattern = re.compile(rf"{re.escape(data_file_prefix)}(-part-\d{{4}})?\..+")
+        return [
+            file
+            for file in input_dir.glob(f"{data_file_prefix}*")
+            if pattern.fullmatch(file.name) and not file.name.endswith(DATA_MANIFEST_SUFFIX)
+        ]
