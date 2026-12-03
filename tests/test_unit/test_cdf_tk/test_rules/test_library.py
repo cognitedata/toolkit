@@ -13,11 +13,6 @@ _RULE_REGISTRY_FILE = "rule_registry.py"
 # migrate the call sites to rules from rule_registry.py and lower (or remove) the entry.
 _KNOWN_DIRECT_INSIGHTS: dict[str, int] = {
     "commands/build_v2/data_classes/_build.py": 3,
-    "rules/_agents.py": 4,
-    "rules/_classic.py": 1,
-    "rules/_dependencies.py": 2,
-    "rules/_duplicates.py": 1,
-    "rules/_failing_jobs.py": 1,
     "rules/_functions.py": 6,
     "rules/_groups.py": 2,
     "rules/_infield.py": 3,
