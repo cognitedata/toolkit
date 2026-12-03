@@ -8,7 +8,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
-from cognite_toolkit._cdf_tk.constants import DATA_MANIFEST_STEM, DATA_RESOURCE_DIR
+from cognite_toolkit._cdf_tk.constants import DATA_RESOURCE_DIR
 from cognite_toolkit._cdf_tk.data_classes._tracking_info import DataTracking
 from cognite_toolkit._cdf_tk.dataio import (
     ConfigurableDataIO,
@@ -33,6 +33,7 @@ from cognite_toolkit._cdf_tk.utils.fileio import (
     SQLiteReader,
     SQLiteWriter,
     Uncompressed,
+    find_data_files,
 )
 from cognite_toolkit._cdf_tk.utils.producer_worker import ProducerWorkerExecutor
 from cognite_toolkit._cdf_tk.utils.useful_types import JsonVal
@@ -93,18 +94,7 @@ class DownloadStep(Generic[T_Selector]):
             return self._table_exists(self.database)
         if not self.target_dir.exists():
             return False
-
-        # Check for multi-part files (e.g. ndjson, csv, parquet)
-        if any(self.target_dir.glob(f"{self.filestem}-part-*")):
-            return True
-
-        # Check for single files (e.g. yaml) and exclude the metadata file.
-        manifest_file_name = f"{self.filestem}.{DATA_MANIFEST_STEM}.yaml"
-        for f in self.target_dir.glob(f"{self.filestem}.*"):
-            if f.name != manifest_file_name:
-                return True
-
-        return False
+        return bool(find_data_files(self.target_dir, self.filestem))
 
     def _table_exists(self, database: Path) -> bool:
         if not database.exists():

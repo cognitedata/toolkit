@@ -32,9 +32,10 @@ from cognite_toolkit._cdf_tk.client.resource_classes.statistics import ProjectSt
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import contains_unresolved_variable
 from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult
 from cognite_toolkit._cdf_tk.constants import URL
-from cognite_toolkit._cdf_tk.data_classes._insights import Insight, RuleDefinition
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight
 from cognite_toolkit._cdf_tk.data_classes._types import AbsoluteFilePath
 from cognite_toolkit._cdf_tk.resource_ios import ContainerIO, DataModelIO, ResourceIO, SpaceIO, ViewIO
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, RecommendationRule, WarningRule
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 
 from ._base import (
@@ -75,118 +76,103 @@ _LocalDataModel = tuple[ResourceRef, DataModelRequest]
 _CountByResource = dict[str, int]
 _Container = ContainerRequest | ContainerResponse
 
-_UNVERIFIED_REFERENCED_PROPERTY = RuleDefinition(
+_UNVERIFIED_REFERENCED_PROPERTY = WarningRule(
     code="UNVERIFIED-REFERENCED-PROPERTY",
     resource_types=("View",),
-    severity="Warning",
     context="Build",
     reported_when=(
         "A view references a container property or a direct relation that isn't in your modules, "
         "and the Cognite Toolkit didn't check CDF."
     ),
 )
-_MISSING_REFERENCED_PROPERTY = RuleDefinition(
+_MISSING_REFERENCED_PROPERTY = ErrorRule(
     code="MISSING-REFERENCED-PROPERTY",
     resource_types=("View",),
-    severity="Error",
     context="Build with CDF",
     reported_when=(
         "A view maps a container property, or a reverse direct relation goes through a direct relation, "
         "that doesn't exist."
     ),
 )
-_NOT_DIRECT_RELATION = RuleDefinition(
+_NOT_DIRECT_RELATION = ErrorRule(
     code="INVALID-REFERENCED-PROPERTY",
     resource_types=("View",),
-    severity="Error",
     context="Build",
     reported_when="A reverse direct relation goes through a property that isn't a direct relation.",
 )
-_IMPLEMENTS_CYCLE = RuleDefinition(
+_IMPLEMENTS_CYCLE = ErrorRule(
     code="INVALID-VALUE",
     resource_types=("View",),
-    severity="Error",
     context="Build",
     alpha=True,
     reported_when="Views implement each other in a cycle.",
 )
-_MISSING_PARENT_VIEWS = RuleDefinition(
+_MISSING_PARENT_VIEWS = RecommendationRule(
     code="MISSING-VALUE",
     resource_types=("Data model",),
-    severity="Recommendation",
     context="Build",
     alpha=True,
     reported_when="The data model doesn't include views that its views implement, so its GraphQL schema is invalid.",
 )
-_MISSING_REQUIRES_CONSTRAINT = RuleDefinition(
+_MISSING_REQUIRES_CONSTRAINT = RecommendationRule(
     code="DEGRADED-PERFORMANCE",
     resource_types=("View",),
-    severity="Recommendation",
     context="Build",
     alpha=True,
     reported_when="None of the containers of the view require the containers mapped by the views it implements.",
 )
-_MISSING_REVERSE_RELATION_INDEX = RuleDefinition(
+_MISSING_REVERSE_RELATION_INDEX = RecommendationRule(
     code="DEGRADED-PERFORMANCE",
     resource_types=("View", "Container"),
-    severity="Recommendation",
     context="Build",
     alpha=True,
     reported_when="A reverse direct relation goes through a direct relation that has no cursorable B-tree index.",
 )
-_INVALID_CONTAINER_CHANGE = RuleDefinition(
+_INVALID_CONTAINER_CHANGE = ErrorRule(
     code="INVALID-RESOURCE-CHANGE",
     resource_types=("Container",),
-    severity="Error",
     context="Build with CDF",
     reported_when="A deployed property is changed in a way CDF doesn't support, or `usedFor` is changed.",
 )
-_INVALID_VIEW_CHANGE = RuleDefinition(
+_INVALID_VIEW_CHANGE = ErrorRule(
     code="INVALID-RESOURCE-CHANGE",
     resource_types=("View",),
-    severity="Error",
     context="Build with CDF",
     reported_when="Properties or `implements` are changed without a new view version.",
 )
-_INVALID_DATA_MODEL_CHANGE = RuleDefinition(
+_INVALID_DATA_MODEL_CHANGE = ErrorRule(
     code="INVALID-RESOURCE-CHANGE",
     resource_types=("Data model",),
-    severity="Error",
     context="Build with CDF",
     reported_when="The version of a view in the data model is changed without a new data model version.",
 )
-_UNSUPPORTED_CONTAINER_REMOVAL = RuleDefinition(
+_UNSUPPORTED_CONTAINER_REMOVAL = WarningRule(
     code="UNSUPPORTED-RESOURCE-REMOVAL",
     resource_types=("Container",),
-    severity="Warning",
     context="Build with CDF",
     reported_when="Properties, or enum values of a property, that are deployed are missing from the local file.",
 )
-_UNSUPPORTED_VIEW_REMOVAL = RuleDefinition(
+_UNSUPPORTED_VIEW_REMOVAL = WarningRule(
     code="UNSUPPORTED-RESOURCE-REMOVAL",
     resource_types=("View",),
-    severity="Warning",
     context="Build with CDF",
     reported_when="Properties that are deployed for the same view version are missing from the local file.",
 )
-_UNSUPPORTED_DATA_MODEL_REMOVAL = RuleDefinition(
+_UNSUPPORTED_DATA_MODEL_REMOVAL = WarningRule(
     code="UNSUPPORTED-RESOURCE-REMOVAL",
     resource_types=("Data model",),
-    severity="Warning",
     context="Build with CDF",
     reported_when="Views that are deployed for the same data model version are missing from the local file.",
 )
-_EXCEEDED_RESOURCE_LIMIT = RuleDefinition(
+_EXCEEDED_RESOURCE_LIMIT = ErrorRule(
     code="EXCEEDED-LIMIT",
     resource_types=("Container", "View", "Data model"),
-    severity="Error",
     context="Build with CDF",
     reported_when="The container or view has more properties, or the data model has more views, than the project allows.",
 )
-_EXCEEDED_PROJECT_CAPACITY = RuleDefinition(
+_EXCEEDED_PROJECT_CAPACITY = ErrorRule(
     code="EXCEEDED-LIMIT",
     resource_types=("Space", "Container", "View", "Data model", "Instance"),
-    severity="Error",
     context="Build capacity",
     reported_when=(
         "The deployment would take the project total over its limit, including the limit for soft-deleted instances."
@@ -311,23 +297,6 @@ class DataModelingRuleSet(ToolkitRuleSet):
     )
     CONTEXT = frozenset({"local"})
     DISPLAY_NAME = "Data modeling"
-    RULES = (
-        _UNVERIFIED_REFERENCED_PROPERTY,
-        _MISSING_REFERENCED_PROPERTY,
-        _NOT_DIRECT_RELATION,
-        _IMPLEMENTS_CYCLE,
-        _MISSING_PARENT_VIEWS,
-        _MISSING_REQUIRES_CONSTRAINT,
-        _MISSING_REVERSE_RELATION_INDEX,
-        _INVALID_CONTAINER_CHANGE,
-        _INVALID_VIEW_CHANGE,
-        _INVALID_DATA_MODEL_CHANGE,
-        _UNSUPPORTED_CONTAINER_REMOVAL,
-        _UNSUPPORTED_VIEW_REMOVAL,
-        _UNSUPPORTED_DATA_MODEL_REMOVAL,
-        _EXCEEDED_RESOURCE_LIMIT,
-        _EXCEEDED_PROJECT_CAPACITY,
-    )
 
     def get_status(self, data: ValidationInput) -> RuleSetStatus:
         if self.client is None:

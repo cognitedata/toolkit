@@ -1,11 +1,10 @@
 from typing import get_args
 
-from cognite_toolkit._cdf_tk.data_classes._insights import RuleContext, RuleDefinition, RuleSeverity
+from cognite_toolkit._cdf_tk.rule_registry import RuleContext, RuleDefinition, RuleSeverity, get_registered_rules
 
-from ._base import get_global_rules_registry
-
-# Rules reported outside rule sets with RULES, for example, by resource IOs, build, and deploy.
-# Move a rule next to the code that reports it, as done in DataModelingRuleSet, when that code is changed.
+# Rules not yet defined next to the code reporting them, for example, by resource IOs, build, and deploy.
+# They register themselves when this module is imported. Move a rule next to the code that reports it,
+# as done in DataModelingRuleSet, when that code is changed.
 _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         code="ANTI-PATTERN",
@@ -421,13 +420,6 @@ _UNMIGRATED_RULES: tuple[RuleDefinition, ...] = (
         reported_when="The schedule sets `functionId`, which the Cognite Toolkit ignores.",
     ),
     RuleDefinition(
-        code="UNGOVERNED-RESOURCE",
-        resource_types=("All",),
-        severity="Recommendation",
-        context="Build",
-        reported_when="The resource isn't assigned to a data set, or to a space for resources that support spaces.",
-    ),
-    RuleDefinition(
         code="UNREADABLE-FILE",
         resource_types=("All",),
         severity="Error",
@@ -538,10 +530,8 @@ def get_rules_library() -> list[RuleDefinition]:
     """All rules reported by the Cognite Toolkit, in the order they are listed in the rules library documentation."""
     contexts: tuple[RuleContext, ...] = get_args(RuleContext)
     severities: tuple[RuleSeverity, ...] = get_args(RuleSeverity)
-    rules = [rule for rule_set in get_global_rules_registry() for rule in rule_set.RULES]
-    rules.extend(_UNMIGRATED_RULES)
     return sorted(
-        rules,
+        get_registered_rules(),
         key=lambda rule: (
             rule.code,
             contexts.index(rule.context),
