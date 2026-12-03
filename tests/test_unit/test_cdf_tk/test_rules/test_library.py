@@ -12,9 +12,7 @@ _RULE_REGISTRY_FILE = "rule_registry.py"
 # Known direct constructions, per file relative to cognite_toolkit/_cdf_tk. Only decrease these counts:
 # migrate the call sites to rules from rule_registry.py and lower (or remove) the entry.
 _KNOWN_DIRECT_INSIGHTS: dict[str, int] = {
-    "commands/build_v2/_module_parser.py": 2,
-    "commands/build_v2/build_v2.py": 2,
-    "commands/build_v2/data_classes/_build.py": 4,
+    "commands/build_v2/data_classes/_build.py": 3,
     "rules/_agents.py": 4,
     "rules/_classic.py": 1,
     "rules/_dependencies.py": 2,
@@ -25,11 +23,6 @@ _KNOWN_DIRECT_INSIGHTS: dict[str, int] = {
     "rules/_infield.py": 3,
     "rules/_streams.py": 1,
     "rules/_unused.py": 1,
-    "yaml_classes/containers.py": 4,
-    "yaml_classes/groups.py": 2,
-    "yaml_classes/sequence.py": 1,
-    "yaml_classes/streams.py": 1,
-    "yaml_classes/views.py": 2,
 }
 
 
