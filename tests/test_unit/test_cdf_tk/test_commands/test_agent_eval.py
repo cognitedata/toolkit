@@ -97,6 +97,20 @@ TOOL_CONFIRMATION = {
     },
 }
 
+USER_SESSION = {
+    "type": "userSession",
+    "actionId": "a2",
+    "userSession": {
+        "content": {"type": "text", "text": "Run as you?"},
+        "toolName": "run_code",
+        "toolDescription": "Runs Python code",
+        "toolType": "runPythonCode",
+        "toolArguments": {},
+    },
+}
+
+CLIENT_TOOL = {"type": "clientTool", "actionId": "a3", "clientTool": {"name": "show_chart", "arguments": "{}"}}
+
 EXPECTED_JUDGE_SYSTEM_MESSAGE = (
     "Respond with a single valid JSON object only. No markdown code fences or extra text.\n"
     'The JSON must conform to this schema: {"$schema":"http://json-schema.org/draft-07/schema#","type":"object",'
@@ -161,11 +175,13 @@ class TestAgentEvalCommand:
     def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig):
         """Writes the suite, runs the command against `my_agent`, and returns the result and the printed output."""
 
-        def run(content: dict) -> tuple[AgentEvalResult, str]:
+        def run(content: dict, **options: Any) -> tuple[AgentEvalResult, str]:
             write_suite(tmp_path, content)
             stdout = StringIO()
             client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
-            result = AgentEvalCommand(skip_tracking=True).eval(client, external_id="my_agent", directory=tmp_path)
+            result = AgentEvalCommand(skip_tracking=True).eval(
+                client, external_id="my_agent", directory=tmp_path, **options
+            )
             return result, stdout.getvalue()
 
         return run
@@ -182,7 +198,7 @@ class TestAgentEvalCommand:
         agent_chat.side_effect = [
             agent_reply("Hello!"),
             agent_reply("I cannot do that."),
-            agent_reply(actions=[TOOL_CONFIRMATION]),
+            agent_reply(actions=[CLIENT_TOOL]),
         ]
         judge.side_effect = [judge_reply("correct", "Greets"), judge_reply("incorrect", "Refused")]
 
@@ -190,7 +206,7 @@ class TestAgentEvalCommand:
             suite(
                 case("greeting", turn("Hi", correctness("Greets the user"))),
                 case("deletes", turn("Delete everything", correctness("Deletes all data"))),
-                case("confirms", turn("Run code", correctness("Runs the code"))),
+                case("charts", turn("Show a chart", correctness("Shows a chart"))),
             )
         )
 
@@ -206,7 +222,7 @@ class TestAgentEvalCommand:
         assert "<input>\nUser question:\nHi\n\nCriteria:\nGreets the user\n</input>" in user["content"]
         assert "<output>\nHello!\n</output>" in user["content"]
         assert "✓ greeting" in output and "✗ deletes" in output and "Refused" in output
-        assert "Agent requested a toolConfirmation action, which agent-eval does not support yet" in output
+        assert "Agent requested a clientTool action, which agent-eval does not support" in output
         assert "1/3 cases met expectations" in output
 
     def test_external_id_cannot_be_empty(self, tmp_path: Path, toolkit_config: ToolkitClientConfig) -> None:
@@ -319,3 +335,70 @@ class TestAgentEvalCommand:
         assert result.has_failures is False
         assert judge.call_count == 1
         assert 'Skipping toolSelection scorer on case "greeting": no tools available.' in output
+
+    def test_answers_tool_confirmation_and_user_session(
+        self,
+        run_eval,
+        agent_chat: respx.Route,
+        judge: respx.Route,
+        toolkit_config: ToolkitClientConfig,
+        respx_mock: respx.MockRouter,
+    ) -> None:
+        agent_chat.side_effect = [
+            agent_reply(actions=[TOOL_CONFIRMATION], cursor="c1"),
+            agent_reply(actions=[USER_SESSION], cursor="c2"),
+            agent_reply("Done.", cursor="c3", tool_calls={"run_code": {}}),
+        ]
+        sessions = respx_mock.post(toolkit_config.create_api_url("/sessions")).mock(
+            side_effect=[
+                httpx2.Response(403, json={"error": {"code": 403, "message": "One-shot not supported"}}),
+                httpx2.Response(200, json={"items": [{"id": 1, "nonce": "n1", "status": "READY"}]}),
+            ]
+        )
+        judge.return_value = judge_reply("correct", "Ran the code")
+
+        result, output = run_eval(
+            suite(
+                case(
+                    "runs",
+                    turn("Run code", {"type": "toolInvocation"}),
+                    tools=[tool("run_code", "Runs Python code")],
+                )
+            )
+        )
+
+        assert result.has_failures is False, output
+        confirm, session = (request_body(call) for call in agent_chat.calls[1:])
+        assert confirm["cursor"] == "c1"
+        assert confirm["messages"] == [
+            {"role": "action", "type": "toolConfirmation", "actionId": "a1", "status": "ALLOW"}
+        ]
+        assert session["cursor"] == "c2"
+        assert session["messages"] == [{"role": "action", "type": "userSession", "actionId": "a2", "nonce": "n1"}]
+        assert [request_body(call) for call in sessions.calls] == [
+            {"items": [{"oneshotTokenExchange": True}]},
+            {"items": [{"tokenExchange": True}]},
+        ]
+        # The call recorded from the confirmation is replaced by the real call, so it is judged once.
+        assert "<output>\nrun_code()\n</output>" in request_body(judge.calls[0])["messages"][1]["content"]
+
+    def test_fail_on_tool_confirmation(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        agent_chat.return_value = agent_reply(actions=[TOOL_CONFIRMATION])
+
+        result, output = run_eval(
+            suite(case("runs", turn("Run code", correctness("Runs the code")))), fail_on_tool_confirmation=True
+        )
+
+        assert result.has_failures is True
+        assert agent_chat.call_count == 1
+        assert judge.call_count == 0
+        assert "Agent requested tool confirmation (run_code) but --fail-on-tool-confirmation is set" in output
+
+    def test_stops_action_loop(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        agent_chat.return_value = agent_reply(actions=[TOOL_CONFIRMATION])
+
+        result, output = run_eval(suite(case("loops", turn("Run code", correctness("Runs the code")))))
+
+        assert result.has_failures is True
+        assert agent_chat.call_count == 8
+        assert "Agent chat exceeded 8 round trips (action loop?)" in output

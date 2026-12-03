@@ -65,12 +65,18 @@ class RunApp(typer.Typer):
             file_okay=False,
             dir_okay=True,
         ),
+        fail_on_tool_confirmation: bool = typer.Option(
+            False,
+            "--fail-on-tool-confirmation",
+            help="Fail a case when the agent asks to confirm a tool call. By default, tool calls are approved.",
+        ),
     ) -> None:
         """Run eval cases for an Atlas AI agent
 
         Runs the cases in eval/eval.yaml against a deployed Atlas AI agent and scores the answers with an LLM
         judge. The suite format and the scoring are the same as `cognite agents eval` in @cognite/cli. The
-        command exits with code 1 if any case does not meet expectations.
+        command approves the tool calls the agent asks to confirm, and creates a session when the agent asks
+        for one. It exits with code 1 if any case does not meet expectations.
 
         \b
         Examples:
@@ -82,7 +88,14 @@ class RunApp(typer.Typer):
         """
         client = EnvironmentVariables.create_from_environment().get_client()
         cmd = AgentEvalCommand()
-        result = cmd.run(lambda: cmd.eval(client, external_id=external_id, directory=directory))
+        result = cmd.run(
+            lambda: cmd.eval(
+                client,
+                external_id=external_id,
+                directory=directory,
+                fail_on_tool_confirmation=fail_on_tool_confirmation,
+            )
+        )
         if result.has_failures:
             raise typer.Exit(code=1)
 

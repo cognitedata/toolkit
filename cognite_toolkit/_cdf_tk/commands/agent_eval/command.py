@@ -37,13 +37,20 @@ class AgentEvalResult:
 class AgentEvalCommand(ToolkitCommand):
     """Runs eval suites (`eval/eval.yaml`) against Atlas AI agents."""
 
-    def eval(self, client: ToolkitClient, external_id: str | None, directory: Path | None = None) -> AgentEvalResult:
+    def eval(
+        self,
+        client: ToolkitClient,
+        external_id: str | None,
+        directory: Path | None = None,
+        fail_on_tool_confirmation: bool = False,
+    ) -> AgentEvalResult:
         """Run the eval cases of an agent project directory.
 
         Args:
             client: Toolkit client used to call CDF.
             external_id: External ID of the deployed agent to evaluate. If None, the user selects one.
             directory: Directory with `eval/eval.yaml`. Defaults to the current working directory.
+            fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
 
         Returns:
             The eval summary. `has_failures` is True if any case did not meet expectations.
@@ -62,7 +69,12 @@ class AgentEvalCommand(ToolkitCommand):
 
         service = EvalService(client, agent_external_id)
         judge_model_id = DEFAULT_JUDGE_MODEL
-        runner = EvalRunner(service, CdfJudge(judge_model_id, service), warn=warn)
+        runner = EvalRunner(
+            service,
+            CdfJudge(judge_model_id, service),
+            warn=warn,
+            allow_tool_confirmation=not fail_on_tool_confirmation,
+        )
 
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
 
