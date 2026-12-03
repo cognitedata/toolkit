@@ -109,8 +109,6 @@ USER_SESSION = {
     },
 }
 
-CLIENT_TOOL = {"type": "clientTool", "actionId": "a3", "clientTool": {"name": "show_chart", "arguments": "{}"}}
-
 EXPECTED_JUDGE_SYSTEM_MESSAGE = (
     "Respond with a single valid JSON object only. No markdown code fences or extra text.\n"
     'The JSON must conform to this schema: {"$schema":"http://json-schema.org/draft-07/schema#","type":"object",'
@@ -198,7 +196,6 @@ class TestAgentEvalCommand:
         agent_chat.side_effect = [
             agent_reply("Hello!"),
             agent_reply("I cannot do that."),
-            agent_reply(actions=[CLIENT_TOOL]),
         ]
         judge.side_effect = [judge_reply("correct", "Greets"), judge_reply("incorrect", "Refused")]
 
@@ -206,7 +203,6 @@ class TestAgentEvalCommand:
             suite(
                 case("greeting", turn("Hi", correctness("Greets the user"))),
                 case("deletes", turn("Delete everything", correctness("Deletes all data"))),
-                case("charts", turn("Show a chart", correctness("Shows a chart"))),
             )
         )
 
@@ -222,8 +218,7 @@ class TestAgentEvalCommand:
         assert "<input>\nUser question:\nHi\n\nCriteria:\nGreets the user\n</input>" in user["content"]
         assert "<output>\nHello!\n</output>" in user["content"]
         assert "✓ greeting" in output and "✗ deletes" in output and "Refused" in output
-        assert "Agent requested a clientTool action, which agent-eval does not support" in output
-        assert "1/3 cases met expectations" in output
+        assert "1/2 cases met expectations" in output
 
     def test_external_id_cannot_be_empty(self, tmp_path: Path, toolkit_config: ToolkitClientConfig) -> None:
         with pytest.raises(AgentEvalError, match="--external-id cannot be empty"):

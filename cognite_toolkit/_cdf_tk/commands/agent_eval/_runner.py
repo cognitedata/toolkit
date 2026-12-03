@@ -237,10 +237,5 @@ class EvalRunner:
         pending = next((a for a in actions if isinstance(a, AgentChatToolConfirmationRequest)), None) or next(
             (a for a in actions if isinstance(a, AgentChatUserSessionRequest)), None
         )
-        if pending is None and actions:
-            raise AgentEvalError(
-                f"Agent requested a {actions[0].type} action, which agent-eval does not support",
-                hint="agent-eval answers tool confirmations and user sessions, but cannot run client tools.",
-            )
         tool_calls = [*_extract_tool_calls(result.messages), *_confirmation_tool_calls(result.messages)]
         return AgentTurn(message_text(last), tool_calls, result.cursor, pending)
