@@ -29,6 +29,7 @@ from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI
 from . import ToolkitClientConfig
 from .api.agents import AgentsAPI
 from .api.app_versions import AppVersionsAPI
+from .api.applications import ApplicationsAPI
 from .api.apps import AppsAPI
 from .api.assets import AssetsAPI
 from .api.chart_scheduled_calculations import ChartScheduledCalculationsAPI
@@ -45,7 +46,10 @@ from .api.events import EventsAPI
 from .api.extraction_pipeline_config import ExtractionPipelineConfigsAPI
 from .api.extraction_pipeline_runs import ExtractionPipelineRunsAPI
 from .api.extraction_pipelines import ExtractionPipelinesAPI
+from .api.extractors import ExtractorReleasesAPI, ExtractorsAPI, ExtractorSolutionsAPI, ExtractorSourceSystemsAPI
 from .api.filemetadata import FileMetadataAPI
+from .api.function_app_calls import FunctionAppCallsAPI
+from .api.function_apps import FunctionAppsAPI
 from .api.function_calls import FunctionCallsAPI
 from .api.function_schedules import FunctionSchedulesAPI
 from .api.functions import FunctionsAPI
@@ -90,6 +94,13 @@ from .api.migration import (
     ResourceViewMappingsAPI,
 )
 from .api.openai import OpenAIAPI
+from .api.organization_users import OrganizationUsersAPI
+from .api.organizations import (
+    OrganizationAdminAPI,
+    OrganizationAdminProjectsAPI,
+    OrganizationProjectsAPI,
+    OrganizationsAPI,
+)
 from .api.postgres_gateway import PostgresGatewayAPI
 from .api.postgres_gateway_tables import PostgresGatewayTablesAPI
 from .api.postgres_gateway_users import PostgresGatewayUsersAPI
@@ -154,9 +165,12 @@ class ToolkitClientMock(ToolkitClient):
     charts: MagicMock
     infield: MagicMock
     project: MagicMock
+    organization_users: MagicMock
     lookup: MagicMock
     migration: MagicMock
     principals: MagicMock
+    organizations: MagicMock
+    applications: MagicMock
     sessions: MagicMock
     agents: MagicMock
     skills: MagicMock
@@ -185,6 +199,7 @@ class ToolkitClientMock(ToolkitClient):
     datasets: MagicMock
     documents: MagicMock
     extraction_pipelines: MagicMock
+    extractors: MagicMock
     hosted_extractors: MagicMock
     labels: MagicMock
     raw: MagicMock
@@ -254,6 +269,7 @@ class ToolkitClientMock(ToolkitClient):
         self.infield.cdm_config = MagicMock(spec_set=InFieldCDMConfigAPI)
 
         self.project = MagicMock(spec_set=ProjectAPI)
+        self.organization_users = MagicMock(spec_set=OrganizationUsersAPI)
 
         self.lookup = MagicMock(spec=LookUpGroup)
         self.lookup.data_sets = MagicMock(spec_set=DataSetLookUpAPI)
@@ -277,6 +293,11 @@ class ToolkitClientMock(ToolkitClient):
         self.migration.instance_space_relocation_source = MagicMock(spec_set=InstanceSpaceRelocationSourceAPI)
         self.migration.instance_space_relocation_source.retrieve.return_value = []
         self.principals = MagicMock(spec_set=PrincipalsAPI)
+        self.organizations = MagicMock(spec=OrganizationsAPI)
+        self.organizations.projects = MagicMock(spec_set=OrganizationProjectsAPI)
+        self.organizations.admin = MagicMock(spec=OrganizationAdminAPI)
+        self.organizations.admin.projects = MagicMock(spec_set=OrganizationAdminProjectsAPI)
+        self.applications = MagicMock(spec_set=ApplicationsAPI)
         self.sessions = MagicMock(spec_set=SessionAPI)
 
         def create_single(item: Any) -> Any:
@@ -316,6 +337,8 @@ class ToolkitClientMock(ToolkitClient):
         self.functions = MagicMock(spec=FunctionsAPI)
         self.functions.calls = MagicMock(spec_set=FunctionCallsAPI)
         self.functions.schedules = MagicMock(spec_set=FunctionSchedulesAPI)
+        self.functions.apps = MagicMock(spec=FunctionAppsAPI)
+        self.functions.apps.calls = MagicMock(spec_set=FunctionAppCallsAPI)
         self.groups = MagicMock(spec_set=GroupsAPI)
         self.search_configurations = MagicMock(spec_set=SearchConfigurationsAPI)
         self.signal_sinks = MagicMock(spec_set=SignalSinksAPI)
@@ -334,6 +357,10 @@ class ToolkitClientMock(ToolkitClient):
         self.extraction_pipelines = MagicMock(spec=ExtractionPipelinesAPI)
         self.extraction_pipelines.configs = MagicMock(spec_set=ExtractionPipelineConfigsAPI)
         self.extraction_pipelines.runs = MagicMock(spec_set=ExtractionPipelineRunsAPI)
+        self.extractors = MagicMock(spec=ExtractorsAPI)
+        self.extractors.releases = MagicMock(spec_set=ExtractorReleasesAPI)
+        self.extractors.solutions = MagicMock(spec_set=ExtractorSolutionsAPI)
+        self.extractors.source_systems = MagicMock(spec_set=ExtractorSourceSystemsAPI)
         self.hosted_extractors = MagicMock(spec=HostedExtractorsAPI)
         self.hosted_extractors.sources = MagicMock(spec_set=HostedExtractorSourcesAPI)
         self.hosted_extractors.jobs = MagicMock(spec_set=HostedExtractorJobsAPI)
