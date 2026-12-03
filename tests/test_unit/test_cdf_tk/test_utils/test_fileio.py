@@ -33,6 +33,9 @@ from cognite_toolkit._cdf_tk.utils.fileio import (
     SQLiteTable,
     SQLiteWriter,
     Uncompressed,
+    create_part_filename,
+    is_data_file,
+    parse_part_number,
 )
 from cognite_toolkit._cdf_tk.utils.fileio._readers import YAMLBaseReader
 from cognite_toolkit._cdf_tk.utils.fileio._writers import NDJsonWriter, YAMLBaseWriter
@@ -108,6 +111,34 @@ class DummyWriter(FileWriter[TextIOWrapper]):
     def _write(self, writer: TextIOWrapper, chunks: Iterable[Mapping[str, CellValue]]) -> None:
         self.written_chunks.extend(chunks)
         writer.write("Writing chunks\n")
+
+
+class TestDataFilename:
+    @pytest.mark.parametrize(
+        "filestem, part_no",
+        [
+            pytest.param("well", 0, id="first part"),
+            pytest.param("well", 10_000, id="more than four digits"),
+            pytest.param("", 3, id="empty filestem"),
+        ],
+    )
+    def test_part_filename_round_trip(self, filestem: str, part_no: int) -> None:
+        filename = create_part_filename(filestem, part_no, ".RawRows.ndjson.gz")
+
+        assert (is_data_file(filename, filestem), parse_part_number(filename)) == (True, part_no)
+
+    @pytest.mark.parametrize(
+        "filename, expected",
+        [
+            pytest.param("well.RawRows.csv", True, id="single file"),
+            pytest.param("well-part-0001.RawRows.ndjson", True, id="part file"),
+            pytest.param("well.Manifest.yaml", False, id="manifest"),
+            pytest.param("wellbore.RawRows.csv", False, id="other table sharing prefix"),
+            pytest.param("well_header-part-0000.RawRows.ndjson", False, id="other part file sharing prefix"),
+        ],
+    )
+    def test_is_data_file(self, filename: str, expected: bool) -> None:
+        assert is_data_file(filename, "well") is expected
 
 
 class TestCompression:

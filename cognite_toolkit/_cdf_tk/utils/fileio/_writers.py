@@ -32,6 +32,7 @@ from ._base import (
     quote_sqlite_identifier,
 )
 from ._compression import Compression, Uncompressed
+from ._filename import create_part_filename
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -81,12 +82,9 @@ class FileWriter(FileIO, ABC, Generic[T_IO]):
 
     def _get_filepath(self, filestem: str) -> Path:
         # This method is now called within the lock context from write_chunks
-        sanitized_name = f"{sanitize_filename(filestem)}-" if filestem else ""
         file_count = self._file_count_by_filename[filestem]
-        file_path = (
-            self.output_dir
-            / f"{sanitized_name}part-{file_count:04}.{self.kind}{self.format}{self.compression_cls.file_suffix}"
-        )
+        suffix = f".{self.kind}{self.format}{self.compression_cls.file_suffix}"
+        file_path = self.output_dir / create_part_filename(sanitize_filename(filestem), file_count, suffix)
         file_path.parent.mkdir(parents=True, exist_ok=True)
         return file_path
 
