@@ -242,8 +242,8 @@ class TestCDFResourceAPI:
         assert created[0].dump() == resource
 
         # Test retrieve
-        respx_mock.get(config.create_api_url(f"/dataproducts/{instance.external_id}")).mock(
-            return_value=httpx2.Response(status_code=200, json=resource)
+        respx_mock.post(config.create_api_url("/dataproducts/byids")).mock(
+            return_value=httpx2.Response(status_code=200, json={"items": [resource]})
         )
         retrieved = api.retrieve([request.as_id()])
         assert len(retrieved) == 1
@@ -514,6 +514,11 @@ class TestCDFResourceAPI:
             api.unique(("author",), limit=0)
         with pytest.raises(ValueError, match="Limit must be between 1 and 10000"):
             api.unique(("author",), limit=10001)
+
+    def test_endpoint_url(self, toolkit_config: ToolkitClientConfig) -> None:
+        api = ContainersAPI(HTTPClient(toolkit_config))
+
+        assert api.endpoint_url("retrieve") == toolkit_config.create_api_url("/models/containers/byids")
 
     def test_workflow_api_crud_list_methods(
         self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter

@@ -31,6 +31,8 @@ cdf-group-emails = false
 neat = true
 postgres-gateway = true
 check = true
+build-validate = true
+agent-evals = true
 
 [plugins]
 run = true

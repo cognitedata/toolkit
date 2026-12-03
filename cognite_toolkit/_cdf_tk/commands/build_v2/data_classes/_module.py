@@ -277,17 +277,23 @@ class ModuleDirectory(BaseModel):
 
 
 class AmbiguousSelection(BaseModel):
+    """Triggered when multiple modules share the same name, making selection by name ambiguous."""
+
     name: str
     module_paths: list[RelativeDirPath]
     is_selected: bool
 
 
 class MisplacedModule(BaseModel):
+    """Triggered when a module is nested inside another module, which is not allowed."""
+
     id: RelativeDirPath
     parent_modules: list[RelativeDirPath]
 
 
 class NonExistingModuleName(BaseModel):
+    """Triggered when a selected module name does not match any module; includes the closest matches."""
+
     name: str
     closest_matches: list[str]
 

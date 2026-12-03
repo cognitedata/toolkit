@@ -9,10 +9,12 @@ from unittest.mock import MagicMock, patch
 import httpx2
 import pytest
 import respx
+import typer
 import yaml
 from _pytest.monkeypatch import MonkeyPatch
 from packaging.version import Version
 from questionary import Choice
+from rich import print as rich_print
 
 from cognite_toolkit._cdf_tk.commands._changes import Changes
 from cognite_toolkit._cdf_tk.commands.build_v2._module_parser import ModuleParser
@@ -200,6 +202,18 @@ class TestModulesCommand:
 
         assert new_yaml_file_count > yaml_file_count, "Expected new yaml files to be created"
 
+    def test_init_interactive_offers_empty_package(self, tmp_path: Path) -> None:
+        cmd = ModulesCommand(print_warning=False, skip_tracking=True, module_source_dir=COMPLETE_ORG_MODULES)
+
+        def select_empty_package(choices: list[Choice]) -> Package:
+            return next(c.value for c in choices if isinstance(c.value, Package) and c.value.name == "empty")
+
+        answers = [select_empty_package, False, True]
+        with MockQuestionary(ModulesCommand.__module__, answers), pytest.raises(typer.Exit):
+            cmd.init(tmp_path, user_environments=["dev"], user_download_data=False)
+
+        assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*")) == ["config.dev.yaml", MODULES]
+
     def test_context_manager_scope(self):
         with ModulesCommand(module_source_dir=COMPLETE_ORG_MODULES) as cmd:
             first = Path(cmd._temp_download_dir / "test.txt")
@@ -362,14 +376,28 @@ class TestModulesCommand:
         # Clean up
         shutil.rmtree(mock_module_dir)
 
-    def test_list_json_output_is_parseable(self, tmp_path: Path, monkeypatch: MonkeyPatch, capsys) -> None:
+    def test_list_json_sends_diagnostics_to_stderr(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         lineage = _module_list_lineage(tmp_path)
-        _patch_modules_list(monkeypatch, lineage)
 
-        cmd = ModulesCommand(print_warning=False, skip_tracking=True)
+        def fake_verify(*_: object) -> None:
+            rich_print("WARNING: directory check")
+
+        def fake_tmp_build(*_: object, **__: object) -> BuildLineage:
+            rich_print("WARNING: build diagnostic")
+            return lineage
+
+        monkeypatch.setattr("cognite_toolkit._cdf_tk.commands.modules.verify_module_directory", fake_verify)
+        monkeypatch.setattr("cognite_toolkit._cdf_tk.commands.modules.BuildV2Command.tmp_build", fake_tmp_build)
+
+        cmd = ModulesCommand(skip_tracking=True)
         cmd.list(organization_dir=tmp_path, build_env_name="dev", output_format="json")
 
-        payload = json.loads(capsys.readouterr().out)
+        captured = capsys.readouterr()
+        payload = json.loads(captured.out)
+        assert "WARNING: directory check" in captured.err
+        assert "WARNING: build diagnostic" in captured.err
         assert payload == {
             "environment": "dev",
             "insights_summary": {

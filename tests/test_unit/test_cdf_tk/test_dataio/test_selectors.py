@@ -38,6 +38,7 @@ from cognite_toolkit._cdf_tk.dataio.selectors import (
     CogniteFileTemplateSelectorV2,
     DataPointsDataSetSelector,
     DataPointsFileSelector,
+    DataPointsInstanceSpaceSelector,
     DataSelector,
     DataSetSelector,
     FileDataModelingTemplateSelector,
@@ -50,12 +51,16 @@ from cognite_toolkit._cdf_tk.dataio.selectors import (
     InstanceViewSelector,
     RawTableSelector,
     RecordContainerSelector,
+    SelectedTable,
     Selector,
     SelectorAdapter,
     SequenceRowSelector,
     ThreeDModelFilteredSelector,
     ThreeDModelIdSelector,
+    load_selector_from_dict,
 )
+from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag
+from cognite_toolkit._cdf_tk.tk_warnings import MediumSeverityWarning
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 from cognite_toolkit._cdf_tk.utils._auxiliary import get_concrete_subclasses
 from cognite_toolkit._cdf_tk.utils.file import read_yaml_file
@@ -269,6 +274,17 @@ def example_selector_data() -> Iterable[tuple]:
     )
     yield pytest.param(
         {
+            "type": "datapointsInstanceSpace",
+            "instanceSpace": "my_instance_space",
+            "kind": "Datapoints",
+        },
+        DataPointsInstanceSpaceSelector,
+        DatapointsIO,
+        DatapointsIO.KIND,
+        id="DataPointsInstanceSpaceSelector",
+    )
+    yield pytest.param(
+        {
             "type": "recordContainer",
             "stream": {"externalId": "my_stream"},
             "container": {"space": "my_space", "externalId": "my_container"},
@@ -449,3 +465,30 @@ class TestDataSelectors:
         loaded = SelectorAdapter.validate_python(data)
         assert loaded.model_dump() == instance.model_dump()
         assert type(loaded) is type(instance)
+
+    def test_find_data_files_ignores_files_sharing_prefix(self, tmp_path: Path) -> None:
+        selector = RawTableSelector(table=SelectedTable(db_name="my_db", table_name="well"))
+        manifest_file = tmp_path / "well.Manifest.yaml"
+        filenames = [
+            "well.Manifest.yaml",
+            "well.RawRows.csv",
+            "well-part-0000.RawRows.ndjson",
+            "wellbore.Manifest.yaml",
+            "wellbore.RawRows.csv",
+            "well_header-part-0000.RawRows.ndjson",
+        ]
+        for filename in filenames:
+            (tmp_path / filename).touch()
+
+        files = selector.find_data_files(tmp_path, manifest_file)
+
+        assert sorted(file.name for file in files) == ["well-part-0000.RawRows.ndjson", "well.RawRows.csv"]
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_alpha_selector_requires_flag(self, enabled: bool, monkeypatch: MonkeyPatch) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: enabled)
+        data = {"type": "datapointsInstanceSpace", "instanceSpace": "my_instance_space", "kind": "Datapoints"}
+
+        loaded = load_selector_from_dict(data, Path("state.Manifest.yaml"))
+
+        assert type(loaded) is (DataPointsInstanceSpaceSelector if enabled else MediumSeverityWarning)

@@ -2,6 +2,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock, patch
 
@@ -16,7 +17,7 @@ from rich.console import Console
 from cognite_toolkit._cdf_tk import cdf_toml
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
 from cognite_toolkit._cdf_tk.client.api.groups import GroupsAPI
-from cognite_toolkit._cdf_tk.client.api.lookup import LookUpGroup, UserLookUpAPI
+from cognite_toolkit._cdf_tk.client.api.lookup import LookUpGroup, PrincipalLookUpAPI
 from cognite_toolkit._cdf_tk.client.api.project import ProjectAPI
 from cognite_toolkit._cdf_tk.client.api.token import ToolkitTokenAPI
 from cognite_toolkit._cdf_tk.client.identifiers import WorkflowVersionId
@@ -36,6 +37,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import (
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling._view_property import ConstraintOrIndexState
 from cognite_toolkit._cdf_tk.client.resource_classes.dataset import DataSetResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest
 from cognite_toolkit._cdf_tk.client.resource_classes.group import GroupRequest, GroupResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.location_filter import (
     LocationFilterResponse,
@@ -71,7 +73,7 @@ from cognite_toolkit._cdf_tk.data_classes import CommandDisplay
 from cognite_toolkit._cdf_tk.data_classes._insights import BuildError
 from cognite_toolkit._cdf_tk.exceptions import ToolkitValueError
 from cognite_toolkit._cdf_tk.feature_flags import Flags
-from cognite_toolkit._cdf_tk.resource_ios import AgentIO, LocationFilterIO, WorkflowVersionIO
+from cognite_toolkit._cdf_tk.resource_ios import AgentIO, FunctionIO, LocationFilterIO, WorkflowVersionIO
 from cognite_toolkit._cdf_tk.utils.file import yaml_safe_dump
 from tests.constants import CDF_PROJECT, chdir
 from tests.data import (
@@ -1288,14 +1290,46 @@ capabilities:
     assert "my_non_existent_space" in unknown_refs[0].message
 
 
+def test_built_function_as_request_injects_environment_variables(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    function_yaml = """name: my_function
+externalId: my_function
+space: my_space
+secrets:
+  my-secret: ${MY_SECRET}
+"""
+    my_org = tmp_path / "my_org"
+    function_dir = my_org / MODULES / "my_module" / "functions"
+    (function_dir / "my_function").mkdir(parents=True)
+    (function_dir / "my_function" / "handler.py").write_text("def handle(client, data):\n    return {}\n")
+    (function_dir / "my_function.Function.yaml").write_text(function_yaml, encoding="utf-8")
+    monkeypatch.setenv("MY_SECRET", "super-secret")
+
+    folder = BuildV2Command(silent=True, skip_tracking=True).build(
+        client=None,
+        parameters=BuildParameters(
+            organization_dir=my_org, build_dir=tmp_path / "build", user_selected_modules=[f"{MODULES}/"]
+        ),
+    )
+    resources = [resource for module in folder.built_modules for resource in module.resources]
+    assert len(resources) == 1
+    crud = FunctionIO(cast(ToolkitClient, SimpleNamespace(console=None)))
+
+    request = resources[0].as_request(crud, is_dry_run=True).request
+
+    assert isinstance(request, FunctionRequest)
+    assert request.secrets == {"my-secret": "super-secret"}
+
+
 @pytest.mark.skipif(not Flags.CDF_GROUP_EMAILS.is_enabled(), reason="CDF_GROUP_EMAILS feature flag is not enabled")
 def test_build_deploy_cdf_group_with_member_emails(tmp_path: Path) -> None:
     """Test that a group with member emails can be built and deployed successfully."""
     group_yaml = """name: group_with_emails
-members: "emails"
-memberEmails:
-- bob@example.com
-- alice@example.com
+members:
+- 1230398
+- type: user
+  email: bob@example.com
+- type: service-account
+  externalId: service-account-1
 """
 
     my_org = tmp_path / "my_org"
@@ -1304,18 +1338,17 @@ memberEmails:
     yaml_filepath.write_text(group_yaml, encoding="utf-8")
 
     # Mock client
-    def lookup(email: list[str] | tuple[str, ...], warn: bool = True) -> None | str | list[str]:
-        if not isinstance(email, str):
-            assert False, f"Expected a single email string, got {email}"
-        return {
-            "bob@example.com": "123",
-            "alice@example.com": "456",
-        }.get(email)
+    def lookup_user(email: str, warn: bool = True) -> str | None:
+        return {"bob@example.com": "123"}.get(email)
+
+    def lookup_service_account(external_id: str, warn: bool = True) -> str | None:
+        return {"service-account-1": "456"}.get(external_id)
 
     client = MagicMock(spec=ToolkitClient)
     client.console = Console()
     client.config = MagicMock(spec=ToolkitClientConfig)
     client.config.project = CDF_PROJECT
+    client.config.is_sandbox = False
     client.project = MagicMock(spec=ProjectAPI)
     client.lookup = MagicMock(spec=LookUpGroup)
     # Instance attributes set in LookUpGroup.__init__ are not part of the class spec, so set them explicitly.
@@ -1328,14 +1361,15 @@ memberEmails:
         "assets",
     ]:
         setattr(client.lookup, lookup_name, MagicMock())
-    client.lookup.users = MagicMock(spec=UserLookUpAPI)
-    client.lookup.users.user_id.side_effect = lookup
+    client.lookup.principals = MagicMock(spec=PrincipalLookUpAPI)
+    client.lookup.principals.user_id.side_effect = lookup_user
+    client.lookup.principals.service_account_id.side_effect = lookup_service_account
     client.groups = MagicMock(spec=GroupsAPI)
     client.groups.list.return_value = []
     client.token = MagicMock(spec=ToolkitTokenAPI)
     client.token.verify_acls.return_value = []
     client.groups.create.return_value = [
-        GroupResponse(name="group_with_emails", members=["123", "456"], id=1, is_deleted=False)
+        GroupResponse(name="group_with_emails", members=["1230398", "123", "456"], id=1, is_deleted=False)
     ]
 
     # Build the project
@@ -1365,4 +1399,4 @@ memberEmails:
     assert client.groups.create.call_count == 1
     created_groups = client.groups.create.call_args.args[0]
     assert len(created_groups) == 1
-    assert created_groups[0].dump() == {"name": "group_with_emails", "members": ["123", "456"]}
+    assert created_groups[0].dump() == {"name": "group_with_emails", "members": ["1230398", "123", "456"]}

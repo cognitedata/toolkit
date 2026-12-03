@@ -1,4 +1,4 @@
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -24,6 +24,7 @@ from cognite_toolkit._cdf_tk.client.api.transformation_notifications import Tran
 from cognite_toolkit._cdf_tk.client.api.transformation_schedules import TransformationSchedulesAPI
 from cognite_toolkit._cdf_tk.client.api.transformation_schema import TransformationSchemaAPI
 from cognite_toolkit._cdf_tk.client.api.views import ViewsAPI
+from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI
 
 from . import ToolkitClientConfig
 from .api.agents import AgentsAPI
@@ -32,6 +33,8 @@ from .api.apps import AppsAPI
 from .api.assets import AssetsAPI
 from .api.chart_scheduled_calculations import ChartScheduledCalculationsAPI
 from .api.charts_monitoring_job import ChartMonitoringJobsAPI
+from .api.data_product_role_access_filters import DataProductRoleAccessFiltersAPI
+from .api.data_product_roles import DataProductRolesAPI
 from .api.data_product_versions import DataProductVersionsAPI
 from .api.data_products import DataProductsAPI
 from .api.datapoint_subscription import DatapointSubscriptionsAPI
@@ -87,6 +90,7 @@ from .api.migration import (
     MigrationLookupAPI,
     ResourceViewMappingsAPI,
 )
+from .api.openai import OpenAIAPI
 from .api.postgres_gateway import PostgresGatewayAPI
 from .api.postgres_gateway_tables import PostgresGatewayTablesAPI
 from .api.postgres_gateway_users import PostgresGatewayUsersAPI
@@ -201,6 +205,7 @@ class ToolkitClientMock(ToolkitClient):
     sap_writeback: MagicMock
     integrations: MagicMock
     metering: MagicMock
+    openai: MagicMock
     user_profiles: MagicMock
     postgres_gateway: MagicMock
     units: MagicMock
@@ -230,6 +235,7 @@ class ToolkitClientMock(ToolkitClient):
         self.config.api_subversion = None
         self.config.debug = False
         self.config.is_strict_validation = True
+        self.config.is_sandbox = False
         self.config.headers = None
         _credentials = MagicMock()
         _credentials.authorization_header.return_value = ("Authorization", "Bearer mock-token")
@@ -364,6 +370,8 @@ class ToolkitClientMock(ToolkitClient):
         self.workflows.tasks = MagicMock(spec_set=WorkflowTasksAPI)
         self.data_products = MagicMock(spec=DataProductsAPI)
         self.data_products.versions = MagicMock(spec_set=DataProductVersionsAPI)
+        self.data_products.roles = MagicMock(spec=DataProductRolesAPI)
+        self.data_products.roles.access_filters = MagicMock(spec_set=DataProductRoleAccessFiltersAPI)
         self.rulesets = MagicMock(spec=RuleSetsAPI)
         self.rulesets.versions = MagicMock(spec_set=RuleSetVersionsAPI)
 
@@ -382,12 +390,34 @@ class ToolkitClientMock(ToolkitClient):
         self.integrations.configuration = MagicMock(spec_set=IntegrationConfigurationAPI)
         self.integrations.errors = MagicMock(spec_set=IntegrationErrorsAPI)
         self.metering = MagicMock(spec_set=MeteringAPI)
+        self.openai = MagicMock(spec_set=OpenAIAPI)
         self.user_profiles = MagicMock(spec_set=UserProfilesAPI)
 
         self.postgres_gateway = MagicMock(spec=PostgresGatewayAPI)
         self.postgres_gateway.users = MagicMock(spec_set=PostgresGatewayUsersAPI)
         self.postgres_gateway.tables = MagicMock(spec_set=PostgresGatewayTablesAPI)
         self.units = MagicMock(spec_set=UnitsAPI)
+
+        self._mock_endpoint_urls()
+
+    def _mock_endpoint_urls(self) -> None:
+        """Deploy warnings use the endpoint URL of an API as their source, which must be a valid URL."""
+        parents: list[Any] = [self]
+        while parents:
+            parent = parents.pop()
+            for name, api in vars(parent).items():
+                if name.startswith("_") or not isinstance(api, MagicMock):
+                    continue
+                if isinstance(api, CDFResourceAPI):
+                    api.endpoint_url.side_effect = self._create_endpoint_url(api.__class__.__name__)
+                parents.append(api)
+
+    def _create_endpoint_url(self, api_name: str) -> Callable[[str], str]:
+        # The config is looked up on each call, as tests replace it after the mock is created.
+        def endpoint_url(method: str) -> str:
+            return f"{self.config.base_url}/api/v1/projects/{self.config.project}/{api_name}/{method}"
+
+        return endpoint_url
 
 
 @contextmanager

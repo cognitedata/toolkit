@@ -8,7 +8,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
-from cognite_toolkit._cdf_tk.constants import DATA_MANIFEST_STEM, DATA_RESOURCE_DIR
+from cognite_toolkit._cdf_tk.constants import DATA_RESOURCE_DIR
 from cognite_toolkit._cdf_tk.data_classes._tracking_info import DataTracking
 from cognite_toolkit._cdf_tk.dataio import (
     ConfigurableDataIO,
@@ -33,6 +33,7 @@ from cognite_toolkit._cdf_tk.utils.fileio import (
     SQLiteReader,
     SQLiteWriter,
     Uncompressed,
+    find_data_files,
 )
 from cognite_toolkit._cdf_tk.utils.producer_worker import ProducerWorkerExecutor
 from cognite_toolkit._cdf_tk.utils.useful_types import JsonVal
@@ -93,18 +94,7 @@ class DownloadStep(Generic[T_Selector]):
             return self._table_exists(self.database)
         if not self.target_dir.exists():
             return False
-
-        # Check for multi-part files (e.g. ndjson, csv, parquet)
-        if any(self.target_dir.glob(f"{self.filestem}-part-*")):
-            return True
-
-        # Check for single files (e.g. yaml) and exclude the metadata file.
-        manifest_file_name = f"{self.filestem}.{DATA_MANIFEST_STEM}.yaml"
-        for f in self.target_dir.glob(f"{self.filestem}.*"):
-            if f.name != manifest_file_name:
-                return True
-
-        return False
+        return bool(find_data_files(self.target_dir, self.filestem))
 
     def _table_exists(self, database: Path) -> bool:
         if not database.exists():
@@ -140,7 +130,7 @@ class DownloadCommand(ToolkitCommand):
         """
         console = io.client.console
         plan = self._create_plan(io, selectors, output_dir, file_format, limit)
-        self._display_plan(plan, console)
+        self._display_plan(plan, console, io.COUNT_NAME)
 
         for step in plan:
             if skip_message := step.skip_message:
@@ -199,10 +189,12 @@ class DownloadCommand(ToolkitCommand):
         return plan
 
     @classmethod
-    def _display_plan(cls, plan: list[DownloadStep[T_Selector]], console: Console) -> None:
+    def _display_plan(
+        cls, plan: list[DownloadStep[T_Selector]], console: Console, count_name: str = DataIO.COUNT_NAME
+    ) -> None:
         table = Table(title="Planned Downloads")
         table.add_column("Data Type", style="cyan")
-        table.add_column("Item Count", justify="right", style="green")
+        table.add_column(count_name, justify="right", style="green")
         for step in plan:
             download_count = step.download_count
             if (
@@ -285,7 +277,7 @@ class DownloadCommand(ToolkitCommand):
             download_iterable=io.stream_data(step.selector, step.limit),
             process=self.create_data_process(io=io, selector=step.selector, is_table=step.is_table),
             write=self.create_writer(writer, step.writer_stem(writer)),
-            total_item_count=step.count,
+            total_item_count=step.count if io.COUNT_IS_PROGRESS_TOTAL else None,
             # Limit queue size to avoid filling up memory before the workers can write to disk.
             max_queue_size=8 * 10,  # 8 workers, 10 items per worker
             download_description=f"Downloading {step.selector!s}",
