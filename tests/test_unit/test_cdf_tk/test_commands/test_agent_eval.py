@@ -351,10 +351,7 @@ class TestAgentEvalCommand:
             agent_reply("Done.", cursor="c3", tool_calls={"run_code": {"timeout": 10}}),
         ]
         sessions = respx_mock.post(toolkit_config.create_api_url("/sessions")).mock(
-            side_effect=[
-                httpx2.Response(403, json={"error": {"code": 403, "message": "One-shot not supported"}}),
-                httpx2.Response(200, json={"items": [{"id": 1, "nonce": "n1", "status": "READY"}]}),
-            ]
+            return_value=httpx2.Response(200, json={"items": [{"id": 1, "nonce": "n1", "status": "READY"}]})
         )
         revoke = respx_mock.post(toolkit_config.create_api_url("/sessions/revoke")).mock(
             return_value=httpx2.Response(200, json={"items": [{"id": 1}]})
@@ -379,10 +376,7 @@ class TestAgentEvalCommand:
         ]
         assert session["cursor"] == "c2"
         assert session["messages"] == [{"role": "action", "type": "userSession", "actionId": "a2", "nonce": "n1"}]
-        assert [request_body(call) for call in sessions.calls] == [
-            {"items": [{"oneshotTokenExchange": True}]},
-            {"items": [{"tokenExchange": True}]},
-        ]
+        assert [request_body(call) for call in sessions.calls] == [{"items": [{"oneshotTokenExchange": True}]}]
         assert [request_body(call) for call in revoke.calls] == [{"items": [{"id": 1}]}]
         assert 'Approved tool call run_code on case "runs".' in output
         # The call recorded from the confirmation is replaced by the real call, so it is judged once.

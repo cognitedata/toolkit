@@ -7,7 +7,6 @@ from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import InternalId
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import AgentChatMessage, AgentChatResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, ChatCompletionResponse
-from cognite_toolkit._cdf_tk.client.resource_classes.session import SessionCreateResponse, TokenExchangeSessionRequest
 
 from ._errors import AgentEvalError
 
@@ -34,20 +33,13 @@ class EvalService:
             raise wrap_api_error(error, "Chat completions") from error
 
     def create_session_nonce(self) -> str:
-        """Create a session for a `userSession` action and return its nonce.
-
-        Tries a one-shot token exchange first and falls back to a token exchange session if the project's
-        identity provider rejects it, as the CLI does.
-        """
+        """Create a one-shot token exchange session for a `userSession` action and return its nonce."""
         try:
-            return self._track(self.client.sessions.create_one_shot_token_exchange_session())
-        except ToolkitAPIError as error:
-            if error.code not in (400, 401, 403):
-                raise wrap_api_error(error, "Session creation") from error
-        try:
-            return self._track(self.client.sessions.create_single(TokenExchangeSessionRequest()))
+            session = self.client.sessions.create_one_shot_token_exchange_session()
         except ToolkitAPIError as error:
             raise wrap_api_error(error, "Session creation") from error
+        self._session_ids.append(session.id)
+        return session.nonce
 
     def revoke_sessions(self) -> None:
         """Revoke the sessions created by `create_session_nonce` since the last call."""
@@ -58,10 +50,6 @@ class EvalService:
             self.client.sessions.revoke([InternalId(id=id_) for id_ in ids])
         except ToolkitAPIError as error:
             raise wrap_api_error(error, "Session revocation") from error
-
-    def _track(self, session: SessionCreateResponse) -> str:
-        self._session_ids.append(session.id)
-        return session.nonce
 
 
 def wrap_api_error(error: ToolkitAPIError, label: str) -> AgentEvalError:
