@@ -21,6 +21,7 @@ _EXCEEDED_STREAM_LIMIT = ErrorRule(
     resource_types=("Stream",),
     context="Build capacity",
     reported_when="The deployment would take the number of active streams, in total or for a stream template, over the project limit.",
+    alpha=True,
 )
 
 _STREAMS_LIMIT_PREFIX = "streams."
