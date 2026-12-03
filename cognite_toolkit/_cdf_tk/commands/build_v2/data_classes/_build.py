@@ -286,13 +286,7 @@ class BuiltModule(BaseModel):
         insights = InsightList(self.insights)
         for resource in self.resources:
             for failed_extra in resource.failed_extra:
-                insights.append(
-                    BuildError(
-                        message=failed_extra.error,
-                        code=failed_extra.code,
-                        source_file=resource.source_path,
-                    )
-                )
+                insights.append(failed_extra.rule.create(message=failed_extra.error, source_file=resource.source_path))
         for path, errors in self.syntax_errors_by_source.items():
             insights.extend(errors)
         for path, warnings in self.syntax_warnings_by_source.items():
@@ -305,8 +299,7 @@ class BuiltModule(BaseModel):
                 # variables are the root cause and are already reported as their own insight.
                 continue
             insights.append(
-                BuildError(
-                    code=failed_file.code,
+                failed_file.rule.create(
                     message=failed_file.error,
                     source_file=failed_file.source_path,
                     line=failed_file.line,
@@ -315,8 +308,7 @@ class BuiltModule(BaseModel):
             )
         for ignored_file in self.ignored_files:
             insights.append(
-                BuildWarning(
-                    code=ignored_file.code,
+                ignored_file.rule.create(
                     message=ignored_file.reason,
                     fix=ignored_file.fix,
                     source_file=ignored_file.filepath,

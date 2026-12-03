@@ -11,11 +11,6 @@ _RULE_CLASSES = frozenset({"RuleDefinition", "ErrorRule", "WarningRule", "Recomm
 
 # The rule definitions create the insights.
 _RULE_REGISTRY_FILE = "rule_registry.py"
-# Known direct constructions, per file relative to cognite_toolkit/_cdf_tk. Only decrease these counts.
-# _build.py passes on the codes of failed reads, which are reported by rules defined elsewhere.
-_KNOWN_DIRECT_INSIGHTS: dict[str, int] = {
-    "commands/build_v2/data_classes/_build.py": 3,
-}
 
 
 def _count_direct_insights() -> Counter[str]:
@@ -35,15 +30,12 @@ def _count_direct_insights() -> Counter[str]:
 
 def test_insights_are_created_through_rule_definitions() -> None:
     # Insights created directly bypass the rule definitions, so the rules library documentation would miss them.
-    actual = _count_direct_insights()
+    violations = _count_direct_insights()
 
-    new_violations = {file: n for file, n in actual.items() if n > _KNOWN_DIRECT_INSIGHTS.get(file, 0)}
-    assert new_violations == {}, (
+    assert violations == {}, (
         "Create insights with RuleDefinition.create(...) instead of constructing "
-        f"{'/'.join(sorted(_INSIGHT_CLASSES))} directly. Files with new direct constructions: {new_violations}"
+        f"{'/'.join(sorted(_INSIGHT_CLASSES))} directly. Files with direct constructions: {dict(violations)}"
     )
-    stale = {file: actual.get(file, 0) for file, n in _KNOWN_DIRECT_INSIGHTS.items() if actual.get(file, 0) < n}
-    assert stale == {}, f"Direct constructions were removed, lower the counts in _KNOWN_DIRECT_INSIGHTS: {stale}"
 
 
 def _find_rule_defining_modules() -> set[str]:
