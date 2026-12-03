@@ -12,8 +12,15 @@ from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 
 from ._errors import AgentEvalError
-from ._judge import DEFAULT_JUDGE_MODEL, CdfJudge, make_case_scorer
-from ._runner import CaseResult, EvalService, EvalSummary, case_verdict_passed, count_verdict_passes, run_eval
+from ._judge import DEFAULT_JUDGE_MODEL, CdfJudge
+from ._runner import (
+    CaseResult,
+    EvalRunner,
+    EvalSummary,
+    case_verdict_passed,
+    count_verdict_passes,
+)
+from ._service import EvalService
 from ._suite import load_eval_cases
 
 
@@ -48,19 +55,27 @@ class AgentEvalCommand(ToolkitCommand):
         cases = load_eval_cases(directory)
         agent_external_id = external_id.strip() if external_id is not None else self._select_agent(client)
 
-        service = EvalService(client)
+        def warn(message: str, hint: str | None) -> None:
+            out.print(f"[yellow]{escape(message)}[/]")
+            if hint:
+                out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
+
+        service = EvalService(client, agent_external_id)
         judge_model_id = DEFAULT_JUDGE_MODEL
+        runner = EvalRunner(service, CdfJudge(judge_model_id, service), warn=warn)
+
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
-        score_case = make_case_scorer(CdfJudge(judge_model_id, service))
+
         columns = (SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn())
         with Progress(*columns, console=out, transient=True) as progress:
             task = progress.add_task(f"Running eval cases against {escape(agent_external_id)}", total=len(cases))
 
-            def on_case_done(result: CaseResult) -> None:
+            summary = EvalSummary()
+            for case in cases:
+                result = runner.run_case(case)
+                summary.results.append(result)
                 self._print_case_result(result, progress.console.print)
                 progress.advance(task)
-
-            summary = run_eval(cases, service, agent_external_id, score_case, on_case_done)
 
         has_failures = any(not case_verdict_passed(result) for result in summary.results)
         met = f"{count_verdict_passes(summary.results)}/{len(summary.results)} cases met expectations"

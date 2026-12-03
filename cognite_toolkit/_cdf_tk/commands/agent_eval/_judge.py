@@ -7,15 +7,16 @@ with `explanation` and `label`, followed by the Phoenix prompt template with the
 
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, OpenAIMessage
 
 from ._errors import AgentEvalError
-from ._judge_templates import JUDGE_TEMPLATES, JudgeTemplate
-from ._runner import CaseRun, EvalChatService, ScoreResult
-from ._suite import CorrectnessScorer, EvalCase
+from ._judge_templates import JudgeTemplate
+from ._models import Classification, ScoreResult
+from ._scorers import ScorerBase, ScoringContext
+from ._service import EvalService
 
 DEFAULT_JUDGE_MODEL = "azure/gpt-5"
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
@@ -47,11 +48,11 @@ def json_response_instruction(labels: Sequence[str]) -> str:
 class CdfJudge:
     """Classifies an answer with a judge prompt template, using a CDF language model."""
 
-    def __init__(self, model_id: str, service: EvalChatService) -> None:
+    def __init__(self, model_id: str, service: EvalService) -> None:
         self.model_id = model_id
         self.service = service
 
-    def classify(self, template: JudgeTemplate, variables: dict[str, str]) -> dict[str, Any]:
+    def classify(self, template: JudgeTemplate, variables: dict[str, str]) -> Classification:
         labels = list(template.choices)
         request = ChatCompletionRequest(
             model=self.model_id,
@@ -63,7 +64,30 @@ class CdfJudge:
         response = self.service.post_chat_completions(request)
         content = response.choices[0].message.content if response.choices else None
         label, explanation = _parse_classification(content or "", labels)
-        return {"score": template.choices[label], "label": label, "explanation": explanation}
+        return Classification(label=label, score=template.choices[label], explanation=explanation)
+
+    def evaluate(self, scorer: ScorerBase, context: ScoringContext) -> ScoreResult | None:
+        """Score the turn. Returns None if the scorer is skipped."""
+        variables = scorer.judge_variables(context)
+        if variables is None:
+            return None
+        try:
+            verdict = self.classify(scorer.template, variables)
+        except AgentEvalError:
+            raise
+        except Exception as error:
+            raise AgentEvalError(
+                f"Phoenix {scorer.type} judge failed ({error}). Judge uses CDF POST .../ai/openai/chat/completions."
+            ) from error
+        return ScoreResult(
+            case_id=context.case_id,
+            turn_index=context.turn_index,
+            scorer_type=scorer.type,
+            score=verdict.score,
+            passed=verdict.label == scorer.passing_label,
+            label=verdict.label,
+            explanation=verdict.explanation,
+        )
 
 
 def _parse_classification(content: str, labels: Sequence[str]) -> tuple[str, str]:
@@ -78,55 +102,3 @@ def _parse_classification(content: str, labels: Sequence[str]) -> tuple[str, str
     ):
         raise ValueError("No object generated: response did not match schema.")
     return parsed["label"], parsed["explanation"]
-
-
-def _run_judge(
-    judge: CdfJudge, case_id: str, turn_index: int, scorer_type: str, variables: dict[str, str]
-) -> ScoreResult:
-    try:
-        result = judge.classify(JUDGE_TEMPLATES[scorer_type], variables)
-    except AgentEvalError:
-        raise
-    except Exception as error:
-        raise AgentEvalError(
-            f"Phoenix {scorer_type} judge failed ({error}). Judge uses CDF POST .../ai/openai/chat/completions."
-        ) from error
-    return ScoreResult(
-        case_id=case_id,
-        turn_index=turn_index,
-        scorer_type=scorer_type,
-        score=result["score"],
-        passed=result["score"] >= 1,
-        label=result.get("label"),
-        explanation=result.get("explanation"),
-    )
-
-
-def evaluate_scorer(
-    case: EvalCase, turn_index: int, scorer: CorrectnessScorer, run: CaseRun, judge: CdfJudge
-) -> ScoreResult:
-    """Score one scorer on one turn."""
-    if turn_index >= len(run.turns):
-        raise AgentEvalError(
-            f'No agent response recorded for turn {turn_index + 1} of case "{case.id}" ({case.source}).',
-            hint="This is an internal mismatch between scored turns and executed turns.",
-        )
-    turn = run.turns[turn_index]
-    variables = {
-        "input": f"User question:\n{turn.input}\n\nCriteria:\n{scorer.criteria}",
-        "output": turn.output,
-    }
-    return _run_judge(judge, case.id, turn_index, scorer.type, variables)
-
-
-def make_case_scorer(judge: CdfJudge) -> Callable[[EvalCase, CaseRun], list[ScoreResult]]:
-    """Scores all scorers of all turns of a case, in order."""
-
-    def score_case(case: EvalCase, run: CaseRun) -> list[ScoreResult]:
-        return [
-            evaluate_scorer(case, turn_index, scorer, run, judge)
-            for turn_index, turn in enumerate(case.turns)
-            for scorer in turn.scorers or []
-        ]
-
-    return score_case
