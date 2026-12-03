@@ -14,7 +14,6 @@ from cognite_toolkit._cdf_tk.client.request_classes.filters import (
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_trigger import ScheduleTriggerRule
 from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning, Insight
-from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import (
     FunctionIO,
     FunctionScheduleIO,
@@ -23,6 +22,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     WorkflowIO,
     WorkflowTriggerIO,
 )
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 from cognite_toolkit._cdf_tk.utils.cron import cron_starts
 from cognite_toolkit._cdf_tk.utils.time import datetime_to_ms, ms_to_datetime
@@ -34,6 +34,16 @@ MAX_CONCURRENT_RUNS = 10
 
 _MINUTE_MS = 60 * 1000
 _MAX_LISTED_NAMES = 10
+
+_CONGESTED_SCHEDULE = WarningRule(
+    code="CONGESTED-SCHEDULE",
+    resource_types=("Transformation", "Function", "Workflow"),
+    context="Check",
+    reported_when=(
+        f"More than {MAX_CONCURRENT_RUNS} of the same type of compute are scheduled to run, "
+        "or ran within the lookback period, at the same time."
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -296,8 +306,7 @@ class PerformanceRuleSet(ToolkitRuleSet):
     # 3. Report
 
     def _scheduled_warning(self, compute: _Compute, peak: _ScheduledPeak) -> BuildWarning:
-        return BuildWarning(
-            code="CONGESTED-SCHEDULE",
+        return _CONGESTED_SCHEDULE.create(
             message=(
                 f"Up to {peak.count} {compute.kind} are scheduled to run at the same time, next at "
                 f"{_format_time(peak.time)} UTC: {_humanize_names(peak.names)}. More than {MAX_CONCURRENT_RUNS} "
@@ -307,12 +316,10 @@ class PerformanceRuleSet(ToolkitRuleSet):
             ),
             source_url=compute.url,
             fix=_fix(compute.kind),
-            alpha=Flags.ALPHA_RULES.is_enabled(),
         )
 
     def _observed_warning(self, compute: _Compute, peak: _Peak) -> BuildWarning:
-        return BuildWarning(
-            code="CONGESTED-SCHEDULE",
+        return _CONGESTED_SCHEDULE.create(
             message=(
                 f"{peak.count} runs of {compute.kind} were running at the same time at "
                 f"{_format_time(peak.time)} UTC, the most in the last "
@@ -321,7 +328,6 @@ class PerformanceRuleSet(ToolkitRuleSet):
             ),
             source_url=compute.url,
             fix=_fix(compute.kind),
-            alpha=Flags.ALPHA_RULES.is_enabled(),
         )
 
 
