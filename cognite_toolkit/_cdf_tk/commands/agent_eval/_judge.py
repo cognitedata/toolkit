@@ -7,16 +7,16 @@ with `explanation` and `label`, followed by the Phoenix prompt template with the
 
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, OpenAIMessage
 
+from . import AgentEvalError
 from ._judge_templates import JudgeTemplate
-from ._models import CaseRun, Classification, ScoreResult
-from ._runner import EvalChatService
-from ._scorers import ScoringContext
-from ._suite import EvalCase
+from ._models import Classification, ScoreResult
+from ._scorers import ScorerBase, ScoringContext
+from ._service import EvalService
 
 DEFAULT_JUDGE_MODEL = "azure/gpt-5"
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
@@ -48,7 +48,7 @@ def json_response_instruction(labels: Sequence[str]) -> str:
 class CdfJudge:
     """Classifies an answer with a judge prompt template, using a CDF language model."""
 
-    def __init__(self, model_id: str, service: EvalChatService) -> None:
+    def __init__(self, model_id: str, service: EvalService) -> None:
         self.model_id = model_id
         self.service = service
 
@@ -66,6 +66,29 @@ class CdfJudge:
         label, explanation = _parse_classification(content or "", labels)
         return Classification(label=label, score=template.choices[label], explanation=explanation)
 
+    def evaluate(self, scorer: ScorerBase, context: ScoringContext) -> ScoreResult | None:
+        """Score the turn. Returns None if the scorer is skipped."""
+        variables = scorer.judge_variables(context)
+        if variables is None:
+            return None
+        try:
+            verdict = self.classify(scorer.template, variables)
+        except AgentEvalError:
+            raise
+        except Exception as error:
+            raise AgentEvalError(
+                f"Phoenix {scorer.type} judge failed ({error}). Judge uses CDF POST .../ai/openai/chat/completions."
+            ) from error
+        return ScoreResult(
+            case_id=context.case_id,
+            turn_index=context.turn_index,
+            scorer_type=scorer.type,
+            score=verdict.score,
+            passed=verdict.label == scorer.passing_label,
+            label=verdict.label,
+            explanation=verdict.explanation,
+        )
+
 
 def _parse_classification(content: str, labels: Sequence[str]) -> tuple[str, str]:
     try:
@@ -79,27 +102,3 @@ def _parse_classification(content: str, labels: Sequence[str]) -> tuple[str, str
     ):
         raise ValueError("No object generated: response did not match schema.")
     return parsed["label"], parsed["explanation"]
-
-
-WarnFn = Callable[[str, str | None], None]
-
-
-def make_case_scorer(judge: CdfJudge, warn: WarnFn | None = None) -> Callable[[EvalCase, CaseRun], list[ScoreResult]]:
-    """Scores all scorers of all turns of a case, in order. Skipped scorers are left out, with a warning."""
-
-    def score_case(case: EvalCase, run: CaseRun) -> list[ScoreResult]:
-        results: list[ScoreResult] = []
-        for turn_index, (turn, turn_run) in enumerate(zip(case.turns, run.turns, strict=True)):
-            context = ScoringContext(case.id, turn_index, turn_run, run.turns[:turn_index], case.tools)
-            for scorer in turn.scorers or []:
-                result = scorer.evaluate(context, judge)
-                if result is not None:
-                    results.append(result)
-                elif warn is not None:
-                    warn(
-                        f'Warning: Skipping {scorer.type} scorer on case "{case.id}": no tools available.',
-                        "Add a tools field to the scorer, case, or eval.yaml root.",
-                    )
-        return results
-
-    return score_case

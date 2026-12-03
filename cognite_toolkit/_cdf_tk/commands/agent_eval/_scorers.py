@@ -8,21 +8,14 @@ label passes. Adding a scorer means adding a class here and to `Scorer`.
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, ClassVar, Literal, Protocol
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field
 
-from ._errors import AgentEvalError
 from ._judge_templates import JUDGE_TEMPLATES, JudgeTemplate
-from ._models import Classification, EvalModel, EvalTool, ScoreResult, ToolList, TurnRun
+from ._models import EvalModel, EvalTool, ToolList, TurnRun
 
 NO_TOOLS_CALLED = "No tools called"
-
-
-class Judge(Protocol):
-    """Classifies an answer with a judge prompt template. `CdfJudge` implements it against CDF."""
-
-    def classify(self, template: JudgeTemplate, variables: dict[str, str]) -> Classification: ...
 
 
 @dataclass(frozen=True)
@@ -58,29 +51,6 @@ class ScorerBase(EvalModel, ABC):
     @abstractmethod
     def judge_variables(self, context: ScoringContext) -> dict[str, str] | None:
         """The template variables for the turn, or None if the scorer cannot run on it."""
-
-    def evaluate(self, context: ScoringContext, judge: Judge) -> ScoreResult | None:
-        """Score the turn. Returns None if the scorer is skipped."""
-        variables = self.judge_variables(context)
-        if variables is None:
-            return None
-        try:
-            verdict = judge.classify(self.template, variables)
-        except AgentEvalError:
-            raise
-        except Exception as error:
-            raise AgentEvalError(
-                f"Phoenix {self.type} judge failed ({error}). Judge uses CDF POST .../ai/openai/chat/completions."
-            ) from error
-        return ScoreResult(
-            case_id=context.case_id,
-            turn_index=context.turn_index,
-            scorer_type=self.type,
-            score=verdict.score,
-            passed=verdict.label == self.passing_label,
-            label=verdict.label,
-            explanation=verdict.explanation,
-        )
 
 
 class CorrectnessScorer(ScorerBase):
