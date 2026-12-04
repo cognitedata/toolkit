@@ -29,9 +29,8 @@ from ._service import EvalService
 from ._suite import EvalCase
 
 WarnFn: TypeAlias = Callable[[str, str | None], None]
-# The most chat requests for one turn: the user message plus the answers to the agent's actions. An agent that
-# asks to confirm each of its tool calls needs one round trip per call, so this leaves room for many.
-MAX_ROUND_TRIPS = 20
+# The most chat requests for one turn: the user message plus the answers to the agent's actions, as in the CLI.
+MAX_ROUND_TRIPS = 8
 
 PendingAction: TypeAlias = AgentChatToolConfirmationRequest | AgentChatUserSessionRequest
 

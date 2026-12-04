@@ -17,7 +17,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
 from cognite_toolkit._cdf_tk.client.testing import ToolkitClientMock
 from cognite_toolkit._cdf_tk.commands.agent_eval import AgentEvalCommand, AgentEvalError
 from cognite_toolkit._cdf_tk.commands.agent_eval._judge import DEFAULT_JUDGE_MODEL
-from cognite_toolkit._cdf_tk.commands.agent_eval._runner import MAX_ROUND_TRIPS, EvalRunner
+from cognite_toolkit._cdf_tk.commands.agent_eval._runner import EvalRunner
 from cognite_toolkit._cdf_tk.commands.agent_eval._suite import load_eval_cases
 from cognite_toolkit._cdf_tk.commands.agent_eval.command import AgentEvalResult
 from cognite_toolkit._cdf_tk.utils.file import yaml_safe_dump
@@ -400,8 +400,8 @@ class TestAgentEvalCommand:
         result, output = run_eval(suite(case("loops", turn("Run code", correctness("Runs the code")))))
 
         assert result.has_failures is True
-        assert agent_chat.call_count == MAX_ROUND_TRIPS
-        assert f"Agent chat exceeded {MAX_ROUND_TRIPS} round trips (action loop?)" in output
+        assert agent_chat.call_count == 8
+        assert "Agent chat exceeded 8 round trips (action loop?)" in output
 
     def test_finds_action_in_earlier_message(self) -> None:
         response = AgentChatResponse.model_validate(
