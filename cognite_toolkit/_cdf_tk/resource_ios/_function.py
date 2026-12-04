@@ -301,13 +301,19 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
                 source_url=source_url,
             )
             return False
-        else:
+        if action == "retrieve":
             self._warn(
                 "INVALID-VALUE",
-                "Function service has not been activated, activating now, this may take up to 2 hours...",
+                "Function service has not been activated, there are no functions to retrieve.",
                 source_url=source_url,
             )
-            self.client.functions.activate()
+            return False
+        self._warn(
+            "INVALID-VALUE",
+            "Function service has not been activated, activating now, this may take up to 2 hours...",
+            source_url=source_url,
+        )
+        self.client.functions.activate()
         return False
 
     def create(self, items: Sequence[FunctionRequest]) -> list[FunctionResponse]:
