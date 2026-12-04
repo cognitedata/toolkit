@@ -17,7 +17,11 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
 from cognite_toolkit._cdf_tk.client.testing import ToolkitClientMock
 from cognite_toolkit._cdf_tk.commands.agent_eval import AgentEvalCommand, AgentEvalError
 from cognite_toolkit._cdf_tk.commands.agent_eval._agent_file import resolve_agent_file
-from cognite_toolkit._cdf_tk.commands.agent_eval._judge import DEFAULT_JUDGE_MODEL, resolve_judge_model_id
+from cognite_toolkit._cdf_tk.commands.agent_eval._judge import (
+    DEFAULT_JUDGE_MODEL,
+    JUDGE_MODEL_ENV,
+    resolve_judge_model_id,
+)
 from cognite_toolkit._cdf_tk.commands.agent_eval._models import EvalTool
 from cognite_toolkit._cdf_tk.commands.agent_eval._runner import EvalRunner
 from cognite_toolkit._cdf_tk.commands.agent_eval._suite import (
@@ -30,6 +34,12 @@ from cognite_toolkit._cdf_tk.utils.file import yaml_safe_dump
 from tests.test_unit.utils import MockQuestionary
 
 # Eval suites are built as dicts and written to eval/eval.yaml.
+
+
+@pytest.fixture(autouse=True)
+def no_judge_model_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep a developer's EVAL_JUDGE_MODEL from changing the judge model the tests expect."""
+    monkeypatch.delenv(JUDGE_MODEL_ENV, raising=False)
 
 
 def suite(*cases: dict, **root: Any) -> dict:
@@ -235,10 +245,8 @@ def test_resolve_judge_model_id(
     expected: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if env is None:
-        monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
-    else:
-        monkeypatch.setenv("EVAL_JUDGE_MODEL", env)
+    if env is not None:
+        monkeypatch.setenv(JUDGE_MODEL_ENV, env)
 
     assert resolve_judge_model_id(judge_model, agent_model) == expected
 
@@ -500,9 +508,8 @@ DEPLOYED_AGENT = {**LOCAL_AGENT, "model": "azure/gpt-5", "createdTime": 0, "last
 @pytest.mark.usefixtures("disable_gzip")
 class TestAgentIdentity:
     @pytest.fixture
-    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig, monkeypatch: pytest.MonkeyPatch):
+    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig):
         """Writes the agent file and the suite, runs the command, and returns the result and the printed output."""
-        monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
 
         def run(agent: dict | str | None, content: dict, **options: Any) -> tuple[AgentEvalResult, str]:
             if agent is not None:
