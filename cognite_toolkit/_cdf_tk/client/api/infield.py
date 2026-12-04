@@ -44,6 +44,7 @@ class InfieldConfigAPI(MultiWrappedInstancesAPI[InFieldLocationConfigRequest, In
     def __init__(self, http_client: HTTPClient) -> None:
         # 500 is chosen as 1000 is the maximum for nodes, and each location config consists of 1 or 2 nodes
         super().__init__(http_client, query_chunk=500)
+        self._in_filter_chunk = 100  # The maximum number of items to include in an In filter in a query
 
     def _retrieve_query(self, items: Sequence[InstanceDefinitionId]) -> QueryRequest:
         return self._build_query(
@@ -110,7 +111,7 @@ class InfieldConfigAPI(MultiWrappedInstancesAPI[InFieldLocationConfigRequest, In
         """
         view_id = InFieldLocationConfig.VIEW_ID
         results: builtins.list[InFieldLocationConfigResponse] = []
-        for chunk in chunker_sequence(list(dict.fromkeys(root_location_external_ids)), self._query_chunk):
+        for chunk in chunker_sequence(list(dict.fromkeys(root_location_external_ids)), self._in_filter_chunk):
             filter_: dict[str, JsonValue] = {
                 "in": {
                     "property": [view_id.space, f"{view_id.external_id}/{view_id.version}", "rootLocationExternalId"],
