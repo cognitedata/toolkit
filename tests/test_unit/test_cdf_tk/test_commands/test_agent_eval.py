@@ -257,6 +257,14 @@ class TestLoadEvalCases:
         ]
         assert [[t.name for t in c.tools or []] for c in cases] == [["root_tool"], ["file_tool"], ["case_tool"]]
 
+    @pytest.mark.parametrize("include", ["missing.yaml", "cases"])
+    def test_unreadable_include(self, tmp_path: Path, include: str) -> None:
+        write_suite(tmp_path, {"include": [include]})
+        (tmp_path / "eval" / "cases").mkdir()
+
+        with pytest.raises(AgentEvalError, match="Eval file not found"):
+            load_eval_cases(tmp_path)
+
     def test_duplicate_case_ids(self, tmp_path: Path) -> None:
         scored = turn("Hi", correctness("Greets"))
         write_suite(tmp_path, {"include": ["more.yaml"], "cases": [case("a", scored)]})

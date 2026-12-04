@@ -161,7 +161,8 @@ TModel = TypeVar("TModel", bound=BaseModel)
 def _validate(model: type[TModel], path: Path) -> TModel:
     try:
         content = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
+    except (OSError, UnicodeDecodeError):
+        # Any read failure, such as an include path that is a directory, as in the CLI.
         raise AgentEvalError(
             f"Eval file not found:\n  {path}", hint="Check the include paths, which are relative to the eval.yaml."
         ) from None
