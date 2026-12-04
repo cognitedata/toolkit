@@ -16,15 +16,30 @@ from cognite_toolkit._cdf_tk.client.resource_classes.streams import (
     StreamTemplateResponse,
 )
 from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildError,
-    Insight,
-    InternalValidatorException,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException
 from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import StreamIO
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.rules._base import RuleSetStatus, ToolkitRuleSet, ValidationInput, with_position
 from cognite_toolkit._cdf_tk.utils import humanize_collection
+
+_EXCEEDED_STREAM_LIMIT = ErrorRule(
+    code="EXCEEDED-LIMIT",
+    resource_types=("Stream",),
+    context="Build capacity",
+    reported_when=(
+        "The deployment would take the number of active streams, in total or for a stream template, "
+        "over the project limit."
+    ),
+    alpha=True,
+)
+_UNAVAILABLE_STREAM_TEMPLATE = ErrorRule(
+    code="INVALID-VALUE",
+    resource_types=("Stream",),
+    context="Build capacity",
+    reported_when="A stream to be created uses a template that isn't available in the project.",
+    alpha=True,
+)
 
 _STREAMS_LIMIT_PREFIX = "streams."
 _TEMPLATE_PREFIX = "template."
@@ -172,8 +187,7 @@ class StreamRuleSet(ToolkitRuleSet):
                 continue
             source_file = source if isinstance(source, Path) else None
             yield with_position(
-                BuildError(
-                    code="INVALID-VALUE",
+                _UNAVAILABLE_STREAM_TEMPLATE.create(
                     message=(
                         f"Stream {request.external_id!r} uses the template {template!r}, "
                         "which is not available in the project."
@@ -185,7 +199,6 @@ class StreamRuleSet(ToolkitRuleSet):
                     ),
                     source_file=source_file,
                     source_url=None if source_file else templates_url,
-                    alpha=True,
                 ),
                 values=[template],
             )
@@ -225,8 +238,7 @@ class StreamRuleSet(ToolkitRuleSet):
             change = f"create {_streams_phrase(created)} and delete {_streams_phrase(deleted)}, changing"
         else:
             change = f"create {_streams_phrase(created)}, increasing"
-        yield BuildError(
-            code="EXCEEDED-LIMIT",
+        yield _EXCEEDED_STREAM_LIMIT.create(
             message=(
                 f"Deploying would {change} the number of {noun} from {current} to {projected}, "
                 f"which exceeds the project limit of {limit}."
@@ -236,5 +248,4 @@ class StreamRuleSet(ToolkitRuleSet):
                 f"the number of {noun} stays within {limit}. The project currently has {current} of {limit}."
             ),
             source_url=endpoint_url,
-            alpha=Flags.ALPHA_RULES.is_enabled(),
         )
