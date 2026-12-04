@@ -74,6 +74,10 @@ class RunApp(typer.Typer):
             bool,
             typer.Option("--system-agent", help="Evaluate the Atlas AI system agent."),
         ] = False,
+        upsert: Annotated[
+            bool,
+            typer.Option("--upsert", help="Push the local <name>.agent.yaml to CDF before running the cases."),
+        ] = False,
         fail_on_tool_confirmation: Annotated[
             bool,
             typer.Option(
@@ -96,6 +100,9 @@ class RunApp(typer.Typer):
           Run the eval suite against the agent defined in the current directory:
           cdf dev run agent-eval
 
+          Push the local agent definition first:
+          cdf dev run agent-eval --upsert
+
           Run the eval suite against a deployed agent:
           cdf dev run agent-eval --external-id my_agent
         """
@@ -107,6 +114,7 @@ class RunApp(typer.Typer):
                 external_id=external_id,
                 directory=directory,
                 system_agent=system_agent,
+                upsert=upsert,
                 fail_on_tool_confirmation=fail_on_tool_confirmation,
             )
         )

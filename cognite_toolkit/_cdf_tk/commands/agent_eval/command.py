@@ -9,19 +9,29 @@ from rich.markup import escape
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
+from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
+from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 
-from ._agent_file import AGENT_FILE_GLOB, LocalAgent, read_local_agent, resolve_agent_file
+from ._agent_file import (
+    AGENT_FILE_GLOB,
+    LocalAgent,
+    detect_agent_drift,
+    format_agent_drift_warning,
+    read_local_agent,
+    resolve_agent_file,
+)
 from ._errors import AgentEvalError
 from ._judge import CdfJudge, resolve_judge_model_id
 from ._runner import (
     CaseResult,
     EvalRunner,
     EvalSummary,
+    WarnFn,
     case_verdict_passed,
     count_verdict_passes,
 )
-from ._service import EvalService
+from ._service import EvalService, wrap_api_error
 from ._suite import check_tool_scorers_have_tools, load_eval_cases
 
 # The Atlas AI system agent, evaluated with --system-agent.
@@ -47,6 +57,7 @@ class AgentEvalCommand(ToolkitCommand):
         external_id: str | None = None,
         directory: Path | None = None,
         system_agent: bool = False,
+        upsert: bool = False,
         fail_on_tool_confirmation: bool = False,
     ) -> AgentEvalResult:
         """Run the eval cases of an agent project directory.
@@ -60,25 +71,36 @@ class AgentEvalCommand(ToolkitCommand):
             directory: Directory with `eval/eval.yaml`, and optionally `<name>.agent.yaml`. Defaults to the current
                 working directory.
             system_agent: Evaluate the Atlas AI system agent.
+            upsert: Push the local agent definition to CDF before running the cases.
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
 
         Returns:
             The eval summary. `has_failures` is True if any case did not meet expectations.
         """
         out = client.console
+
+        def warn(message: str, hint: str | None = None) -> None:
+            out.print(f"[yellow]{escape(message)}[/]")
+            if hint:
+                out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
+
         directory = (directory or Path.cwd()).resolve()
         if external_id is not None and system_agent:
             raise AgentEvalError("--external-id and --system-agent cannot be used together.")
+        if upsert and (external_id is not None or system_agent):
+            raise AgentEvalError("--upsert cannot be used with --external-id or --system-agent.")
         agent_external_id, local_agent = self._resolve_agent_identity(directory, external_id, system_agent)
+        if upsert and local_agent is None:
+            raise AgentEvalError(
+                f"--upsert requires a local {AGENT_FILE_GLOB} to push.",
+                hint=f"Remove --upsert, or add an agent definition ({AGENT_FILE_GLOB}) to this directory.",
+            )
         agent_tools = local_agent.eval_tools() if local_agent is not None else None
         cases = load_eval_cases(directory)
         check_tool_scorers_have_tools(cases, agent_tools)
         agent_external_id = agent_external_id or self._select_agent(client)
-
-        def warn(message: str, hint: str | None) -> None:
-            out.print(f"[yellow]{escape(message)}[/]")
-            if hint:
-                out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
+        if local_agent is not None:
+            self._ensure_agent_config(client, local_agent, upsert, warn)
 
         service = EvalService(client, agent_external_id)
         judge_model_id = resolve_judge_model_id(local_agent.request.model if local_agent else None)
@@ -130,6 +152,37 @@ class AgentEvalCommand(ToolkitCommand):
             return None, None
         local_agent = read_local_agent(agent_file)
         return local_agent.external_id, local_agent
+
+    @staticmethod
+    def _ensure_agent_config(client: ToolkitClient, local_agent: LocalAgent, upsert: bool, warn: WarnFn) -> None:
+        """Push the local agent with --upsert, or else warn if it is not deployed or differs from the deployed one."""
+        if upsert:
+            try:
+                client.agents.create([local_agent.request])
+            except ToolkitAPIError as error:
+                raise wrap_api_error(error, f'Pushing agent "{local_agent.external_id}"') from error
+            client.console.print(
+                f'[green]Pushed agent "{escape(local_agent.external_id)}" to project '
+                f'"{escape(client.config.project)}"[/]'
+            )
+            return
+        try:
+            deployed = client.agents.retrieve(
+                [ExternalId(external_id=local_agent.external_id)], ignore_unknown_ids=True
+            )
+        except ToolkitAPIError as error:
+            warn(f'Warning: failed to fetch deployed agent "{local_agent.external_id}": {error.message}', None)
+            return
+        if not deployed:
+            warn(
+                f'Warning: agent "{local_agent.external_id}" is not deployed in CDF. Run with --upsert to push local '
+                "config before evaluating.",
+                None,
+            )
+            return
+        drift = detect_agent_drift(local_agent.request, deployed[0])
+        if drift:
+            warn(format_agent_drift_warning(drift), None)
 
     @staticmethod
     def _select_agent(client: ToolkitClient) -> str:
