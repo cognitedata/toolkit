@@ -24,7 +24,6 @@ AGENT_FILE_GLOB = "*.agent.yaml"
 _AGENT_FILE_SUFFIXES = (".agent.yaml", ".agent.yml")
 # The characters @cognite/cli replaces when it names the agent file after its folder.
 _UNSAFE_FILE_NAME_CHARACTERS = re.compile(r"[^A-Za-z0-9._-]")
-_SERVER_FIELDS = ("createdTime", "lastUpdatedTime", "ownerId")
 _SCALAR_FIELDS = ("name", "description", "instructions", "model", "runtimeVersion")
 _ARRAY_FIELDS = ("labels", "tools", "skills", "subagents", "exampleQuestions")
 
@@ -146,8 +145,7 @@ class AgentDrift:
 
 def detect_agent_drift(local: AgentRequest, remote: AgentResponse) -> list[AgentDrift]:
     """The fields where the local agent definition differs from the deployed agent."""
-    local_dump = _without_server_fields(local.dump())
-    remote_dump = _without_server_fields(remote.dump())
+    local_dump, remote_dump = local.dump(), remote.dump()
     drift: list[AgentDrift] = []
     for name in _SCALAR_FIELDS:
         local_value, remote_value = local_dump.get(name) or "", remote_dump.get(name) or ""
@@ -171,10 +169,6 @@ def format_agent_drift_warning(drift: list[AgentDrift], verbose: bool = False) -
             lines.append(f'   {item.field + ":":<18}"{item.remote}" → "{item.local}"')
     lines.append("  Run with --upsert to push local changes before evaluating.")
     return "\n".join(lines)
-
-
-def _without_server_fields(dumped: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in dumped.items() if key not in _SERVER_FIELDS}
 
 
 def _stable(value: Any) -> str:
