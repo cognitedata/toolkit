@@ -9,6 +9,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.apm_config_v1 import (
     APMConfigResponse,
     FeatureConfiguration,
     RootLocationConfiguration,
+    RootLocationFeatureToggles,
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.classic_aggregate import ClassicAggregateUniqueBucket
 from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import (
@@ -20,6 +21,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import (
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.dataset import DataSetResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.documents import DocumentUniqueBucket
+from cognite_toolkit._cdf_tk.client.resource_classes.infield import InFieldLocationConfigResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.migration import CreatedSourceSystem
 from cognite_toolkit._cdf_tk.client.testing import monkeypatch_toolkit_client
 from cognite_toolkit._cdf_tk.commands._migrate.command import MigrationCommand
@@ -299,3 +301,44 @@ class TestCreator:
 
         created_spaces = {space.space for space in resources_by_kind["Instance Spaces"]}
         assert app_spaces | cfg_spaces | source_spaces <= created_spaces
+
+    def test_create_infield_config_prefers_infield_location_config_toggles(self) -> None:
+        apm_config = APMConfigResponse(
+            space="APM_Config",
+            external_id="my_config",
+            version=1,
+            created_time=0,
+            last_updated_time=0,
+            feature_configuration=FeatureConfiguration(
+                root_location_configurations=[
+                    RootLocationConfiguration(
+                        external_id="loc_alpha",
+                        asset_external_id="ROOT_ALPHA",
+                        app_data_instance_space="app_data",
+                        source_data_instance_space="source_data",
+                        feature_toggles=RootLocationFeatureToggles(three_d=True, trends=True),
+                    ),
+                ]
+            ),
+        )
+        legacy = InFieldLocationConfigResponse(
+            space="app_data",
+            external_id="legacy_alpha",
+            version=1,
+            created_time=0,
+            last_updated_time=0,
+            root_location_external_id="loc_alpha",
+            feature_toggles={"threeD": False, "observations": {"isEnabled": False}},
+        )
+
+        with monkeypatch_toolkit_client() as client:
+            client.migration.lookup.assets.return_value = NodeId(space="migrated", external_id="ROOT_ALPHA")
+            client.infield.config.list_by_root_location.return_value = [legacy]
+            creator = InfieldCDMConfigCreator(client, apm_configs=[apm_config])
+            location_configs = next(
+                to_create.resources
+                for to_create in creator.create_resources()
+                if to_create.display_name == "InField CDM Location Configs"
+            )
+
+        assert location_configs[0].resource.feature_toggles == {"threeD": False, "trends": True, "observations": False}

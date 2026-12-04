@@ -1,11 +1,14 @@
 import builtins
 from collections.abc import Sequence
 
-from cognite_toolkit._cdf_tk.client.api.instances import MultiWrappedInstancesAPI, WrappedInstancesAPI
+from pydantic import JsonValue
+
+from cognite_toolkit._cdf_tk.client.api.instances import QUERY_ENDPOINT, MultiWrappedInstancesAPI, WrappedInstancesAPI
 from cognite_toolkit._cdf_tk.client.cdf_client import PagedResponse, ResponseItems
 from cognite_toolkit._cdf_tk.client.http_client import (
     HTTPClient,
     ItemsSuccessResponse,
+    RequestMessage,
     SuccessResponse,
 )
 from cognite_toolkit._cdf_tk.client.identifiers import InstanceDefinitionId, NodeId
@@ -31,6 +34,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.infield import (
     InFieldLocationConfigRequest,
     InFieldLocationConfigResponse,
 )
+from cognite_toolkit._cdf_tk.utils.collection import chunker_sequence
 
 
 class InfieldConfigAPI(MultiWrappedInstancesAPI[InFieldLocationConfigRequest, InFieldLocationConfigResponse]):
@@ -42,13 +46,16 @@ class InfieldConfigAPI(MultiWrappedInstancesAPI[InFieldLocationConfigRequest, In
         super().__init__(http_client, query_chunk=500)
 
     def _retrieve_query(self, items: Sequence[InstanceDefinitionId]) -> QueryRequest:
+        return self._build_query(
+            {"instanceReferences": [item.dump(include_instance_type=False) for item in items]}, limit=len(items)
+        )
+
+    def _build_query(self, filter_: dict[str, JsonValue], limit: int) -> QueryRequest:
         return QueryRequest(
             with_={
                 self._LOCATION_REF: QueryNodeExpression(
-                    limit=len(items),
-                    nodes=QueryNodeTableExpression(
-                        filter={"instanceReferences": [item.dump(include_instance_type=False) for item in items]},
-                    ),
+                    limit=limit,
+                    nodes=QueryNodeTableExpression(filter=filter_),
                 ),
                 self._EXPLORATION_REF: QueryNodeExpression(
                     nodes=QueryNodeTableExpression(
@@ -88,6 +95,37 @@ class InfieldConfigAPI(MultiWrappedInstancesAPI[InFieldLocationConfigRequest, In
                     (exploration_config.space, exploration_config.external_id), exploration_config
                 )
             results.append(location_config)
+        return results
+
+    def list_by_root_location(
+        self, root_location_external_ids: Sequence[str]
+    ) -> builtins.list[InFieldLocationConfigResponse]:
+        """List InField location configs whose rootLocationExternalId is in the given list.
+
+        Args:
+            root_location_external_ids: Root location external IDs to match.
+
+        Returns:
+            List of matching InFieldLocationConfigResponse objects.
+        """
+        view_id = InFieldLocationConfig.VIEW_ID
+        results: builtins.list[InFieldLocationConfigResponse] = []
+        for chunk in chunker_sequence(list(dict.fromkeys(root_location_external_ids)), self._query_chunk):
+            filter_: dict[str, JsonValue] = {
+                "in": {
+                    "property": [view_id.space, f"{view_id.external_id}/{view_id.version}", "rootLocationExternalId"],
+                    "values": list(chunk),
+                }
+            }
+            query = self._build_query(filter_, limit=QUERY_ENDPOINT.item_limit)
+            request = RequestMessage(
+                endpoint_url=self._http_client.config.create_api_url(QUERY_ENDPOINT.path),
+                method=QUERY_ENDPOINT.method,
+                body_content=query.dump(),
+            )
+            response = self._http_client.request_single_retries(request)
+            success = response.get_success_or_raise(request)
+            results.extend(self._validate_query_response(QueryResponseUntyped.model_validate_json(success.body)))
         return results
 
 
