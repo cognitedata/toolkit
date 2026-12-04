@@ -691,3 +691,9 @@ class TestTraces:
         assert "turn 2/8: conversation complete" in traces
         assert "correctness judge result:" in traces
         assert "secret" not in traces and "<redacted>" in traces
+
+    def test_verbose_judge_model_source_ignores_blank_flag(self, run_eval, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
+        _, _, traces = run_eval(verbose=True, judge_model="  ")
+
+        assert "judge model: azure/gpt-5 (source: default)" in traces

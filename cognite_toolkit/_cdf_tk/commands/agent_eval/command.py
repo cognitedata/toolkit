@@ -142,7 +142,8 @@ class AgentEvalCommand(ToolkitCommand):
 
         columns = (SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn())
         summary = EvalSummary()
-        with Progress(*columns, console=out, transient=True) as progress:
+        # The --verbose traces go to another console, which would break the live progress display.
+        with Progress(*columns, console=out, transient=True, disable=verbose) as progress:
             task = progress.add_task(f"Running eval cases against {escape(agent_external_id)}", total=len(cases))
             for case in cases:
                 result = runner.run_case(case)
@@ -164,13 +165,13 @@ class AgentEvalCommand(ToolkitCommand):
 
     @staticmethod
     def _judge_model_source(judge_model: str | None, agent_model: str | None) -> str:
-        if judge_model:
-            return "--judge-model flag"
-        if os.environ.get(JUDGE_MODEL_ENV):
-            return f"{JUDGE_MODEL_ENV} env"
-        if agent_model:
-            return f"{AGENT_FILE_GLOB} model fallback"
-        return "default"
+        # Same order and blank-value handling as resolve_judge_model_id.
+        candidates = (
+            ("--judge-model flag", judge_model),
+            (f"{JUDGE_MODEL_ENV} env", os.environ.get(JUDGE_MODEL_ENV)),
+            (f"{AGENT_FILE_GLOB} model fallback", agent_model),
+        )
+        return next((source for source, value in candidates if value and value.strip()), "default")
 
     @staticmethod
     def _resolve_agent_identity(
