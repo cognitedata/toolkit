@@ -258,7 +258,8 @@ class BuiltResource(BaseModel):
         Returns:
             The built YAML of the resource as a dictionary.
         """
-        raw = load_yaml_inject_variables(self.build_path, environment_variables or {}, validate=False)
+        # Unset variables are left as is, callers are responsible for handling them.
+        raw, _ = load_yaml_inject_variables(self.build_path, environment_variables or {})
         if isinstance(raw, list):
             if not raw:
                 raise RuntimeError(f"Bug in Toolkit, built resource {self.build_path} has no data.")

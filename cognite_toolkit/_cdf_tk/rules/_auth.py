@@ -12,14 +12,8 @@ from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.commands.auth.data_classes._constants import CLIENT_NAME
 from cognite_toolkit._cdf_tk.commands.auth.data_classes._environment_variables import EnvironmentVariables
 from cognite_toolkit._cdf_tk.constants import ENV_VAR_PATTERN
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildError,
-    BuildWarning,
-    Insight,
-    InternalValidatorException,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException
 from cognite_toolkit._cdf_tk.exceptions import AuthenticationError, ToolkitKeyError, ToolkitMissingValueError
-from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import (
     FunctionScheduleIO,
     HostedExtractorDestinationIO,
@@ -27,10 +21,12 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     TransformationIO,
     WorkflowTriggerIO,
 )
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, WarningRule
 from cognite_toolkit._cdf_tk.rules._base import (
     ResourceRef,
     RuleSetStatus,
     ToolkitRuleSet,
+    ValidationInput,
     quote_identifier,
     with_position,
 )
@@ -53,6 +49,25 @@ _CREDENTIALS_LOCATION_BY_TYPE: dict[ResourceType, _CredentialsLocation] = {
 }
 
 _OIDC_KEYS = frozenset({"tokenUri", "cdfProjectName", "scopes", "audience"})
+
+_CREDENTIALS_RESOURCE_TYPES = (
+    "Workflow trigger",
+    "Transformation",
+    "Hosted extractor destination",
+    "Function schedule",
+)
+_UNVERIFIED_CREDENTIALS = WarningRule(
+    code="UNVERIFIED-CREDENTIALS",
+    resource_types=_CREDENTIALS_RESOURCE_TYPES,
+    context="Build with CDF",
+    reported_when="The credentials use environment variables that aren't set, so the Cognite Toolkit can't verify them.",
+)
+_INVALID_CREDENTIALS = ErrorRule(
+    code="INVALID-CREDENTIALS",
+    resource_types=_CREDENTIALS_RESOURCE_TYPES,
+    context="Build with CDF",
+    reported_when="The credentials fail to authenticate with the identity provider or CDF.",
+)
 
 
 def _read_credentials(raw: Any) -> Iterable[tuple[str, AuthenticationClientIdSecret]]:
@@ -88,7 +103,7 @@ class CredentialsCheck(ToolkitRuleSet):
     CONTEXT = frozenset({"local"})
     DISPLAY_NAME = "Credentials"
 
-    def get_status(self) -> RuleSetStatus:
+    def get_status(self, data: ValidationInput) -> RuleSetStatus:
         if self.client is None:
             return RuleSetStatus(code="skip", message="Credentials validation requires a client to authenticate.")
         if isinstance(self._environment, Exception):
@@ -116,12 +131,12 @@ class CredentialsCheck(ToolkitRuleSet):
         """Resources often share credentials, so each set of credentials is only authenticated once."""
         return {}
 
-    def validate(self) -> Iterable[Insight | InternalValidatorException]:
+    def validate(self, data: ValidationInput) -> Iterable[Insight | InternalValidatorException]:
         environment = self._environment
         if self.client is None or isinstance(environment, Exception):
             return
         environment_variables = environment.dump()
-        for resource in self.resources:
+        for resource in data.resources:
             location = _CREDENTIALS_LOCATION_BY_TYPE.get(resource.type)
             if location is None or not resource.has_valid_syntax:
                 continue
@@ -152,28 +167,24 @@ class CredentialsCheck(ToolkitRuleSet):
             prefix = f"{operation} " if operation else ""
             secret = credential.client_secret.get_secret_value()
             if missing := sorted({*ENV_VAR_PATTERN.findall(credential.client_id), *ENV_VAR_PATTERN.findall(secret)}):
-                yield BuildWarning(
-                    code="UNVERIFIED-CREDENTIALS",
+                yield _UNVERIFIED_CREDENTIALS.create(
                     message=(
                         f"Could not verify the {prefix}credentials of the {name}. The environment variables "
                         f"{humanize_collection(missing)} are not set."
                     ),
                     fix="Set the environment variables used by the credentials before validating.",
                     source_file=source_file,
-                    alpha=Flags.ALPHA_RULES.is_enabled(),
                 )
                 continue
             if failure := self._authenticate(credential, environment):
                 yield with_position(
-                    BuildError(
-                        code="INVALID-CREDENTIALS",
+                    _INVALID_CREDENTIALS.create(
                         message=f"The {prefix}credentials of the {name} failed to authenticate. {failure}",
                         fix=(
                             "Ensure that the clientId and clientSecret are correct and that the client secret "
                             "has not expired."
                         ),
                         source_file=source_file,
-                        alpha=Flags.ALPHA_RULES.is_enabled(),
                     ),
                     keys=[location.key],
                     variables=resource.variables,

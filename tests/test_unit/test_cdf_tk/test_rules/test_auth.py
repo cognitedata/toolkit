@@ -9,7 +9,7 @@ from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import BuiltResource
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._module import ModuleId
 from cognite_toolkit._cdf_tk.resource_ios import WorkflowTriggerIO
-from cognite_toolkit._cdf_tk.rules import CredentialsCheck
+from cognite_toolkit._cdf_tk.rules import CredentialsCheck, ValidationInput
 
 IDP_URL = "https://login.microsoftonline.com/my-tenant/oauth2/v2.0/token"
 INSPECT_URL = "https://bluefield.cognitedata.com/api/v1/token/inspect"
@@ -82,15 +82,19 @@ class TestCredentialsCheck:
             if inspect_status == 200
             else {"error": {"code": 401, "message": "Unauthorized"}},
         )
-        rule = CredentialsCheck([_workflow_trigger(tmp_path, "${TRIGGER_CLIENT_SECRET}")], client=MagicMock())
+        rule = CredentialsCheck(client=MagicMock())
 
-        insights = list(rule.validate())
+        insights = list(
+            rule.validate(ValidationInput(resources=[_workflow_trigger(tmp_path, "${TRIGGER_CLIENT_SECRET}")]))
+        )
 
         assert [insight.code for insight in insights] == expected_codes
 
     def test_unset_environment_variable_is_not_verified(self, tmp_path: Path, respx_mock: respx.MockRouter) -> None:
-        rule = CredentialsCheck([_workflow_trigger(tmp_path, "${UNSET_CLIENT_SECRET}")], client=MagicMock())
+        rule = CredentialsCheck(client=MagicMock())
 
-        insights = list(rule.validate())
+        insights = list(
+            rule.validate(ValidationInput(resources=[_workflow_trigger(tmp_path, "${UNSET_CLIENT_SECRET}")]))
+        )
 
         assert [(insight.code, respx_mock.calls.call_count) for insight in insights] == [("UNVERIFIED-CREDENTIALS", 0)]
