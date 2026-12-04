@@ -36,6 +36,8 @@ class ToolCall:
     name: str
     input: dict[str, JsonValue] = field(default_factory=dict)
     result: dict[str, JsonValue] = field(default_factory=dict)
+    # Recorded from a tool confirmation the agent asked for, because the call was not in the reasoning data.
+    synthesized: bool = False
 
     def format_invocation(self) -> str:
         """The call as `name(key=<compact JSON>, ...)`."""

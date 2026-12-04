@@ -6,13 +6,19 @@ in @cognite/cli.
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import TypeAlias
 
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
     AgentChatAgentMessage,
+    AgentChatMessage,
     AgentChatResponse,
     AgentChatResult,
     AgentChatTextContent,
+    AgentChatToolConfirmation,
+    AgentChatToolConfirmationRequest,
     AgentChatUserMessage,
+    AgentChatUserSession,
+    AgentChatUserSessionRequest,
 )
 
 from ._errors import AgentEvalError
@@ -22,14 +28,30 @@ from ._scorers import ScoringContext
 from ._service import EvalService
 from ._suite import EvalCase
 
-WarnFn = Callable[[str, str | None], None]
+WarnFn: TypeAlias = Callable[[str, str | None], None]
+# The most chat requests for one turn: the user message plus the answers to the agent's actions, as in the CLI.
+MAX_ROUND_TRIPS = 8
+
+PendingAction: TypeAlias = AgentChatToolConfirmationRequest | AgentChatUserSessionRequest
 
 
 @dataclass
 class AgentTurn:
+    """What the agent did in one turn, after its actions were answered."""
+
     output: str
     tool_calls: list[ToolCall]
     cursor: str | None
+
+
+@dataclass
+class AgentReply:
+    """One chat response. `pending_action` is a tool confirmation or user session the agent waits on."""
+
+    output: str
+    tool_calls: list[ToolCall]
+    cursor: str | None
+    pending_action: PendingAction | None = None
 
 
 @dataclass
@@ -75,6 +97,45 @@ def _extract_tool_calls(messages: Sequence[AgentChatAgentMessage]) -> list[ToolC
     ]
 
 
+def _confirmation_tool_calls(messages: Sequence[AgentChatAgentMessage]) -> list[ToolCall]:
+    """Tool calls the agent asked to confirm, unless the same message reports the call in its reasoning."""
+    calls: list[ToolCall] = []
+    for message in messages:
+        reported = {call.name for call in _extract_tool_calls([message])}
+        for action in message.actions or []:
+            if (
+                isinstance(action, AgentChatToolConfirmationRequest)
+                and action.tool_confirmation.tool_name not in reported
+            ):
+                info = action.tool_confirmation
+                calls.append(ToolCall(name=info.tool_name, input=info.tool_arguments, synthesized=True))
+    return calls
+
+
+def _merge_tool_calls(existing: list[ToolCall], new: Sequence[ToolCall]) -> None:
+    """Add new tool calls. A real call replaces the call recorded from its confirmation.
+
+    The confirmation with the same tool and input is replaced first. If there is none, for example because the
+    real call reports default arguments the confirmation left out, the first confirmation of the same tool is.
+    """
+    for call in new:
+        recorded = [no for no, current in enumerate(existing) if current.synthesized and current.name == call.name]
+        if call.synthesized or not recorded:
+            existing.append(call)
+            continue
+        same_input = [no for no in recorded if existing[no].input == call.input]
+        existing[(same_input or recorded)[0]] = call
+
+
+def _pick_action(actions: Sequence[object]) -> PendingAction | None:
+    """The action to answer next: a tool confirmation before a user session, as in the CLI."""
+    for action_type in (AgentChatToolConfirmationRequest, AgentChatUserSessionRequest):
+        for action in actions:
+            if isinstance(action, action_type):
+                return action
+    return None
+
+
 def _turn_failure(error: Exception, turn_index: int, turn_count: int) -> AgentEvalError:
     """The error of a failed turn, prefixed with which turn it was (`turn 2/3: ...`) in a multi-turn case."""
     message = error.message if isinstance(error, AgentEvalError) else str(error)
@@ -86,10 +147,17 @@ def _turn_failure(error: Exception, turn_index: int, turn_count: int) -> AgentEv
 class EvalRunner:
     """Runs eval cases against the service's agent and scores the answers with the judge."""
 
-    def __init__(self, service: EvalService, judge: CdfJudge, warn: WarnFn | None = None) -> None:
+    def __init__(
+        self,
+        service: EvalService,
+        judge: CdfJudge,
+        warn: WarnFn | None = None,
+        fail_on_tool_confirmation: bool = False,
+    ) -> None:
         self._service = service
         self._judge = judge
         self._warn = warn
+        self._fail_on_tool_confirmation = fail_on_tool_confirmation
 
     def run_case(self, case: EvalCase) -> CaseResult:
         """Chat through the case's turns, then score them. Failures are recorded on the result, not raised."""
@@ -97,6 +165,8 @@ class EvalRunner:
             run = self._run_conversation(case)
         except AgentEvalError as error:
             return CaseResult(case, [], False, invoke_error=error)
+        finally:
+            self._revoke_sessions(case)
         try:
             scores = self._score_case(case, run)
         except Exception as error:
@@ -111,9 +181,7 @@ class EvalRunner:
         for turn_index, turn in enumerate(case.turns):
             is_last_turn = turn_index == len(case.turns) - 1
             try:
-                message = AgentChatUserMessage(content=AgentChatTextContent(text=turn.input))
-                agent_response = self._service.post_agent_chat([message], cursor=cursor)
-                agent_turn = self._as_agent_turn(agent_response)
+                agent_turn = self._invoke_turn(case, turn.input, cursor)
                 if agent_turn.cursor is None and not is_last_turn:
                     raise AgentEvalError("Agent response has no cursor, so the conversation cannot be continued")
             except Exception as error:
@@ -121,6 +189,53 @@ class EvalRunner:
             cursor = agent_turn.cursor
             turns.append(TurnRun(turn.input, agent_turn.output, agent_turn.tool_calls))
         return CaseRun(case.id, turns)
+
+    def _invoke_turn(self, case: EvalCase, text: str, cursor: str | None) -> AgentTurn:
+        """Send the user's message, then answer the agent's tool confirmations and user sessions until it is done."""
+        messages: list[AgentChatMessage] = [AgentChatUserMessage(content=AgentChatTextContent(text=text))]
+        tool_calls: list[ToolCall] = []
+        output = ""
+        # The cursor of this turn's last action. The cursor passed in belongs to the previous turn.
+        action_cursor: str | None = None
+        for _ in range(MAX_ROUND_TRIPS):
+            reply = self._as_reply(self._service.post_agent_chat(messages, cursor=cursor))
+            _merge_tool_calls(tool_calls, reply.tool_calls)
+            # An action message can have no text, so keep the last text the agent gave in this turn.
+            output = reply.output or output
+            action = reply.pending_action
+            if action is None:
+                # If the final answer leaves out the cursor, continue from the last action of this turn.
+                return AgentTurn(output, tool_calls, reply.cursor or action_cursor)
+            if reply.cursor is None:
+                raise AgentEvalError(
+                    f"Agent requested a {action.type} action without a cursor, so it cannot be answered"
+                )
+            cursor = action_cursor = reply.cursor
+            messages = [self._answer(case, action)]
+        raise AgentEvalError(
+            f"Agent chat exceeded {MAX_ROUND_TRIPS} round trips (action loop?)",
+            hint="The agent may be stuck in a tool-confirmation or user-session loop. Inspect the agent configuration.",
+        )
+
+    def _answer(self, case: EvalCase, action: PendingAction) -> AgentChatMessage:
+        if isinstance(action, AgentChatUserSessionRequest):
+            return AgentChatUserSession(action_id=action.action_id, nonce=self._service.create_session_nonce())
+        if self._fail_on_tool_confirmation:
+            raise AgentEvalError(
+                f"Agent requested tool confirmation ({action.tool_confirmation.tool_name}), "
+                "and tool confirmations are set to fail the case",
+                hint="Approve tool confirmations (the default), or adjust the agent to avoid confirmation prompts.",
+            )
+        if self._warn is not None:
+            self._warn(f'Approved tool call {action.tool_confirmation.tool_name} on case "{case.id}".', None)
+        return AgentChatToolConfirmation(action_id=action.action_id, status="ALLOW")
+
+    def _revoke_sessions(self, case: EvalCase) -> None:
+        try:
+            self._service.revoke_sessions()
+        except AgentEvalError as error:
+            if self._warn is not None:
+                self._warn(f'Warning: Could not revoke the sessions of case "{case.id}": {error.message}', error.hint)
 
     def _score_case(self, case: EvalCase, run: CaseRun) -> list[ScoreResult]:
         results: list[ScoreResult] = []
@@ -138,15 +253,11 @@ class EvalRunner:
         return results
 
     @staticmethod
-    def _as_agent_turn(response: AgentChatResponse) -> AgentTurn:
+    def _as_reply(response: AgentChatResponse) -> AgentReply:
         result = response.response
         if not isinstance(result, AgentChatResult) or not result.messages:
             raise AgentEvalError("Unexpected agent chat response shape: no result messages")
         last = result.messages[-1]
-        action = next((action.type for action in last.actions or []), None)
-        if action is not None:
-            raise AgentEvalError(
-                f"Agent requested a {action} action, which agent-eval does not support yet",
-                hint="Use `cognite agents eval` from @cognite/cli for agents with tool confirmations or user sessions.",
-            )
-        return AgentTurn(message_text(last), _extract_tool_calls(result.messages), result.cursor)
+        actions = [action for message in result.messages for action in message.actions or []]
+        tool_calls = [*_extract_tool_calls(result.messages), *_confirmation_tool_calls(result.messages)]
+        return AgentReply(message_text(last), tool_calls, result.cursor, _pick_action(actions))
