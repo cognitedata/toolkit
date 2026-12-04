@@ -26,6 +26,7 @@ from ._agent_file import (
 from ._errors import AgentEvalError
 from ._judge import JUDGE_MODEL_ENV, CdfJudge, resolve_judge_model_id
 from ._models import TOOL_TEXT_LIMIT, ToolCall
+from ._report import write_report
 from ._runner import (
     CaseResult,
     EvalRunner,
@@ -36,7 +37,7 @@ from ._runner import (
 )
 from ._service import EvalService, wrap_api_error
 from ._suite import check_tool_scorers_have_tools, filter_eval_cases, load_eval_cases
-from ._trace import create_logger
+from ._trace import TraceCapture, create_logger
 
 # The Atlas AI system agent, evaluated with --system-agent.
 SYSTEM_AGENT_EXTERNAL_ID = "cdf_atlas_ai"
@@ -50,6 +51,8 @@ def _indent(text: str, level: int = 1) -> str:
 class AgentEvalResult:
     summary: EvalSummary
     has_failures: bool
+    # report.json and report.md, if --report-dir was given and they were written.
+    report_paths: tuple[Path, Path] | None = None
 
 
 class AgentEvalCommand(ToolkitCommand):
@@ -68,6 +71,7 @@ class AgentEvalCommand(ToolkitCommand):
         fail_fast: bool = False,
         fail_on_tool_confirmation: bool = False,
         verbose: bool = False,
+        report_dir: Path | None = None,
         trace_console: Console | None = None,
     ) -> AgentEvalResult:
         """Run the eval cases of an agent project directory.
@@ -88,6 +92,7 @@ class AgentEvalCommand(ToolkitCommand):
             fail_fast: Stop after the first case that does not meet expectations.
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
             verbose: Print the request and response traces, and the tool call results.
+            report_dir: Write report.json and report.md, with the full traces, to this directory.
             trace_console: Console for the --verbose traces. Defaults to stderr.
 
         Returns:
@@ -122,8 +127,9 @@ class AgentEvalCommand(ToolkitCommand):
         service = EvalService(client, agent_external_id)
         agent_model = local_agent.request.model if local_agent else None
         judge_model_id = resolve_judge_model_id(judge_model, agent_model)
+        capture = TraceCapture() if report_dir is not None else None
         trace_console = (trace_console or Console(stderr=True)) if verbose else None
-        logger = create_logger(trace_console)
+        logger = create_logger(trace_console, capture)
         runner = EvalRunner(
             service,
             CdfJudge(judge_model_id, service, logger),
@@ -161,7 +167,17 @@ class AgentEvalCommand(ToolkitCommand):
         if summary.skipped_cases:
             out.print(f"[yellow]Stopped early (--fail-fast): {summary.skipped_cases} case(s) not run.[/]")
 
-        return AgentEvalResult(summary=summary, has_failures=has_failures)
+        report_paths: tuple[Path, Path] | None = None
+        if report_dir is not None and capture is not None:
+            meta = {"agentExternalId": agent_external_id, "judgeModelId": judge_model_id, "route": "public"}
+            try:
+                report_paths = write_report(report_dir.resolve(), summary, capture.events, meta)
+            except OSError as error:
+                warn(f"Warning: failed to write eval report: {error}")
+            else:
+                for path in report_paths:
+                    out.print(f"Wrote eval report: {escape(str(path))}")
+        return AgentEvalResult(summary=summary, has_failures=has_failures, report_paths=report_paths)
 
     @staticmethod
     def _judge_model_source(judge_model: str | None, agent_model: str | None) -> str:

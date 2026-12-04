@@ -113,6 +113,16 @@ class RunApp(typer.Typer):
                 help="Print the request and response traces to stderr, and the results of the agent's tool calls.",
             ),
         ] = False,
+        report_dir: Annotated[
+            Path | None,
+            typer.Option(
+                "--report-dir",
+                help="Write report.json and report.md, with the full traces, to this directory, for example "
+                "eval-report.",
+                file_okay=False,
+                dir_okay=True,
+            ),
+        ] = None,
     ) -> None:
         """Run eval cases for an Atlas AI agent
 
@@ -131,8 +141,8 @@ class RunApp(typer.Typer):
           Push the local agent definition first, and run only the cases tagged smoke:
           cdf dev run agent-eval --upsert --tag smoke
 
-          Run the eval suite against a deployed agent:
-          cdf dev run agent-eval --external-id my_agent
+          Run the eval suite against a deployed agent, and write a report:
+          cdf dev run agent-eval --external-id my_agent --report-dir eval-report
         """
         client = EnvironmentVariables.create_from_environment().get_client()
         cmd = AgentEvalCommand()
@@ -149,6 +159,7 @@ class RunApp(typer.Typer):
                 fail_fast=fail_fast,
                 fail_on_tool_confirmation=fail_on_tool_confirmation,
                 verbose=verbose,
+                report_dir=report_dir,
             )
         )
         if result.has_failures:

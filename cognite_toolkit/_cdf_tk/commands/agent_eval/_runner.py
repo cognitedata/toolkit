@@ -45,6 +45,8 @@ class AgentTurn:
     output: str
     tool_calls: list[ToolCall]
     cursor: str | None
+    # The chat requests the turn took: the user message plus the answers to the agent's actions.
+    round_trips: int = 1
 
 
 @dataclass
@@ -176,7 +178,7 @@ class EvalRunner:
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
             agent_tools: The tools of the local agent definition, for tool scorers when the suite declares none.
                 None when the agent was given with --external-id or --system-agent, so no agent file is read.
-            logger: Gets the traces of the run, for --verbose.
+            logger: Gets the traces of the run, for --verbose and --report-dir.
         """
         self._service = service
         self._judge = judge
@@ -230,7 +232,7 @@ class EvalRunner:
             except Exception as error:
                 raise _turn_failure(error, turn_index, len(case.turns)) from error
             cursor = agent_turn.cursor
-            turns.append(TurnRun(turn.input, agent_turn.output, agent_turn.tool_calls))
+            turns.append(TurnRun(turn.input, agent_turn.output, agent_turn.tool_calls, agent_turn.round_trips))
         return CaseRun(case.id, turns)
 
     def _invoke_turn(self, case: EvalCase, text: str, cursor: str | None) -> AgentTurn:
@@ -263,7 +265,7 @@ class EvalRunner:
             if action is None:
                 log(f"{label}: conversation complete")
                 # If the final answer leaves out the cursor, continue from the last action of this turn.
-                return AgentTurn(output, tool_calls, reply.cursor or action_cursor)
+                return AgentTurn(output, tool_calls, reply.cursor or action_cursor, round_trip)
             if reply.cursor is None:
                 raise AgentEvalError(
                     f"Agent requested a {action.type} action without a cursor, so it cannot be answered"
