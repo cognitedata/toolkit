@@ -10,6 +10,9 @@ from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletio
 
 from ._errors import AgentEvalError
 
+AGENT_CHAT_PATH = "/ai/agents/chat"
+CHAT_COMPLETIONS_PATH = "/ai/openai/chat/completions"
+
 
 class EvalService:
     """The CDF calls made during an eval: agent chat, chat completions (the judge) and `userSession` sessions."""
@@ -19,6 +22,14 @@ class EvalService:
         self.agent_external_id = agent_external_id
         # Sessions created for `userSession` actions, revoked when the case is done.
         self._session_ids: list[int] = []
+
+    @property
+    def agent_chat_url(self) -> str:
+        return self.client.config.create_api_url(AGENT_CHAT_PATH)
+
+    @property
+    def chat_completions_url(self) -> str:
+        return self.client.config.create_api_url(CHAT_COMPLETIONS_PATH)
 
     def post_agent_chat(self, messages: Sequence[AgentChatMessage], cursor: str | None = None) -> AgentChatResponse:
         try:

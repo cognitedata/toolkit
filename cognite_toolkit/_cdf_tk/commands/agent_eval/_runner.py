@@ -6,11 +6,12 @@ in @cognite/cli.
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TypeAlias
+from typing import Any, TypeAlias
 
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
     AgentChatAgentMessage,
     AgentChatMessage,
+    AgentChatRequest,
     AgentChatResponse,
     AgentChatResult,
     AgentChatTextContent,
@@ -28,6 +29,7 @@ from ._models import CaseRun, EvalTool, ScoreResult, ToolCall, TurnRun
 from ._scorers import ScoringContext
 from ._service import EvalService
 from ._suite import EvalCase
+from ._trace import EvalLogger, NoOpEvalLogger, elapsed_ms, format_duration_log, now_ms
 
 WarnFn: TypeAlias = Callable[[str, str | None], None]
 # The most chat requests for one turn: the user message plus the answers to the agent's actions, as in the CLI.
@@ -63,6 +65,13 @@ class CaseResult:
     run: CaseRun | None = None
     invoke_error: Exception | None = None
     score_error: Exception | None = None
+    # Time spent chatting with the agent (all turns), and scoring. The judge time is None if scoring was not tried.
+    chat_duration_ms: int = 0
+    judge_duration_ms: int | None = None
+
+    @property
+    def duration_ms(self) -> int:
+        return self.chat_duration_ms + (self.judge_duration_ms or 0)
 
 
 @dataclass
@@ -157,6 +166,7 @@ class EvalRunner:
         warn: WarnFn | None = None,
         fail_on_tool_confirmation: bool = False,
         agent_tools: Sequence[EvalTool] | None = None,
+        logger: EvalLogger | None = None,
     ) -> None:
         """
         Args:
@@ -166,27 +176,45 @@ class EvalRunner:
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
             agent_tools: The tools of the local agent definition, for tool scorers when the suite declares none.
                 None when the agent was given with --external-id or --system-agent, so no agent file is read.
+            logger: Gets the traces of the run, for --verbose.
         """
         self._service = service
         self._judge = judge
         self._warn = warn
         self._fail_on_tool_confirmation = fail_on_tool_confirmation
         self._agent_tools = agent_tools
+        self._logger = logger or NoOpEvalLogger()
 
     def run_case(self, case: EvalCase) -> CaseResult:
         """Chat through the case's turns, then score them. Failures are recorded on the result, not raised."""
+        log = self._logger.log
+        log(f'--- case "{case.id}" ({case.source}) invoke ---')
+        chat_start = now_ms()
         try:
             run = self._run_conversation(case)
         except AgentEvalError as error:
-            return CaseResult(case, [], False, invoke_error=error)
+            chat_ms = elapsed_ms(chat_start)
+            log(format_duration_log(f'chat (case "{case.id}")', chat_ms))
+            return CaseResult(case, [], False, invoke_error=error, chat_duration_ms=chat_ms)
         finally:
             self._revoke_sessions(case)
+        chat_ms = elapsed_ms(chat_start)
+        log(format_duration_log(f'chat (case "{case.id}")', chat_ms))
+
+        log(f'--- case "{case.id}" ({case.source}) score (Phoenix) ---')
+        judge_start = now_ms()
         try:
             scores = self._score_case(case, run)
         except Exception as error:
-            return CaseResult(case, [], False, run=run, score_error=error)
+            judge_ms = elapsed_ms(judge_start)
+            log(format_duration_log(f'judge (case "{case.id}")', judge_ms))
+            return CaseResult(
+                case, [], False, run, score_error=error, chat_duration_ms=chat_ms, judge_duration_ms=judge_ms
+            )
+        judge_ms = elapsed_ms(judge_start)
+        log(format_duration_log(f'judge (case "{case.id}")', judge_ms))
         passed = bool(scores) and all(score.passed for score in scores)
-        return CaseResult(case, scores, passed, run=run)
+        return CaseResult(case, scores, passed, run, chat_duration_ms=chat_ms, judge_duration_ms=judge_ms)
 
     def _run_conversation(self, case: EvalCase) -> CaseRun:
         """Chat through the turns of a case, each one continuing the conversation at the previous answer's cursor."""
@@ -194,6 +222,7 @@ class EvalRunner:
         cursor: str | None = None
         for turn_index, turn in enumerate(case.turns):
             is_last_turn = turn_index == len(case.turns) - 1
+            self._logger.log(f'  turn {turn_index + 1}/{len(case.turns)}: "{turn.input}"')
             try:
                 agent_turn = self._invoke_turn(case, turn.input, cursor)
                 if agent_turn.cursor is None and not is_last_turn:
@@ -206,18 +235,33 @@ class EvalRunner:
 
     def _invoke_turn(self, case: EvalCase, text: str, cursor: str | None) -> AgentTurn:
         """Send the user's message, then answer the agent's tool confirmations and user sessions until it is done."""
+        log = self._logger.log
+        log(
+            f"agentExternalId={self._service.agent_external_id} | "
+            f"auto-allow tools={str(not self._fail_on_tool_confirmation).lower()}"
+        )
         messages: list[AgentChatMessage] = [AgentChatUserMessage(content=AgentChatTextContent(text=text))]
         tool_calls: list[ToolCall] = []
         output = ""
         # The cursor of this turn's last action. The cursor passed in belongs to the previous turn.
         action_cursor: str | None = None
-        for _ in range(MAX_ROUND_TRIPS):
-            reply = self._as_reply(self._service.post_agent_chat(messages, cursor=cursor))
+        for round_trip in range(1, MAX_ROUND_TRIPS + 1):
+            label = f"turn {round_trip}/{MAX_ROUND_TRIPS}"
+            log(f"{label}: sending chat request…")
+            self._logger.log_json(f"{label} request body", self._request_body(messages, cursor))
+            response = self._service.post_agent_chat(messages, cursor=cursor)
+            self._logger.log_json(f"{label} response", response.dump())
+            reply = self._as_reply(response)
             _merge_tool_calls(tool_calls, reply.tool_calls)
+            log(
+                f"{label}: extracted output length={len(reply.output)}, "
+                f"tools=[{', '.join(call.name for call in reply.tool_calls)}]"
+            )
             # An action message can have no text, so keep the last text the agent gave in this turn.
             output = reply.output or output
             action = reply.pending_action
             if action is None:
+                log(f"{label}: conversation complete")
                 # If the final answer leaves out the cursor, continue from the last action of this turn.
                 return AgentTurn(output, tool_calls, reply.cursor or action_cursor)
             if reply.cursor is None:
@@ -225,15 +269,32 @@ class EvalRunner:
                     f"Agent requested a {action.type} action without a cursor, so it cannot be answered"
                 )
             cursor = action_cursor = reply.cursor
-            messages = [self._answer(case, action)]
+            messages = [self._answer(case, action, label)]
         raise AgentEvalError(
             f"Agent chat exceeded {MAX_ROUND_TRIPS} round trips (action loop?)",
             hint="The agent may be stuck in a tool-confirmation or user-session loop. Inspect the agent configuration.",
         )
 
-    def _answer(self, case: EvalCase, action: PendingAction) -> AgentChatMessage:
+    def _request_body(self, messages: Sequence[AgentChatMessage], cursor: str | None) -> dict[str, Any]:
+        """The chat request as it is logged, with the session nonces redacted."""
+        body = AgentChatRequest(
+            agent_external_id=self._service.agent_external_id, messages=list(messages), cursor=cursor
+        ).dump()
+        body["messages"] = [
+            {**message, "nonce": "<redacted>"} if message.get("type") == "userSession" else message
+            for message in body["messages"]
+        ]
+        return body
+
+    def _answer(self, case: EvalCase, action: PendingAction, label: str) -> AgentChatMessage:
+        log = self._logger.log
         if isinstance(action, AgentChatUserSessionRequest):
-            return AgentChatUserSession(action_id=action.action_id, nonce=self._service.create_session_nonce())
+            log(f"{label}: userSession requested — actionId={action.action_id}, creating nonce…")
+            nonce = self._service.create_session_nonce()
+            log(f"{label}: created nonce, continuing with cursor…")
+            return AgentChatUserSession(action_id=action.action_id, nonce=nonce)
+        tool_name = action.tool_confirmation.tool_name
+        log(f"{label}: tool confirmation requested — tool={tool_name} actionId={action.action_id}")
         if self._fail_on_tool_confirmation:
             raise AgentEvalError(
                 f"Agent requested tool confirmation ({action.tool_confirmation.tool_name}), "
@@ -241,7 +302,8 @@ class EvalRunner:
                 hint="Approve tool confirmations (the default), or adjust the agent to avoid confirmation prompts.",
             )
         if self._warn is not None:
-            self._warn(f'Approved tool call {action.tool_confirmation.tool_name} on case "{case.id}".', None)
+            self._warn(f'Approved tool call {tool_name} on case "{case.id}".', None)
+        log(f"{label}: auto-ALLOW, continuing with cursor…")
         return AgentChatToolConfirmation(action_id=action.action_id, status="ALLOW")
 
     def _revoke_sessions(self, case: EvalCase) -> None:
@@ -260,11 +322,11 @@ class EvalRunner:
                 result = self._judge.evaluate(scorer, context)
                 if result is not None:
                     results.append(result)
-                elif self._warn is not None:
-                    self._warn(
-                        f'Warning: Skipping {scorer.type} scorer on case "{case.id}": no tools available.',
-                        self._no_tools_hint(),
-                    )
+                    continue
+                message = f'Warning: Skipping {scorer.type} scorer on case "{case.id}": no tools available.'
+                self._logger.log(message)
+                if self._warn is not None:
+                    self._warn(message, self._no_tools_hint())
         return results
 
     def _no_tools_hint(self) -> str:

@@ -105,6 +105,14 @@ class RunApp(typer.Typer):
                 help="Fail a case when the agent asks to confirm a tool call. By default, tool calls are approved.",
             ),
         ] = False,
+        verbose: Annotated[
+            bool,
+            typer.Option(
+                "--verbose",
+                "-v",
+                help="Print the request and response traces to stderr, and the results of the agent's tool calls.",
+            ),
+        ] = False,
     ) -> None:
         """Run eval cases for an Atlas AI agent
 
@@ -140,6 +148,7 @@ class RunApp(typer.Typer):
                 upsert=upsert,
                 fail_fast=fail_fast,
                 fail_on_tool_confirmation=fail_on_tool_confirmation,
+                verbose=verbose,
             )
         )
         if result.has_failures:
