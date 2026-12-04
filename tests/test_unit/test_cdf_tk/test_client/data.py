@@ -44,6 +44,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.alert_channel import AlertC
 from cognite_toolkit._cdf_tk.client.resource_classes.annotation import AnnotationRequest, AnnotationResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.apm_config_v1 import APMConfigRequest, APMConfigResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.app import AppRequest, AppResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.application import ApplicationRequest, ApplicationResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.asset import AssetRequest, AssetResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.chart_folder import (
     ChartFolderResponse,
@@ -82,6 +83,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.extraction_pipeline import 
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.filemetadata import FileMetadataRequest, FileMetadataResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest, FunctionResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.function_app import FunctionAppResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function_schedule import (
     FunctionScheduleRequest,
     FunctionScheduleResponse,
@@ -118,6 +120,13 @@ from cognite_toolkit._cdf_tk.client.resource_classes.location_filter import (
     LocationFilterRequest,
     LocationFilterResponse,
 )
+from cognite_toolkit._cdf_tk.client.resource_classes.organization import (
+    OrgProjectCreateResponse,
+    OrgProjectRequest,
+    OrgRequest,
+    OrgResponse,
+)
+from cognite_toolkit._cdf_tk.client.resource_classes.organization_user import OrganizationUser
 from cognite_toolkit._cdf_tk.client.resource_classes.postgres_gateway_table import (
     RawRowsTableRequest,
     RawRowsTableResponse,
@@ -663,6 +672,15 @@ def get_example_minimum_responses(resource_cls: type[BaseModelObject]) -> dict[s
             "createdTime": 1622547800000,
             "status": "Ready",
         },
+        FunctionAppResponse: {
+            "id": 457,
+            "externalId": "function_app_001",
+            "name": "My Function App",
+            "fileId": 790,
+            "createdTime": 1622547800000,
+            "status": "Ready",
+            "functionType": "functionApp",
+        },
         FunctionScheduleResponse: {
             "id": 321,
             "name": "My Schedule",
@@ -794,6 +812,25 @@ def get_example_minimum_responses(resource_cls: type[BaseModelObject]) -> dict[s
             "createdTime": 1622547800000,
             "status": "ACTIVE",
         },
+        OrgResponse: {
+            "id": "child-org",
+            "parentId": "parent-org",
+            "idp": {"idpVendor": "AZURE_AD", "issuer": "https://login.microsoftonline.com/tenant-id/v2.0"},
+            "adminsCanCreateOrgsInSubtree": False,
+            "adminsCanCreateProjectsInSubtree": False,
+            "allowedClusters": ["westeurope-1"],
+            "isDeleted": False,
+            "profilesEnabled": True,
+        },
+        OrgProjectCreateResponse: {
+            "name": "my-project",
+            "clusterName": "westeurope-1",
+            "projectAdminGroupId": "admin-group",
+        },
+        OrganizationUser: {
+            "id": "abcdefghijklmnopqrstuv",
+            "pictureUrl": "https://example.com/avatar.png",
+        },
         ChartMonitoringJobResponse: {
             "id": 401,
             "externalId": "chart_monitoring_job_001",
@@ -846,6 +883,14 @@ def get_example_minimum_responses(resource_cls: type[BaseModelObject]) -> dict[s
         AppResponse: {
             "externalId": "my-app",
             "name": "My App",
+        },
+        ApplicationResponse: {
+            "id": "f4a3e291-7682-4148-89c0-be3a8f17eb23",
+            "name": "My Data Portal",
+            "allowedOrigins": ["https://*.example.com"],
+            "projectNames": ["my-project"],
+            "createdTime": 1622547800000,
+            "lastUpdatedTime": 1622547800000,
         },
         SAPInstanceResponse: {
             "externalId": "sap_instance_001",
@@ -950,6 +995,15 @@ def iterate_cdf_resources() -> Iterable[tuple]:
             api_class=AppsAPI,
         ),
         id="App",
+    )
+    yield pytest.param(
+        CDFResource(
+            response_cls=ApplicationResponse,
+            request_cls=ApplicationRequest,
+            example_data=get_example_minimum_responses(ApplicationResponse),
+            # ApplicationsAPI needs a ProjectAPI to look up the organization, so it has its own tests.
+        ),
+        id="Application",
     )
     yield pytest.param(
         CDFResource(
@@ -1303,6 +1357,14 @@ def iterate_cdf_resources() -> Iterable[tuple]:
     )
     yield pytest.param(
         CDFResource(
+            response_cls=FunctionAppResponse,
+            request_cls=FunctionRequest,
+            example_data=get_example_minimum_responses(FunctionAppResponse),
+        ),
+        id="FunctionApp",
+    )
+    yield pytest.param(
+        CDFResource(
             response_cls=FunctionScheduleResponse,
             request_cls=FunctionScheduleRequest,
             example_data=get_example_minimum_responses(FunctionScheduleResponse),
@@ -1444,6 +1506,23 @@ def iterate_cdf_resources() -> Iterable[tuple]:
             # No api_class: create returns the password and host, which list and retrieve do not.
         ),
         id="PostgresGatewayUser",
+    )
+    yield pytest.param(
+        CDFResource(
+            response_cls=OrgResponse,
+            request_cls=OrgRequest,
+            example_data=get_example_minimum_responses(OrgResponse),
+            # No api_class: the API is org-scoped and served from auth.cognite.com.
+        ),
+        id="Org",
+    )
+    yield pytest.param(
+        CDFResource(
+            response_cls=OrgProjectCreateResponse,
+            request_cls=OrgProjectRequest,
+            example_data=get_example_minimum_responses(OrgProjectCreateResponse),
+        ),
+        id="OrgProject",
     )
     yield pytest.param(
         CDFResource(

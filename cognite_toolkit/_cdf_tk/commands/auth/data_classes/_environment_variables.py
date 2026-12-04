@@ -1,4 +1,5 @@
 import os
+from collections.abc import Callable
 from dataclasses import Field, dataclass, field, fields
 from typing import Any
 
@@ -14,15 +15,28 @@ from rich.console import Console
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
 from cognite_toolkit._cdf_tk.client.config import parse_cdf_cluster
 from cognite_toolkit._cdf_tk.client.http_client._credential_provider import NoCredentials
-from cognite_toolkit._cdf_tk.commands.auth.oidc import refresh_session_tokens
+from cognite_toolkit._cdf_tk.commands.auth.oidc import refresh_session_tokens, resolve_idp_base_url
 from cognite_toolkit._cdf_tk.commands.auth.session_store import StoredSession
 from cognite_toolkit._cdf_tk.constants import DEFAULT_CLIENT_TIMEOUT, TOOLKIT_CLIENT_ENTRA_ID
 from cognite_toolkit._cdf_tk.exceptions import AuthenticationError, ToolkitKeyError, ToolkitMissingValueError
-from cognite_toolkit._cdf_tk.utils import humanize_collection
+from cognite_toolkit._cdf_tk.tk_warnings import MediumSeverityWarning
+from cognite_toolkit._cdf_tk.utils import humanize_collection, is_cognite_sandbox
 
 from ._constants import CLIENT_NAME, PROVIDERS, parse_login_flow
 from ._env_options import ALL_CASES, EnvOptions, all_providers
 from ._types import LoginFlow, Provider
+
+
+class SessionToken(Token):
+    """Token for a Cognite IdP session.
+
+    ``token_url`` points at the IdP the session signed in against, so the client sends auth host requests,
+    e.g. applications, to the same IdP instead of the production default.
+    """
+
+    def __init__(self, token: Callable[[], str], idp_base_url: str) -> None:
+        super().__init__(token)
+        self.token_url = f"{idp_base_url}/oauth2/token"
 
 
 @dataclass
@@ -130,6 +144,8 @@ class EnvironmentVariables:
     _client: ToolkitClient | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
+        if is_cognite_sandbox():
+            self.LOGIN_FLOW = "no_auth"
         try:
             self.LOGIN_FLOW = parse_login_flow(self.LOGIN_FLOW)
         except ValueError as exc:
@@ -237,6 +253,10 @@ class EnvironmentVariables:
             missing.append("CDF_PROJECT")
         if missing:
             raise ToolkitMissingValueError(f"Missing environment variables: {humanize_collection(missing)}")
+        if is_cognite_sandbox() and os.environ.get("LOGIN_FLOW", "no_auth") != "no_auth":
+            MediumSeverityWarning(
+                "COGNITE_SANDBOX is set: ignoring LOGIN_FLOW and credentials, using no authentication."
+            ).print_warning()
         args: dict[str, Any] = {
             field_.name: field_.type(os.environ[field_.name]) if field_.type is int else os.environ[field_.name]
             for field_ in cls._fields()
@@ -330,7 +350,7 @@ class EnvironmentVariables:
                 session = self._require_fresh_session()
             return session.access_token
 
-        return Token(token_factory)
+        return SessionToken(token_factory, resolve_idp_base_url(session.org))
 
     def _get_no_auth_credentials(self) -> NoCredentials:
         return NoCredentials()
@@ -349,6 +369,7 @@ class EnvironmentVariables:
             credentials=self.get_credentials(),
             base_url=self.cdf_url,
             is_strict_validation=is_strict_validation,
+            is_sandbox=is_cognite_sandbox(),
             timeout=self.CDF_CLIENT_TIMEOUT,
         )
 

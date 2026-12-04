@@ -1,0 +1,321 @@
+import json
+from io import StringIO
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx2
+import pytest
+import respx
+from rich.console import Console
+
+from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
+from cognite_toolkit._cdf_tk.client.testing import ToolkitClientMock
+from cognite_toolkit._cdf_tk.commands.agent_eval import AgentEvalCommand, AgentEvalError
+from cognite_toolkit._cdf_tk.commands.agent_eval._judge import DEFAULT_JUDGE_MODEL
+from cognite_toolkit._cdf_tk.commands.agent_eval._suite import load_eval_cases
+from cognite_toolkit._cdf_tk.commands.agent_eval.command import AgentEvalResult
+from cognite_toolkit._cdf_tk.utils.file import yaml_safe_dump
+from tests.test_unit.utils import MockQuestionary
+
+# Eval suites are built as dicts and written to eval/eval.yaml.
+
+
+def suite(*cases: dict, **root: Any) -> dict:
+    return {**root, "cases": list(cases)}
+
+
+def case(id: str, *turns: dict, **fields: Any) -> dict:
+    return {"id": id, **fields, "turns": list(turns)}
+
+
+def turn(input: str, *scorers: dict) -> dict:
+    return {"input": input, "scorers": list(scorers)} if scorers else {"input": input}
+
+
+def correctness(criteria: str) -> dict:
+    return {"type": "correctness", "criteria": criteria}
+
+
+def tool(name: str, description: str) -> dict:
+    return {"name": name, "description": description}
+
+
+FIND_ASSETS = tool("find_assets", "Finds assets")
+
+
+def write_suite(root: Path, content: dict) -> None:
+    (root / "eval").mkdir(parents=True, exist_ok=True)
+    (root / "eval" / "eval.yaml").write_text(yaml_safe_dump(content), encoding="utf-8")
+
+
+# Responses from the agent chat and the judge (chat completions) endpoints.
+
+
+def agent_reply(
+    text: str = "", actions: list[dict] | None = None, cursor: str | None = "c1", tool_calls: dict | None = None
+) -> httpx2.Response:
+    message: dict[str, Any] = {"role": "agent", "content": {"type": "text", "text": text}, "actions": actions or []}
+    if tool_calls:
+        data = [
+            {
+                "type": "toolCall",
+                "toolCall": {"id": "t1", "name": name, "toolType": "queryKnowledgeGraph", "input": input, "result": {}},
+            }
+            for name, input in tool_calls.items()
+        ]
+        message["reasoning"] = [{"content": [{"type": "text", "text": "Looking up"}], "data": data}]
+    response: dict[str, Any] = {"type": "result", "messages": [message]}
+    if cursor is not None:
+        response["cursor"] = cursor
+    return httpx2.Response(200, json={"agentExternalId": "my_agent", "response": response})
+
+
+def judge_reply(label: str, explanation: str) -> httpx2.Response:
+    content = json.dumps({"explanation": explanation, "label": label})
+    return httpx2.Response(
+        200,
+        json={
+            "id": "c1",
+            "created": 0,
+            "model": "azure/gpt-5",
+            "choices": [{"index": 0, "message": {"content": content}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        },
+    )
+
+
+TOOL_CONFIRMATION = {
+    "type": "toolConfirmation",
+    "actionId": "a1",
+    "toolConfirmation": {
+        "content": {"type": "text", "text": "Run this code?"},
+        "toolName": "run_code",
+        "toolDescription": "Runs Python code",
+        "toolType": "runPythonCode",
+        "toolArguments": {},
+    },
+}
+
+EXPECTED_JUDGE_SYSTEM_MESSAGE = (
+    "Respond with a single valid JSON object only. No markdown code fences or extra text.\n"
+    'The JSON must conform to this schema: {"$schema":"http://json-schema.org/draft-07/schema#","type":"object",'
+    '"properties":{"explanation":{"type":"string"},"label":{"type":"string","enum":["correct","incorrect"]}},'
+    '"required":["explanation","label"],"additionalProperties":false}'
+)
+
+
+def request_body(call: respx.models.Call) -> dict:
+    return json.loads(call.request.content)
+
+
+class TestLoadEvalCases:
+    @pytest.mark.parametrize(
+        "content, message",
+        [
+            pytest.param(suite(), "No eval cases found.", id="no cases"),
+            pytest.param(
+                suite(case("a", turn("Hi", {"type": "unknown"}))),
+                "Input tag 'unknown' found using 'type' does not match any of the expected tags",
+                id="scorer type",
+            ),
+            pytest.param(
+                suite(case("a", turn("Hi"))),
+                'Case "a" (eval/eval.yaml) has no scored turns',
+                id="no scored turns",
+            ),
+            pytest.param(
+                suite(case("a", turn("Hi", {"type": "toolSelection"}))),
+                'Case "a" (eval/eval.yaml) has only tool scorers and no tools',
+                id="only tool scorers without tools",
+            ),
+        ],
+    )
+    def test_invalid_suites(self, tmp_path: Path, content: dict, message: str) -> None:
+        write_suite(tmp_path, content)
+
+        with pytest.raises(AgentEvalError) as exc_info:
+            load_eval_cases(tmp_path)
+
+        assert message in exc_info.value.message
+
+    def test_case_tools_override_root_tools(self, tmp_path: Path) -> None:
+        tool_selection = turn("Hi", {"type": "toolSelection"})
+        write_suite(
+            tmp_path,
+            suite(
+                case("inherits", tool_selection),
+                case("overrides", tool_selection, tools=[tool("case_tool", "From the case")]),
+                tools=[tool("root_tool", "From the root")],
+            ),
+        )
+
+        cases = load_eval_cases(tmp_path)
+
+        assert [[tool.name for tool in case.tools or []] for case in cases] == [["root_tool"], ["case_tool"]]
+
+
+@pytest.mark.usefixtures("disable_gzip")
+class TestAgentEvalCommand:
+    @pytest.fixture
+    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig):
+        """Writes the suite, runs the command against `my_agent`, and returns the result and the printed output."""
+
+        def run(content: dict) -> tuple[AgentEvalResult, str]:
+            write_suite(tmp_path, content)
+            stdout = StringIO()
+            client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+            result = AgentEvalCommand(skip_tracking=True).eval(client, external_id="my_agent", directory=tmp_path)
+            return result, stdout.getvalue()
+
+        return run
+
+    @pytest.fixture
+    def agent_chat(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat"))
+
+    @pytest.fixture
+    def judge(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions"))
+
+    def test_runs_suite(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        agent_chat.side_effect = [
+            agent_reply("Hello!"),
+            agent_reply("I cannot do that."),
+            agent_reply(actions=[TOOL_CONFIRMATION]),
+        ]
+        judge.side_effect = [judge_reply("correct", "Greets"), judge_reply("incorrect", "Refused")]
+
+        result, output = run_eval(
+            suite(
+                case("greeting", turn("Hi", correctness("Greets the user"))),
+                case("deletes", turn("Delete everything", correctness("Deletes all data"))),
+                case("confirms", turn("Run code", correctness("Runs the code"))),
+            )
+        )
+
+        assert result.has_failures is True
+        assert request_body(agent_chat.calls[0]) == {
+            "agentExternalId": "my_agent",
+            "messages": [{"role": "user", "content": {"type": "text", "text": "Hi"}}],
+        }
+        judge_request = request_body(judge.calls[0])
+        assert judge_request["model"] == DEFAULT_JUDGE_MODEL
+        system, user = judge_request["messages"]
+        assert system == {"role": "system", "content": EXPECTED_JUDGE_SYSTEM_MESSAGE}
+        assert "<input>\nUser question:\nHi\n\nCriteria:\nGreets the user\n</input>" in user["content"]
+        assert "<output>\nHello!\n</output>" in user["content"]
+        assert "✓ greeting" in output and "✗ deletes" in output and "Refused" in output
+        assert "Agent requested a toolConfirmation action, which agent-eval does not support yet" in output
+        assert "1/3 cases met expectations" in output
+
+    def test_external_id_cannot_be_empty(self, tmp_path: Path, toolkit_config: ToolkitClientConfig) -> None:
+        with pytest.raises(AgentEvalError, match="--external-id cannot be empty"):
+            AgentEvalCommand(skip_tracking=True).eval(
+                ToolkitClient(toolkit_config), external_id=" ", directory=tmp_path
+            )
+
+    def test_selects_agent_when_no_external_id(self) -> None:
+        client = ToolkitClientMock()
+        client.agents.list.return_value = [
+            SimpleNamespace(name="beta", external_id="b"),
+            SimpleNamespace(name="Alpha", external_id="a"),
+        ]
+        titles: list[str] = []
+
+        def answer(choices: list) -> str:
+            titles.extend(choice.title for choice in choices)
+            return choices[0].value
+
+        with MockQuestionary(AgentEvalCommand.__module__, [answer]):
+            selected = AgentEvalCommand._select_agent(client)
+
+        assert selected == "a"
+        assert titles == ["Alpha (a)", "beta (b)"]
+
+    def test_multi_turn_case_with_tool_scorers(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        agent_chat.side_effect = [
+            agent_reply("P-101 and P-102.", cursor="c1"),
+            agent_reply("P-101.", cursor="c2", tool_calls={"find_assets": {"query": "pump"}}),
+        ]
+        judge.side_effect = [
+            judge_reply("faithful", "Matches"),
+            judge_reply("correct", "Right tool"),
+            judge_reply("correct", "Right arguments"),
+        ]
+
+        result, output = run_eval(
+            suite(
+                case(
+                    "pump",
+                    turn("Which pumps do we have?"),
+                    turn(
+                        "Which one is the oldest?",
+                        {"type": "faithfulness", "groundTruth": "P-101 is the oldest pump"},
+                        {"type": "toolSelection"},
+                        {"type": "toolInvocation", "tools": [FIND_ASSETS]},
+                    ),
+                    tools=[FIND_ASSETS],
+                )
+            )
+        )
+
+        assert result.has_failures is False
+        assert "cursor" not in request_body(agent_chat.calls[0])
+        assert request_body(agent_chat.calls[1])["cursor"] == "c1"
+        faithfulness, selection, invocation = (request_body(call)["messages"][1]["content"] for call in judge.calls)
+        history = "Conversation so far:\nUser: Which pumps do we have?\nAssistant: P-101 and P-102.\n"
+        assert f"{history}Current question:\nWhich one is the oldest?" in faithfulness
+        assert "P-101 is the oldest pump" in faithfulness
+        assert "find_assets: Finds assets\n</available_tools>" in selection
+        assert "<output>\nfind_assets\n</output>" in selection
+        assert '<output>\nfind_assets(query="pump")\n</output>' in invocation
+        assert "1/1 cases met expectations" in output
+
+    @pytest.mark.parametrize(
+        "replies, message",
+        [
+            pytest.param(
+                [agent_reply("Hi!", cursor=None)],
+                "turn 1/3: Agent response has no cursor, so the conversation cannot be continued",
+                id="no cursor",
+            ),
+            pytest.param(
+                [agent_reply("Hi!"), httpx2.Response(400, json={"error": {"code": 400, "message": "Bad turn"}})],
+                "turn 2/3: Agent chat failed (400): Bad turn",
+                id="chat error",
+            ),
+        ],
+    )
+    def test_multi_turn_failure_stops_case(
+        self, run_eval, agent_chat: respx.Route, judge: respx.Route, replies: list[httpx2.Response], message: str
+    ) -> None:
+        agent_chat.side_effect = replies
+
+        result, output = run_eval(
+            suite(
+                case(
+                    "chat",
+                    turn("Hi"),
+                    turn("Which pumps do we have?"),
+                    turn("Which one is the oldest?", correctness("Names the oldest pump")),
+                )
+            )
+        )
+
+        assert result.has_failures is True
+        assert agent_chat.call_count == len(replies)
+        assert judge.call_count == 0
+        assert message in output
+
+    def test_skips_tool_scorer_without_tools(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        agent_chat.return_value = agent_reply("Hello!")
+        judge.return_value = judge_reply("correct", "Greets")
+
+        result, output = run_eval(
+            suite(case("greeting", turn("Hi", correctness("Greets the user"), {"type": "toolSelection"})))
+        )
+
+        assert result.has_failures is False
+        assert judge.call_count == 1
+        assert 'Skipping toolSelection scorer on case "greeting": no tools available.' in output

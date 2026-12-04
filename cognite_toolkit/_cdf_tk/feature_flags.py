@@ -50,10 +50,6 @@ class Flags(Enum):
         visible=True,
         description="Enables support for the resources create command under dev plugin",
     )
-    FUNCTION_REQUIREMENTS_VALIDATION = FlagMetadata(
-        visible=True,
-        description="Enables validation of function requirements.txt during build using pip dry-run",
-    )
     DATA_PRODUCTS = FlagMetadata(
         visible=True,
         description="Enables support for data product and rule set resources and workflow task lineage annotations",
@@ -101,7 +97,7 @@ class Flags(Enum):
     )
     CDF_GROUP_EMAILS = FlagMetadata(
         visible=True,
-        description="Enables support for CDF group resources with members set to 'emails' and memberEmails set to a list of email addresses.",
+        description="Enables support for CDF group members given as users by email or service accounts by external ID.",
     )
     NEAT = FlagMetadata(
         visible=True,
@@ -125,8 +121,16 @@ class Flags(Enum):
         "the 'include' field.",
     )
     CHECK = FlagMetadata(
-        visible=False,
+        visible=True,
         description="Enables the check command plugin for checking CDF resources and configurations",
+    )
+    BUILD_VALIDATE = FlagMetadata(
+        visible=True,
+        description="Enables setting validation level for build command",
+    )
+    AGENT_EVALS = FlagMetadata(
+        visible=False,
+        description="Enables 'cdf dev run agent-eval' for running eval suites (eval/eval.yaml) against Atlas AI agents",
     )
 
     def is_enabled(self) -> bool:

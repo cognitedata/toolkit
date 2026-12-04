@@ -6,6 +6,7 @@ from unittest import mock
 
 import pytest
 
+from cognite_toolkit._cdf_tk.client.http_client._credential_provider import NoCredentials
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 from cognite_toolkit._cdf_tk.commands.auth.data_classes import LOGIN_FLOWS
 from cognite_toolkit._cdf_tk.commands.auth.data_classes._constants import parse_login_flow
@@ -153,6 +154,32 @@ class TestEnvironmentVariables:
         assert env_vars.CDF_CLIENT_TIMEOUT == 10
         assert env_vars.CDF_CLIENT_MAX_WORKERS == 5000
 
+    @mock.patch.dict(
+        os.environ,
+        {
+            **PROJECT_AND_CLUSTER,
+            "COGNITE_SANDBOX": "1",
+            "LOGIN_FLOW": "client_credentials",
+            "IDP_CLIENT_ID": "my-identifier",
+            "IDP_CLIENT_SECRET": "my-secret",
+            "IDP_TENANT_ID": "my_tenant.onmicrosoft.com",
+        },
+    )
+    def test_sandbox_forces_no_auth(self) -> None:
+        env_vars = EnvironmentVariables.create_from_environment()
+
+        config = env_vars.get_config(is_strict_validation=True)
+
+        assert env_vars.LOGIN_FLOW == "no_auth"
+        assert isinstance(config.credentials, NoCredentials)
+        assert config.is_sandbox is True
+
+    @mock.patch.dict(os.environ, {"COGNITE_SANDBOX": "", "LOGIN_FLOW": "no_auth", **PROJECT_AND_CLUSTER})
+    def test_not_sandbox_by_default(self) -> None:
+        config = EnvironmentVariables.create_from_environment().get_config(is_strict_validation=True)
+
+        assert config.is_sandbox is False
+
     @pytest.mark.parametrize(
         "token_url, expected",
         [
@@ -244,6 +271,25 @@ CDF_CLIENT_MAX_WORKERS=5
 
         assert credentials.authorization_header() == ("Authorization", "Bearer session-access")
         assert credentials.authorization_header() == ("Authorization", "Bearer session-access")
+
+    def test_session_config_uses_session_idp_for_auth_urls(self, sample_keyring: Path, cli_home: Path) -> None:
+        now = datetime.now(UTC)
+        StoredSession(
+            version=COGNITE_CLI_SESSION_VERSION,
+            org="cog-staging-my-org",
+            access_token="session-access",
+            refresh_token="session-refresh",
+            access_token_expires_at=(now + timedelta(hours=1)).isoformat(),
+            refresh_token_expires_at=(now + timedelta(hours=2)).isoformat(),
+        ).save()
+        env_vars = EnvironmentVariables(**PROJECT_AND_CLUSTER, PROVIDER="cdf", LOGIN_FLOW="session")
+
+        config = env_vars.get_config(is_strict_validation=False)
+
+        assert (
+            config.create_auth_url("/orgs/cog-staging-my-org/applications")
+            == "https://auth-staging.gc-bru-001.cogheim.net/api/v1/orgs/cog-staging-my-org/applications"
+        )
 
     def test_get_credentials_session_refreshes_expiring_access_token(
         self, sample_keyring: Path, cli_home: Path, cogidp_http

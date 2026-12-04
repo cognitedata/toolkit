@@ -7,6 +7,7 @@ from cognite_toolkit._cdf_tk.client.http_client import HTTPClient
 from .api.agents import AgentsAPI
 from .api.alerts import AlertsAPI
 from .api.annotations import AnnotationsAPI
+from .api.applications import ApplicationsAPI
 from .api.apps import AppsAPI
 from .api.assets import AssetsAPI
 from .api.canvas import IndustrialCanvasAPI
@@ -19,6 +20,7 @@ from .api.datasets import DataSetsAPI
 from .api.documents import DocumentsAPI
 from .api.events import EventsAPI
 from .api.extraction_pipelines import ExtractionPipelinesAPI
+from .api.extractors import ExtractorsAPI
 from .api.filemetadata import FileMetadataAPI
 from .api.functions import FunctionsAPI
 from .api.graphql_data_models import GraphQLDataModelsAPI
@@ -32,6 +34,9 @@ from .api.limits import LimitsAPI
 from .api.lookup import LookUpGroup
 from .api.metering import MeteringAPI
 from .api.migration import MigrationAPI
+from .api.openai import OpenAIAPI
+from .api.organization_users import OrganizationUsersAPI
+from .api.organizations import OrganizationsAPI
 from .api.postgres_gateway import PostgresGatewayAPI
 from .api.principals import PrincipalsAPI
 from .api.project import ProjectAPI
@@ -85,6 +90,7 @@ class ToolkitClient:
         self.datapoint_subscriptions = DatapointSubscriptionsAPI(http_client)
         self.events = EventsAPI(http_client)
         self.extraction_pipelines = ExtractionPipelinesAPI(http_client)
+        self.extractors = ExtractorsAPI(http_client)
         self.functions = FunctionsAPI(http_client)
         self.groups = GroupsAPI(http_client)
         self.hosted_extractors = HostedExtractorsAPI(http_client)
@@ -120,7 +126,10 @@ class ToolkitClient:
         self.migration = MigrationAPI(self.instances, http_client)
         self.charts = ChartsAPI(http_client)
         self.project = ProjectAPI(http_client)
+        self.organization_users = OrganizationUsersAPI(http_client=http_client, project_api=self.project)
+        self.applications = ApplicationsAPI(http_client=http_client, project_api=self.project)
         self.principals = PrincipalsAPI(http_client=http_client, project_api=self.project)
+        self.organizations = OrganizationsAPI(http_client=http_client, project_api=self.project)
         self.sessions = SessionAPI(http_client)
         self.user_profiles = UserProfilesAPI(http_client)
         self.infield = InfieldAPI(http_client)
@@ -132,4 +141,5 @@ class ToolkitClient:
         self.integrations = IntegrationsAPI(http_client)
         self.limits = LimitsAPI(http_client)
         self.metering = MeteringAPI(http_client)
+        self.openai = OpenAIAPI(http_client)
         self.postgres_gateway = PostgresGatewayAPI(http_client)

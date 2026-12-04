@@ -1,4 +1,4 @@
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -24,10 +24,12 @@ from cognite_toolkit._cdf_tk.client.api.transformation_notifications import Tran
 from cognite_toolkit._cdf_tk.client.api.transformation_schedules import TransformationSchedulesAPI
 from cognite_toolkit._cdf_tk.client.api.transformation_schema import TransformationSchemaAPI
 from cognite_toolkit._cdf_tk.client.api.views import ViewsAPI
+from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI
 
 from . import ToolkitClientConfig
 from .api.agents import AgentsAPI
 from .api.app_versions import AppVersionsAPI
+from .api.applications import ApplicationsAPI
 from .api.apps import AppsAPI
 from .api.assets import AssetsAPI
 from .api.chart_scheduled_calculations import ChartScheduledCalculationsAPI
@@ -44,7 +46,10 @@ from .api.events import EventsAPI
 from .api.extraction_pipeline_config import ExtractionPipelineConfigsAPI
 from .api.extraction_pipeline_runs import ExtractionPipelineRunsAPI
 from .api.extraction_pipelines import ExtractionPipelinesAPI
+from .api.extractors import ExtractorReleasesAPI, ExtractorsAPI, ExtractorSolutionsAPI, ExtractorSourceSystemsAPI
 from .api.filemetadata import FileMetadataAPI
+from .api.function_app_calls import FunctionAppCallsAPI
+from .api.function_apps import FunctionAppsAPI
 from .api.function_calls import FunctionCallsAPI
 from .api.function_schedules import FunctionSchedulesAPI
 from .api.functions import FunctionsAPI
@@ -87,6 +92,14 @@ from .api.migration import (
     MigrationAPI,
     MigrationLookupAPI,
     ResourceViewMappingsAPI,
+)
+from .api.openai import OpenAIAPI
+from .api.organization_users import OrganizationUsersAPI
+from .api.organizations import (
+    OrganizationAdminAPI,
+    OrganizationAdminProjectsAPI,
+    OrganizationProjectsAPI,
+    OrganizationsAPI,
 )
 from .api.postgres_gateway import PostgresGatewayAPI
 from .api.postgres_gateway_tables import PostgresGatewayTablesAPI
@@ -152,9 +165,12 @@ class ToolkitClientMock(ToolkitClient):
     charts: MagicMock
     infield: MagicMock
     project: MagicMock
+    organization_users: MagicMock
     lookup: MagicMock
     migration: MagicMock
     principals: MagicMock
+    organizations: MagicMock
+    applications: MagicMock
     sessions: MagicMock
     agents: MagicMock
     skills: MagicMock
@@ -183,6 +199,7 @@ class ToolkitClientMock(ToolkitClient):
     datasets: MagicMock
     documents: MagicMock
     extraction_pipelines: MagicMock
+    extractors: MagicMock
     hosted_extractors: MagicMock
     labels: MagicMock
     raw: MagicMock
@@ -201,6 +218,7 @@ class ToolkitClientMock(ToolkitClient):
     sap_writeback: MagicMock
     integrations: MagicMock
     metering: MagicMock
+    openai: MagicMock
     user_profiles: MagicMock
     postgres_gateway: MagicMock
     units: MagicMock
@@ -230,6 +248,7 @@ class ToolkitClientMock(ToolkitClient):
         self.config.api_subversion = None
         self.config.debug = False
         self.config.is_strict_validation = True
+        self.config.is_sandbox = False
         self.config.headers = None
         _credentials = MagicMock()
         _credentials.authorization_header.return_value = ("Authorization", "Bearer mock-token")
@@ -250,6 +269,7 @@ class ToolkitClientMock(ToolkitClient):
         self.infield.cdm_config = MagicMock(spec_set=InFieldCDMConfigAPI)
 
         self.project = MagicMock(spec_set=ProjectAPI)
+        self.organization_users = MagicMock(spec_set=OrganizationUsersAPI)
 
         self.lookup = MagicMock(spec=LookUpGroup)
         self.lookup.data_sets = MagicMock(spec_set=DataSetLookUpAPI)
@@ -273,6 +293,11 @@ class ToolkitClientMock(ToolkitClient):
         self.migration.instance_space_relocation_source = MagicMock(spec_set=InstanceSpaceRelocationSourceAPI)
         self.migration.instance_space_relocation_source.retrieve.return_value = []
         self.principals = MagicMock(spec_set=PrincipalsAPI)
+        self.organizations = MagicMock(spec=OrganizationsAPI)
+        self.organizations.projects = MagicMock(spec_set=OrganizationProjectsAPI)
+        self.organizations.admin = MagicMock(spec=OrganizationAdminAPI)
+        self.organizations.admin.projects = MagicMock(spec_set=OrganizationAdminProjectsAPI)
+        self.applications = MagicMock(spec_set=ApplicationsAPI)
         self.sessions = MagicMock(spec_set=SessionAPI)
 
         def create_single(item: Any) -> Any:
@@ -312,6 +337,8 @@ class ToolkitClientMock(ToolkitClient):
         self.functions = MagicMock(spec=FunctionsAPI)
         self.functions.calls = MagicMock(spec_set=FunctionCallsAPI)
         self.functions.schedules = MagicMock(spec_set=FunctionSchedulesAPI)
+        self.functions.apps = MagicMock(spec=FunctionAppsAPI)
+        self.functions.apps.calls = MagicMock(spec_set=FunctionAppCallsAPI)
         self.groups = MagicMock(spec_set=GroupsAPI)
         self.search_configurations = MagicMock(spec_set=SearchConfigurationsAPI)
         self.signal_sinks = MagicMock(spec_set=SignalSinksAPI)
@@ -330,6 +357,10 @@ class ToolkitClientMock(ToolkitClient):
         self.extraction_pipelines = MagicMock(spec=ExtractionPipelinesAPI)
         self.extraction_pipelines.configs = MagicMock(spec_set=ExtractionPipelineConfigsAPI)
         self.extraction_pipelines.runs = MagicMock(spec_set=ExtractionPipelineRunsAPI)
+        self.extractors = MagicMock(spec=ExtractorsAPI)
+        self.extractors.releases = MagicMock(spec_set=ExtractorReleasesAPI)
+        self.extractors.solutions = MagicMock(spec_set=ExtractorSolutionsAPI)
+        self.extractors.source_systems = MagicMock(spec_set=ExtractorSourceSystemsAPI)
         self.hosted_extractors = MagicMock(spec=HostedExtractorsAPI)
         self.hosted_extractors.sources = MagicMock(spec_set=HostedExtractorSourcesAPI)
         self.hosted_extractors.jobs = MagicMock(spec_set=HostedExtractorJobsAPI)
@@ -380,12 +411,34 @@ class ToolkitClientMock(ToolkitClient):
         self.integrations.configuration = MagicMock(spec_set=IntegrationConfigurationAPI)
         self.integrations.errors = MagicMock(spec_set=IntegrationErrorsAPI)
         self.metering = MagicMock(spec_set=MeteringAPI)
+        self.openai = MagicMock(spec_set=OpenAIAPI)
         self.user_profiles = MagicMock(spec_set=UserProfilesAPI)
 
         self.postgres_gateway = MagicMock(spec=PostgresGatewayAPI)
         self.postgres_gateway.users = MagicMock(spec_set=PostgresGatewayUsersAPI)
         self.postgres_gateway.tables = MagicMock(spec_set=PostgresGatewayTablesAPI)
         self.units = MagicMock(spec_set=UnitsAPI)
+
+        self._mock_endpoint_urls()
+
+    def _mock_endpoint_urls(self) -> None:
+        """Deploy warnings use the endpoint URL of an API as their source, which must be a valid URL."""
+        parents: list[Any] = [self]
+        while parents:
+            parent = parents.pop()
+            for name, api in vars(parent).items():
+                if name.startswith("_") or not isinstance(api, MagicMock):
+                    continue
+                if isinstance(api, CDFResourceAPI):
+                    api.endpoint_url.side_effect = self._create_endpoint_url(api.__class__.__name__)
+                parents.append(api)
+
+    def _create_endpoint_url(self, api_name: str) -> Callable[[str], str]:
+        # The config is looked up on each call, as tests replace it after the mock is created.
+        def endpoint_url(method: str) -> str:
+            return f"{self.config.base_url}/api/v1/projects/{self.config.project}/{api_name}/{method}"
+
+        return endpoint_url
 
 
 @contextmanager

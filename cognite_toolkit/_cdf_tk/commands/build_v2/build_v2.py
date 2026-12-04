@@ -232,7 +232,7 @@ class BuildV2Command(ToolkitCommand):
 
         insight_path = build_folder.build_dir / f"insights.{parameters.insight_format}"
         if display:
-            self._display_insights(report_insights, insight_path, console, verbose)
+            self.display_insights(report_insights, insight_path, console, verbose)
             self._display_build_summary(build_folder, validation_results, report_insights, console, verbose)
 
         self._track_build_results(build_folder, found_insights, client)
@@ -1126,6 +1126,11 @@ class BuildV2Command(ToolkitCommand):
             built_resources = self._export_resources(
                 module.files, resource_counter, build_dir, source.variables, source.as_id()
             )
+            extra_file_paths = {
+                read_extra.source_path.resolve()
+                for resource in built_resources
+                for read_extra in resource.read_extra_files
+            }
 
             built_modules.append(
                 BuiltModule(
@@ -1148,7 +1153,11 @@ class BuildV2Command(ToolkitCommand):
                         and not file.unresolved_variables
                     },
                     failed_files=[file for file in module.files if isinstance(file, FailedReadYAMLFile)],
-                    ignored_files=module.ignored_files,
+                    ignored_files=[
+                        ignored_file
+                        for ignored_file in module.ignored_files
+                        if ignored_file.filepath.resolve() not in extra_file_paths
+                    ],
                     unresolved_variables_by_source={
                         file.source_path: file.unresolved_variables
                         for file in module.files
@@ -1604,10 +1613,17 @@ class BuildV2Command(ToolkitCommand):
         safe_write(destination_path, yaml_safe_dump(to_write), encoding=BUILD_FOLDER_ENCODING)
 
     @classmethod
-    def _display_insights(cls, insights: InsightList, insight_path: Path, console: Console, verbose: bool) -> None:
+    def display_insights(
+        cls,
+        insights: InsightList,
+        insight_path: Path,
+        console: Console,
+        verbose: bool,
+        title: str = "Build Insights",
+    ) -> None:
         if not insights:
             return
-        cls._display_grouped_insights(insights, insight_path, console, verbose)
+        cls._display_grouped_insights(insights, insight_path, console, verbose, title)
 
     _MAX_TERMINAL_MESSAGE_LENGTH: ClassVar[int] = 500
 
@@ -1648,7 +1664,7 @@ class BuildV2Command(ToolkitCommand):
 
     @classmethod
     def _display_grouped_insights(
-        cls, insights: InsightList, insight_path: Path, console: Console, verbose: bool
+        cls, insights: InsightList, insight_path: Path, console: Console, verbose: bool, title: str
     ) -> None:
         severity_style = {
             "Error": (AuraColor.RED.rich, "✗"),
@@ -1692,7 +1708,7 @@ class BuildV2Command(ToolkitCommand):
         console.print(
             ToolkitPanel(
                 Group(*insight_sections),
-                title="Build Insights",
+                title=title,
                 border_style=border_style,
             )
         )
