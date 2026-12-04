@@ -21,9 +21,10 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
     AgentChatUserSessionRequest,
 )
 
+from ._agent_file import AGENT_FILE_GLOB
 from ._errors import AgentEvalError
 from ._judge import CdfJudge
-from ._models import CaseRun, ScoreResult, ToolCall, TurnRun
+from ._models import CaseRun, EvalTool, ScoreResult, ToolCall, TurnRun
 from ._scorers import ScoringContext
 from ._service import EvalService
 from ._suite import EvalCase
@@ -153,11 +154,22 @@ class EvalRunner:
         judge: CdfJudge,
         warn: WarnFn | None = None,
         fail_on_tool_confirmation: bool = False,
+        agent_tools: Sequence[EvalTool] | None = None,
     ) -> None:
+        """
+        Args:
+            service: The CDF calls of the eval.
+            judge: Scores the agent's answers.
+            warn: Prints a warning and an optional hint.
+            fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
+            agent_tools: The tools of the local agent definition, for tool scorers when the suite declares none.
+                None when the agent was given with --external-id or --system-agent, so no agent file is read.
+        """
         self._service = service
         self._judge = judge
         self._warn = warn
         self._fail_on_tool_confirmation = fail_on_tool_confirmation
+        self._agent_tools = agent_tools
 
     def run_case(self, case: EvalCase) -> CaseResult:
         """Chat through the case's turns, then score them. Failures are recorded on the result, not raised."""
@@ -240,7 +252,8 @@ class EvalRunner:
     def _score_case(self, case: EvalCase, run: CaseRun) -> list[ScoreResult]:
         results: list[ScoreResult] = []
         for turn_index, (turn, turn_run) in enumerate(zip(case.turns, run.turns, strict=True)):
-            context = ScoringContext(case.id, turn_index, turn_run, run.turns[:turn_index], case.tools)
+            tools = case.tools or self._agent_tools
+            context = ScoringContext(case.id, turn_index, turn_run, run.turns[:turn_index], tools)
             for scorer in turn.scorers or []:
                 result = self._judge.evaluate(scorer, context)
                 if result is not None:
@@ -248,9 +261,17 @@ class EvalRunner:
                 elif self._warn is not None:
                     self._warn(
                         f'Warning: Skipping {scorer.type} scorer on case "{case.id}": no tools available.',
-                        "Add a tools field to the scorer, case, or eval.yaml root.",
+                        self._no_tools_hint(),
                     )
         return results
+
+    def _no_tools_hint(self) -> str:
+        if self._agent_tools is None:
+            return (
+                f"Add a tools field to the scorer, case, or eval.yaml root ({AGENT_FILE_GLOB} is not used with "
+                "--external-id/--system-agent)."
+            )
+        return f"Add a tools field to the scorer, case, or eval.yaml root, or declare tools in {AGENT_FILE_GLOB}."
 
     @staticmethod
     def _as_reply(response: AgentChatResponse) -> AgentReply:

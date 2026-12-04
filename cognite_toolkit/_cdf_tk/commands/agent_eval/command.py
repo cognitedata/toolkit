@@ -11,8 +11,9 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 
+from ._agent_file import AGENT_FILE_GLOB, LocalAgent, read_local_agent, resolve_agent_file
 from ._errors import AgentEvalError
-from ._judge import DEFAULT_JUDGE_MODEL, CdfJudge
+from ._judge import CdfJudge, resolve_judge_model_id
 from ._runner import (
     CaseResult,
     EvalRunner,
@@ -21,7 +22,10 @@ from ._runner import (
     count_verdict_passes,
 )
 from ._service import EvalService
-from ._suite import load_eval_cases
+from ._suite import check_tool_scorers_have_tools, load_eval_cases
+
+# The Atlas AI system agent, evaluated with --system-agent.
+SYSTEM_AGENT_EXTERNAL_ID = "cdf_atlas_ai"
 
 
 def _indent(text: str, level: int = 1) -> str:
@@ -40,27 +44,36 @@ class AgentEvalCommand(ToolkitCommand):
     def eval(
         self,
         client: ToolkitClient,
-        external_id: str | None,
+        external_id: str | None = None,
         directory: Path | None = None,
+        system_agent: bool = False,
         fail_on_tool_confirmation: bool = False,
     ) -> AgentEvalResult:
         """Run the eval cases of an agent project directory.
 
+        The agent is the one given with `--external-id` or `--system-agent`, else the one in the directory's
+        `<name>.agent.yaml`. If there is neither, the user selects one of the agents in the project.
+
         Args:
             client: Toolkit client used to call CDF.
-            external_id: External ID of the deployed agent to evaluate. If None, the user selects one.
-            directory: Directory with `eval/eval.yaml`. Defaults to the current working directory.
+            external_id: External ID of the deployed agent to evaluate.
+            directory: Directory with `eval/eval.yaml`, and optionally `<name>.agent.yaml`. Defaults to the current
+                working directory.
+            system_agent: Evaluate the Atlas AI system agent.
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
 
         Returns:
             The eval summary. `has_failures` is True if any case did not meet expectations.
         """
         out = client.console
-        if external_id is not None and not external_id.strip():
-            raise AgentEvalError("--external-id cannot be empty.", hint="Provide a valid agent external ID.")
         directory = (directory or Path.cwd()).resolve()
+        if external_id is not None and system_agent:
+            raise AgentEvalError("--external-id and --system-agent cannot be used together.")
+        agent_external_id, local_agent = self._resolve_agent_identity(directory, external_id, system_agent)
+        agent_tools = local_agent.eval_tools() if local_agent is not None else None
         cases = load_eval_cases(directory)
-        agent_external_id = external_id.strip() if external_id is not None else self._select_agent(client)
+        check_tool_scorers_have_tools(cases, agent_tools)
+        agent_external_id = agent_external_id or self._select_agent(client)
 
         def warn(message: str, hint: str | None) -> None:
             out.print(f"[yellow]{escape(message)}[/]")
@@ -68,12 +81,13 @@ class AgentEvalCommand(ToolkitCommand):
                 out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
 
         service = EvalService(client, agent_external_id)
-        judge_model_id = DEFAULT_JUDGE_MODEL
+        judge_model_id = resolve_judge_model_id(local_agent.request.model if local_agent else None)
         runner = EvalRunner(
             service,
             CdfJudge(judge_model_id, service),
             warn=warn,
             fail_on_tool_confirmation=fail_on_tool_confirmation,
+            agent_tools=agent_tools,
         )
 
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
@@ -93,6 +107,29 @@ class AgentEvalCommand(ToolkitCommand):
         met = f"{count_verdict_passes(summary.results)}/{len(summary.results)} cases met expectations"
         out.print(f"\n[bold {'red' if has_failures else 'green'}]{met}[/]")
         return AgentEvalResult(summary=summary, has_failures=has_failures)
+
+    @staticmethod
+    def _resolve_agent_identity(
+        directory: Path, external_id: str | None, system_agent: bool
+    ) -> tuple[str | None, LocalAgent | None]:
+        """The agent to evaluate, and its local definition if it is read from the directory.
+
+        The external ID is None if there is no flag and no agent file, so the user has to select an agent.
+        """
+        if external_id is not None:
+            if not external_id.strip():
+                raise AgentEvalError(
+                    "--external-id cannot be empty.",
+                    hint=f"Provide a valid agent external ID, or omit the flag to read from {AGENT_FILE_GLOB}.",
+                )
+            return external_id.strip(), None
+        if system_agent:
+            return SYSTEM_AGENT_EXTERNAL_ID, None
+        agent_file = resolve_agent_file(directory)
+        if agent_file is None:
+            return None, None
+        local_agent = read_local_agent(agent_file)
+        return local_agent.external_id, local_agent
 
     @staticmethod
     def _select_agent(client: ToolkitClient) -> str:

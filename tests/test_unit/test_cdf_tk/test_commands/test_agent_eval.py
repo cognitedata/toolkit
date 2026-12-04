@@ -17,8 +17,9 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
 from cognite_toolkit._cdf_tk.client.testing import ToolkitClientMock
 from cognite_toolkit._cdf_tk.commands.agent_eval import AgentEvalCommand, AgentEvalError
 from cognite_toolkit._cdf_tk.commands.agent_eval._judge import DEFAULT_JUDGE_MODEL
+from cognite_toolkit._cdf_tk.commands.agent_eval._models import EvalTool
 from cognite_toolkit._cdf_tk.commands.agent_eval._runner import EvalRunner
-from cognite_toolkit._cdf_tk.commands.agent_eval._suite import load_eval_cases
+from cognite_toolkit._cdf_tk.commands.agent_eval._suite import check_tool_scorers_have_tools, load_eval_cases
 from cognite_toolkit._cdf_tk.commands.agent_eval.command import AgentEvalResult
 from cognite_toolkit._cdf_tk.utils.file import yaml_safe_dump
 from tests.test_unit.utils import MockQuestionary
@@ -52,6 +53,14 @@ FIND_ASSETS = tool("find_assets", "Finds assets")
 def write_suite(root: Path, content: dict) -> None:
     (root / "eval").mkdir(parents=True, exist_ok=True)
     (root / "eval" / "eval.yaml").write_text(yaml_safe_dump(content), encoding="utf-8")
+
+
+LOCAL_AGENT = {
+    "externalId": "local_agent",
+    "name": "Local agent",
+    "model": "azure/gpt-4.1",
+    "tools": [{"type": "askDocument", "name": "ask_document", "description": "Answers questions about documents"}],
+}
 
 
 # Responses from the agent chat and the judge (chat completions) endpoints.
@@ -141,11 +150,6 @@ class TestLoadEvalCases:
                 'Case "a" (eval/eval.yaml) has no scored turns',
                 id="no scored turns",
             ),
-            pytest.param(
-                suite(case("a", turn("Hi", {"type": "toolSelection"}))),
-                'Case "a" (eval/eval.yaml) has only tool scorers and no tools',
-                id="only tool scorers without tools",
-            ),
         ],
     )
     def test_invalid_suites(self, tmp_path: Path, content: dict, message: str) -> None:
@@ -171,6 +175,15 @@ class TestLoadEvalCases:
 
         assert [[tool.name for tool in case.tools or []] for case in cases] == [["root_tool"], ["case_tool"]]
 
+    def test_only_tool_scorers_need_tools(self, tmp_path: Path) -> None:
+        write_suite(tmp_path, suite(case("a", turn("Hi", {"type": "toolSelection"}))))
+        cases = load_eval_cases(tmp_path)
+
+        with pytest.raises(AgentEvalError, match=r'Case "a" \(eval/eval.yaml\) has only tool scorers and no tools'):
+            check_tool_scorers_have_tools(cases, agent_tools=None)
+        # The agent definition's tools count.
+        check_tool_scorers_have_tools(cases, agent_tools=[EvalTool(name="t", description="A tool")])
+
 
 @pytest.mark.usefixtures("disable_gzip")
 class TestAgentEvalCommand:
@@ -182,9 +195,8 @@ class TestAgentEvalCommand:
             write_suite(tmp_path, content)
             stdout = StringIO()
             client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
-            result = AgentEvalCommand(skip_tracking=True).eval(
-                client, external_id="my_agent", directory=tmp_path, **options
-            )
+            options.setdefault("external_id", "my_agent")
+            result = AgentEvalCommand(skip_tracking=True).eval(client, directory=tmp_path, **options)
             return result, stdout.getvalue()
 
         return run
@@ -421,3 +433,70 @@ class TestAgentEvalCommand:
 
         assert isinstance(reply.pending_action, AgentChatToolConfirmationRequest)
         assert [call.name for call in reply.tool_calls] == ["run_code"]
+
+
+@pytest.mark.usefixtures("disable_gzip")
+class TestAgentIdentity:
+    @pytest.fixture
+    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig):
+        """Writes the agent file and the suite, runs the command, and returns the result and the printed output."""
+
+        def run(agent: dict | None, content: dict, **options: Any) -> tuple[AgentEvalResult, str]:
+            if agent is not None:
+                (tmp_path / "local.Agent.yaml").write_text(yaml_safe_dump(agent), encoding="utf-8")
+            write_suite(tmp_path, content)
+            stdout = StringIO()
+            client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+            result = AgentEvalCommand(skip_tracking=True).eval(client, directory=tmp_path, **options)
+            return result, stdout.getvalue()
+
+        return run
+
+    @pytest.fixture
+    def agent_chat(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat")).mock(
+            return_value=agent_reply("Hello!", tool_calls={"ask_document": {"question": "Hi"}})
+        )
+
+    @pytest.fixture
+    def judge(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions")).mock(
+            return_value=judge_reply("correct", "Fine")
+        )
+
+    def test_evaluates_local_agent(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        result, output = run_eval(LOCAL_AGENT, suite(case("asks", turn("Hi", {"type": "toolSelection"}))))
+
+        assert result.has_failures is False, output
+        assert request_body(agent_chat.calls[0])["agentExternalId"] == "local_agent"
+        judge_request = request_body(judge.calls[0])
+        # The judge uses the agent's model, and scores against the agent's tools.
+        assert judge_request["model"] == "azure/gpt-4.1"
+        assert "ask_document: Answers questions about documents" in judge_request["messages"][1]["content"]
+
+    def test_flags_override_local_agent(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        _, output = run_eval(
+            LOCAL_AGENT,
+            suite(case("greets", turn("Hi", correctness("Greets"), {"type": "toolSelection"}))),
+            system_agent=True,
+        )
+
+        assert request_body(agent_chat.calls[0])["agentExternalId"] == "cdf_atlas_ai"
+        # Without the agent file, its model and tools are not used.
+        assert request_body(judge.calls[0])["model"] == DEFAULT_JUDGE_MODEL
+        assert "is not used with --external-id/--system-agent" in output
+
+    @pytest.mark.parametrize(
+        "agent, options, message",
+        [
+            pytest.param(None, {"external_id": "a", "system_agent": True}, "cannot be used together", id="both ids"),
+            pytest.param(
+                {**LOCAL_AGENT, "instructions": "{{ instructions }}"}, {}, "contains Toolkit variables", id="variables"
+            ),
+        ],
+    )
+    def test_invalid_identity(self, run_eval, agent: dict | None, options: dict, message: str) -> None:
+        with pytest.raises(AgentEvalError) as exc_info:
+            run_eval(agent, suite(case("greets", turn("Hi", correctness("Greets")))), **options)
+
+        assert message in exc_info.value.message

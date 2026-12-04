@@ -57,18 +57,23 @@ class RunApp(typer.Typer):
             str | None,
             typer.Option(
                 "--external-id",
-                help="External ID of the deployed agent to evaluate. If not given, you select one from the project.",
+                help="External ID of the deployed agent to evaluate, instead of the agent in <name>.agent.yaml.",
             ),
         ] = None,
         directory: Annotated[
             Path | None,
             typer.Argument(
-                help="Agent directory, with eval/eval.yaml. Defaults to the current directory.",
+                help="Agent directory, with eval/eval.yaml and optionally <name>.agent.yaml. Defaults to the current "
+                "directory.",
                 exists=True,
                 file_okay=False,
                 dir_okay=True,
             ),
         ] = None,
+        system_agent: Annotated[
+            bool,
+            typer.Option("--system-agent", help="Evaluate the Atlas AI system agent."),
+        ] = False,
         fail_on_tool_confirmation: Annotated[
             bool,
             typer.Option(
@@ -80,17 +85,19 @@ class RunApp(typer.Typer):
         """Run eval cases for an Atlas AI agent
 
         Runs the cases in eval/eval.yaml against a deployed Atlas AI agent and scores the answers with an LLM
-        judge. The suite format and the scoring are the same as `cognite agents eval` in @cognite/cli. The
-        command approves the tool calls the agent asks to confirm, and creates a session when the agent asks
-        for one. It exits with code 1 if any case does not meet expectations.
+        judge. The suite format and the scoring are the same as `cognite agents eval` in @cognite/cli. The agent
+        is the one given with --external-id or --system-agent, else the one in <name>.agent.yaml in the
+        directory. If there is neither, you select one of the agents in the project. The command approves the
+        tool calls the agent asks to confirm, and creates a session when the agent asks for one. It exits with
+        code 1 if any case does not meet expectations.
 
         \b
         Examples:
-          Run the eval suite in the current directory against a deployed agent:
-          cdf dev run agent-eval --external-id my_agent
-
-          Select the agent from a list of the agents in the project:
+          Run the eval suite against the agent defined in the current directory:
           cdf dev run agent-eval
+
+          Run the eval suite against a deployed agent:
+          cdf dev run agent-eval --external-id my_agent
         """
         client = EnvironmentVariables.create_from_environment().get_client()
         cmd = AgentEvalCommand()
@@ -99,6 +106,7 @@ class RunApp(typer.Typer):
                 client,
                 external_id=external_id,
                 directory=directory,
+                system_agent=system_agent,
                 fail_on_tool_confirmation=fail_on_tool_confirmation,
             )
         )

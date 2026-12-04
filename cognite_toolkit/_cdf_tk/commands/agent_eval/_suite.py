@@ -5,6 +5,7 @@ tool. Supported so far: one suite file with multi-turn cases, the four scorers, 
 a case, or a scorer.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -77,15 +78,23 @@ def load_eval_cases(directory: Path) -> list[EvalCase]:
     if not cases:
         raise AgentEvalError("No eval cases found.", hint=f"Add a cases list to {source}.")
     for case in cases:
-        scorers = [scorer for turn in case.turns for scorer in turn.scorers or []]
-        if not scorers:
+        if not any(turn.scorers for turn in case.turns):
             raise AgentEvalError(
                 f'Case "{case.id}" ({case.source}) has no scored turns',
                 hint="Add scorers to at least one turn in each case.",
             )
+    return cases
+
+
+def check_tool_scorers_have_tools(cases: Sequence[EvalCase], agent_tools: Sequence[EvalTool] | None) -> None:
+    """Reject cases that only have tool scorers when no tools are declared anywhere, as none of them could run."""
+    if agent_tools:
+        return
+    for case in cases:
+        scorers = [scorer for turn in case.turns for scorer in turn.scorers or []]
         if not case.tools and all(isinstance(scorer, ToolScorer) and not scorer.tools for scorer in scorers):
             raise AgentEvalError(
                 f'Case "{case.id}" ({case.source}) has only tool scorers and no tools',
-                hint="Add a tools field to the scorer, case, or eval.yaml root, or add another scorer.",
+                hint="Add a tools field to the scorer, case, or eval.yaml root, add tools to the agent "
+                "definition, or add another scorer.",
             )
-    return cases
