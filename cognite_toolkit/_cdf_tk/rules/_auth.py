@@ -61,12 +61,14 @@ _UNVERIFIED_CREDENTIALS = WarningRule(
     resource_types=_CREDENTIALS_RESOURCE_TYPES,
     context="Build with CDF",
     reported_when="The credentials use environment variables that aren't set, so the Cognite Toolkit can't verify them.",
+    alpha=True,
 )
 _INVALID_CREDENTIALS = ErrorRule(
     code="INVALID-CREDENTIALS",
     resource_types=_CREDENTIALS_RESOURCE_TYPES,
     context="Build with CDF",
     reported_when="The credentials fail to authenticate with the identity provider or CDF.",
+    alpha=True,
 )
 
 
