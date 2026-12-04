@@ -30,7 +30,6 @@ _KNOWN_DIRECT_INSIGHTS: dict[str, int] = {
     "yaml_classes/containers.py": 4,
     "yaml_classes/groups.py": 2,
     "yaml_classes/sequence.py": 1,
-    "yaml_classes/streams.py": 1,
     "yaml_classes/views.py": 2,
 }
 
