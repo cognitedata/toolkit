@@ -26,12 +26,10 @@ _KNOWN_DIRECT_INSIGHTS: dict[str, int] = {
     "rules/_functions.py": 6,
     "rules/_groups.py": 2,
     "rules/_infield.py": 3,
-    "rules/_streams.py": 1,
     "rules/_unused.py": 1,
     "yaml_classes/containers.py": 4,
     "yaml_classes/groups.py": 2,
     "yaml_classes/sequence.py": 1,
-    "yaml_classes/streams.py": 1,
     "yaml_classes/views.py": 2,
 }
 
