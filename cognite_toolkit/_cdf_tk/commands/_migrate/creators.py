@@ -566,6 +566,7 @@ class InfieldCDMConfigCreator(MigrationCreator):
                 feature_toggles["observations"] = config.feature_toggles.observations.is_enabled
         else:
             # featureToggles was not set in the old location; default all toggles to True
+            #   and look up any legacy feature toggles in the InFieldLocationConfig nodes.
             feature_toggles = {
                 "threeD": True,
                 "trends": True,
@@ -578,6 +579,7 @@ class InfieldCDMConfigCreator(MigrationCreator):
                 "observations": True,
                 "copilot": True,
             }
+
         for key, value in (legacy_feature_toggles or {}).items():
             if isinstance(value, dict) and "isEnabled" in value:
                 value = value["isEnabled"]
