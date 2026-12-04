@@ -15,8 +15,6 @@ _KNOWN_DIRECT_INSIGHTS: dict[str, int] = {
     "commands/build_v2/_module_parser.py": 2,
     "commands/build_v2/build_v2.py": 2,
     "commands/build_v2/data_classes/_build.py": 4,
-    "resource_ios/_base_ios.py": 1,
-    "resource_ios/_data_organization.py": 1,
     "resource_ios/_neat/_reader.py": 2,
     "rules/_agents.py": 4,
     "rules/_classic.py": 1,

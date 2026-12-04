@@ -20,16 +20,49 @@ from cognite_toolkit._cdf_tk.client._resource_base import (
 from cognite_toolkit._cdf_tk.client.resource_classes.group import ScopeDefinition
 from cognite_toolkit._cdf_tk.client.resource_classes.group.acls import AclType
 from cognite_toolkit._cdf_tk.constants import BUILD_FOLDER_ENCODING, HINT_LEAD_TEXT, YAML_SUFFIX
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, InsightCode, WarningRule
 from cognite_toolkit._cdf_tk.tk_warnings import EnvironmentVariableMissingWarning
 from cognite_toolkit._cdf_tk.utils import load_yaml_inject_variables, safe_read
 from cognite_toolkit._cdf_tk.yaml_classes.base import ToolkitResource
 
 if TYPE_CHECKING:
     from cognite_toolkit._cdf_tk.commands.build_v2.data_classes import BuildVariable
-    from cognite_toolkit._cdf_tk.data_classes._insights import BuildError, BuildWarning, DeployWarning, InsightCode
+    from cognite_toolkit._cdf_tk.data_classes._insights import BuildError, BuildWarning, DeployWarning
 
 T_YamlResource = TypeVar("T_YamlResource")
 WarningHandler: TypeAlias = Callable[["DeployWarning"], None]
+
+
+INVALID_REFERENCED_FILE_CONTENT = ErrorRule(
+    code="INVALID-FILE-CONTENT",
+    resource_types=("Agent", "App", "Skill", "Streamlit app"),
+    context="Build",
+    reported_when="A referenced file is invalid, for example, an agent tools file, an app `manifest.json`, or a skill Markdown file.",
+)
+MISSING_REFERENCED_DEFINITION_FILE = ErrorRule(
+    code="MISSING-REFERENCED-FILE",
+    resource_types=("Rule set", "Skill"),
+    context="Build",
+    reported_when="Neither the inline field nor the expected `.ttl` or `.md` file exists.",
+)
+UNPARSABLE_VALUE = ErrorRule(
+    code="INVALID-VALUE",
+    resource_types=("Catalog data set", "Data model spreadsheet"),
+    context="Build",
+    reported_when="The Cognite Toolkit can't convert or parse a value.",
+)
+REJECTED_VALUE = WarningRule(
+    code="INVALID-VALUE",
+    resource_types=("Function", "InField location config", "Sequence", "View"),
+    context="Deploy",
+    reported_when="CDF rejects or adjusts a value during deployment, for example, while Cognite Functions is being activated.",
+)
+_UNRESOLVED_ENVIRONMENT_VARIABLE = WarningRule(
+    code="UNRESOLVED-VARIABLE",
+    resource_types=("All",),
+    context="Deploy",
+    reported_when="A resource file references an environment variable that isn't set.",
+)
 
 
 class ReadExtra(BaseModel):
@@ -37,11 +70,7 @@ class ReadExtra(BaseModel):
 
 
 class FailedReadExtra(ReadExtra):
-    code: Literal[
-        "MISSING-REFERENCED-FILE",
-        "MISSING-REFERENCED-DIRECTORY",
-        "INVALID-FILE-CONTENT",
-    ]
+    code: InsightCode
     error: str
 
 
@@ -278,7 +307,7 @@ class ResourceIO(
 
     def _warn(
         self,
-        code: "InsightCode",
+        rule: WarningRule,
         message: str,
         *,
         source_file: Path | None = None,
@@ -287,17 +316,16 @@ class ResourceIO(
         context: Any = None,
     ) -> None:
         """Passes a deploy warning to the warning handler. Exactly one of source_file and source_url must be set."""
-        # To avoid circular import
-        from cognite_toolkit._cdf_tk.data_classes._insights import DeployWarning
-
         self.on_warning(
-            DeployWarning(
-                code=code, message=message, source_file=source_file, source_url=source_url, fix=fix, context=context
+            rule.create_deploy_warning(
+                message=message, source_file=source_file, source_url=source_url, fix=fix, context=context
             )
         )
 
     def _warn_missing_environment_variables(self, warning: EnvironmentVariableMissingWarning, filepath: Path) -> None:
-        self._warn("UNRESOLVED-VARIABLE", warning.get_message(), source_file=filepath, context=warning.variables)
+        self._warn(
+            _UNRESOLVED_ENVIRONMENT_VARIABLE, warning.get_message(), source_file=filepath, context=warning.variables
+        )
 
     @classmethod
     def as_crud_type(cls) -> ResourceType:
