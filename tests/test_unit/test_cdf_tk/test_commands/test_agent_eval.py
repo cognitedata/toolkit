@@ -16,6 +16,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
 )
 from cognite_toolkit._cdf_tk.client.testing import ToolkitClientMock
 from cognite_toolkit._cdf_tk.commands.agent_eval import AgentEvalCommand, AgentEvalError
+from cognite_toolkit._cdf_tk.commands.agent_eval._agent_file import resolve_agent_file
 from cognite_toolkit._cdf_tk.commands.agent_eval._judge import DEFAULT_JUDGE_MODEL
 from cognite_toolkit._cdf_tk.commands.agent_eval._models import EvalTool
 from cognite_toolkit._cdf_tk.commands.agent_eval._runner import EvalRunner
@@ -441,9 +442,10 @@ class TestAgentIdentity:
     def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig):
         """Writes the agent file and the suite, runs the command, and returns the result and the printed output."""
 
-        def run(agent: dict | None, content: dict, **options: Any) -> tuple[AgentEvalResult, str]:
+        def run(agent: dict | str | None, content: dict, **options: Any) -> tuple[AgentEvalResult, str]:
             if agent is not None:
-                (tmp_path / "local.Agent.yaml").write_text(yaml_safe_dump(agent), encoding="utf-8")
+                text = agent if isinstance(agent, str) else yaml_safe_dump(agent)
+                (tmp_path / "local.Agent.yaml").write_text(text, encoding="utf-8")
             write_suite(tmp_path, content)
             stdout = StringIO()
             client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
@@ -493,10 +495,27 @@ class TestAgentIdentity:
             pytest.param(
                 {**LOCAL_AGENT, "instructions": "{{ instructions }}"}, {}, "contains Toolkit variables", id="variables"
             ),
+            pytest.param("externalId: [unclosed", {}, "Failed to parse", id="invalid yaml"),
+            pytest.param({**LOCAL_AGENT, "externalId": " "}, {}, "externalId cannot be empty", id="empty external id"),
+            pytest.param(
+                {**LOCAL_AGENT, "tools": [{"type": "askDocument", "name": "ask_document", "description": ""}]},
+                {},
+                "every tool needs a name and a description",
+                id="tool without description",
+            ),
         ],
     )
-    def test_invalid_identity(self, run_eval, agent: dict | None, options: dict, message: str) -> None:
+    def test_invalid_identity(self, run_eval, agent: dict | str | None, options: dict, message: str) -> None:
         with pytest.raises(AgentEvalError) as exc_info:
             run_eval(agent, suite(case("greets", turn("Hi", correctness("Greets")))), **options)
 
         assert message in exc_info.value.message
+
+    def test_prefers_agent_file_named_like_cli(self, tmp_path: Path) -> None:
+        directory = tmp_path / "my__agent"
+        directory.mkdir()
+        for name in ("my__agent.agent.yaml", "backup.agent.yaml"):
+            (directory / name).write_text(yaml_safe_dump(LOCAL_AGENT), encoding="utf-8")
+
+        # @cognite/cli keeps repeated underscores when it names the file after the folder.
+        assert resolve_agent_file(directory) == directory / "my__agent.agent.yaml"

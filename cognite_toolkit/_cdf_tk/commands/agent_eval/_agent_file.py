@@ -1,16 +1,17 @@
 """The local agent definition (`<name>.agent.yaml`) that an eval runs against."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
+from yaml import YAMLError
 
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentRequest
 from cognite_toolkit._cdf_tk.resource_ios import AgentIO
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import FailedReadExtra, SuccessExtra
-from cognite_toolkit._cdf_tk.utils import sanitize_filename
 from cognite_toolkit._cdf_tk.utils.file import read_yaml_content
 from cognite_toolkit._cdf_tk.validation import humanize_validation_error
 
@@ -20,6 +21,8 @@ from ._models import EvalTool
 AGENT_FILE_GLOB = "*.agent.yaml"
 # Matched case-insensitively, so Toolkit's `*.Agent.yaml` files are found too.
 _AGENT_FILE_SUFFIXES = (".agent.yaml", ".agent.yml")
+# The characters @cognite/cli replaces when it names the agent file after its folder.
+_UNSAFE_FILE_NAME_CHARACTERS = re.compile(r"[^A-Za-z0-9._-]")
 
 
 @dataclass
@@ -46,7 +49,7 @@ def find_agent_files(directory: Path) -> list[Path]:
 
 
 def _agent_file_name(directory: Path) -> str:
-    return f"{sanitize_filename(directory.resolve().name)}.agent.yaml"
+    return f"{_UNSAFE_FILE_NAME_CHARACTERS.sub('_', directory.resolve().name)}.agent.yaml"
 
 
 def resolve_agent_file(directory: Path) -> Path | None:
@@ -79,7 +82,10 @@ def read_local_agent(path: Path) -> LocalAgent:
             f"{path.name} contains Toolkit variables ({{{{ variable }}}}), which agent-eval does not resolve.",
             hint="Pass --external-id to evaluate the deployed agent instead.",
         )
-    data = read_yaml_content(raw)
+    try:
+        data = read_yaml_content(raw)
+    except YAMLError as error:
+        raise AgentEvalError(f"Failed to parse {path}: {error}", hint="Check the YAML syntax of the file.") from None
     if not isinstance(data, dict):
         raise AgentEvalError(f"Invalid {path}: expected a mapping with the agent definition.")
     data = _inline_extra_files(path, data)
@@ -88,7 +94,20 @@ def read_local_agent(path: Path) -> LocalAgent:
     except ValidationError as error:
         issues = "\n".join(f"  - {issue}" for issue in humanize_validation_error(error, AgentRequest))
         raise AgentEvalError(f"Invalid {path}:\n{issues}") from None
-    return LocalAgent(path=path, request=request)
+    if not request.external_id.strip():
+        raise AgentEvalError(
+            f"Invalid {path}: externalId cannot be empty.",
+            hint="Set externalId in the agent definition, or pass --external-id.",
+        )
+    local_agent = LocalAgent(path=path, request=request)
+    try:
+        local_agent.eval_tools()
+    except ValidationError:
+        raise AgentEvalError(
+            f"Invalid {path}: every tool needs a name and a description.",
+            hint="The tool scorers show the judge each tool's name and description.",
+        ) from None
+    return local_agent
 
 
 def _inline_extra_files(path: Path, data: dict[str, Any]) -> dict[str, Any]:
