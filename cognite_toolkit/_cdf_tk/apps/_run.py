@@ -70,6 +70,22 @@ class RunApp(typer.Typer):
                 dir_okay=True,
             ),
         ] = None,
+        case: Annotated[
+            list[str] | None,
+            typer.Option("--case", help="Run only the case with this id. Can be repeated."),
+        ] = None,
+        tag: Annotated[
+            list[str] | None,
+            typer.Option("--tag", help="Run only the cases with this tag. Can be repeated."),
+        ] = None,
+        judge_model: Annotated[
+            str | None,
+            typer.Option(
+                "--judge-model",
+                help="Language model that scores the answers, for example azure/gpt-5. Defaults to the "
+                "EVAL_JUDGE_MODEL environment variable, then the agent's model, then azure/gpt-5.",
+            ),
+        ] = None,
         system_agent: Annotated[
             bool,
             typer.Option("--system-agent", help="Evaluate the Atlas AI system agent."),
@@ -77,6 +93,10 @@ class RunApp(typer.Typer):
         upsert: Annotated[
             bool,
             typer.Option("--upsert", help="Push the local <name>.agent.yaml to CDF before running the cases."),
+        ] = False,
+        fail_fast: Annotated[
+            bool,
+            typer.Option("--fail-fast", help="Stop after the first case that fails, and skip the rest."),
         ] = False,
         fail_on_tool_confirmation: Annotated[
             bool,
@@ -100,8 +120,8 @@ class RunApp(typer.Typer):
           Run the eval suite against the agent defined in the current directory:
           cdf dev run agent-eval
 
-          Push the local agent definition first:
-          cdf dev run agent-eval --upsert
+          Push the local agent definition first, and run only the cases tagged smoke:
+          cdf dev run agent-eval --upsert --tag smoke
 
           Run the eval suite against a deployed agent:
           cdf dev run agent-eval --external-id my_agent
@@ -113,8 +133,12 @@ class RunApp(typer.Typer):
                 client,
                 external_id=external_id,
                 directory=directory,
+                case_filter=case,
+                tag_filter=tag,
+                judge_model=judge_model,
                 system_agent=system_agent,
                 upsert=upsert,
+                fail_fast=fail_fast,
                 fail_on_tool_confirmation=fail_on_tool_confirmation,
             )
         )

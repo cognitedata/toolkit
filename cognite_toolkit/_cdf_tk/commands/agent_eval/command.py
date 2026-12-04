@@ -1,6 +1,6 @@
 """`cdf dev run agent-eval`: run an eval suite against an Atlas AI agent, the same way as `cognite agents eval`."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,7 +32,7 @@ from ._runner import (
     count_verdict_passes,
 )
 from ._service import EvalService, wrap_api_error
-from ._suite import check_tool_scorers_have_tools, load_eval_cases
+from ._suite import check_tool_scorers_have_tools, filter_eval_cases, load_eval_cases
 
 # The Atlas AI system agent, evaluated with --system-agent.
 SYSTEM_AGENT_EXTERNAL_ID = "cdf_atlas_ai"
@@ -56,8 +56,12 @@ class AgentEvalCommand(ToolkitCommand):
         client: ToolkitClient,
         external_id: str | None = None,
         directory: Path | None = None,
+        case_filter: Sequence[str] | None = None,
+        tag_filter: Sequence[str] | None = None,
+        judge_model: str | None = None,
         system_agent: bool = False,
         upsert: bool = False,
+        fail_fast: bool = False,
         fail_on_tool_confirmation: bool = False,
     ) -> AgentEvalResult:
         """Run the eval cases of an agent project directory.
@@ -70,8 +74,12 @@ class AgentEvalCommand(ToolkitCommand):
             external_id: External ID of the deployed agent to evaluate.
             directory: Directory with `eval/eval.yaml`, and optionally `<name>.agent.yaml`. Defaults to the current
                 working directory.
+            case_filter: Only run the cases with these ids.
+            tag_filter: Only run the cases with at least one of these tags.
+            judge_model: Language model for the judge. Defaults to EVAL_JUDGE_MODEL, then the agent's model.
             system_agent: Evaluate the Atlas AI system agent.
             upsert: Push the local agent definition to CDF before running the cases.
+            fail_fast: Stop after the first case that does not meet expectations.
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
 
         Returns:
@@ -96,14 +104,14 @@ class AgentEvalCommand(ToolkitCommand):
                 hint=f"Remove --upsert, or add an agent definition ({AGENT_FILE_GLOB}) to this directory.",
             )
         agent_tools = local_agent.eval_tools() if local_agent is not None else None
-        cases = load_eval_cases(directory)
+        cases = filter_eval_cases(load_eval_cases(directory), case_filter, tag_filter)
         check_tool_scorers_have_tools(cases, agent_tools)
         agent_external_id = agent_external_id or self._select_agent(client)
         if local_agent is not None:
             self._ensure_agent_config(client, local_agent, upsert, warn)
 
         service = EvalService(client, agent_external_id)
-        judge_model_id = resolve_judge_model_id(local_agent.request.model if local_agent else None)
+        judge_model_id = resolve_judge_model_id(judge_model, local_agent.request.model if local_agent else None)
         runner = EvalRunner(
             service,
             CdfJudge(judge_model_id, service),
@@ -115,19 +123,23 @@ class AgentEvalCommand(ToolkitCommand):
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
 
         columns = (SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn())
+        summary = EvalSummary()
         with Progress(*columns, console=out, transient=True) as progress:
             task = progress.add_task(f"Running eval cases against {escape(agent_external_id)}", total=len(cases))
-
-            summary = EvalSummary()
             for case in cases:
                 result = runner.run_case(case)
                 summary.results.append(result)
                 self._print_case_result(result, progress.console.print)
                 progress.advance(task)
+                if fail_fast and not case_verdict_passed(result):
+                    break
+        summary.skipped_cases = len(cases) - len(summary.results)
 
         has_failures = any(not case_verdict_passed(result) for result in summary.results)
         met = f"{count_verdict_passes(summary.results)}/{len(summary.results)} cases met expectations"
         out.print(f"\n[bold {'red' if has_failures else 'green'}]{met}[/]")
+        if summary.skipped_cases:
+            out.print(f"[yellow]Stopped early (--fail-fast): {summary.skipped_cases} case(s) not run.[/]")
         return AgentEvalResult(summary=summary, has_failures=has_failures)
 
     @staticmethod

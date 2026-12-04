@@ -68,6 +68,8 @@ class CaseResult:
 @dataclass
 class EvalSummary:
     results: list[CaseResult] = field(default_factory=list)
+    # Cases not run because --fail-fast stopped the run.
+    skipped_cases: int = 0
 
 
 def case_verdict_passed(result: CaseResult) -> bool:
