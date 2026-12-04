@@ -29,6 +29,13 @@ _EXCEEDED_STREAM_LIMIT = ErrorRule(
     reported_when="The deployment would take the number of active streams, in total or for a stream template, over the project limit.",
     alpha=True,
 )
+_UNAVAILABLE_STREAM_TEMPLATE = ErrorRule(
+    code="INVALID-VALUE",
+    resource_types=("Stream",),
+    context="Build capacity",
+    reported_when="A stream to be created uses a template that isn't available in the project.",
+    alpha=True,
+)
 
 _STREAMS_LIMIT_PREFIX = "streams."
 _TEMPLATE_PREFIX = "template."
@@ -176,8 +183,7 @@ class StreamRuleSet(ToolkitRuleSet):
                 continue
             source_file = source if isinstance(source, Path) else None
             yield with_position(
-                BuildError(
-                    code="INVALID-VALUE",
+                _UNAVAILABLE_STREAM_TEMPLATE.create(
                     message=(
                         f"Stream {request.external_id!r} uses the template {template!r}, "
                         "which is not available in the project."
@@ -189,7 +195,6 @@ class StreamRuleSet(ToolkitRuleSet):
                     ),
                     source_file=source_file,
                     source_url=None if source_file else templates_url,
-                    alpha=True,
                 ),
                 values=[template],
             )
