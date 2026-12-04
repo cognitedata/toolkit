@@ -301,10 +301,10 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
                 source_url=source_url,
             )
             return False
-        if action == "retrieve":
+        if action != "create":
             self._warn(
                 "INVALID-VALUE",
-                "Function service has not been activated, there are no functions to retrieve.",
+                f"Function service has not been activated, there are no functions to {action}.",
                 source_url=source_url,
             )
             return False
