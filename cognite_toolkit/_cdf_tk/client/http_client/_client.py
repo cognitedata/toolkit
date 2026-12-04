@@ -2,7 +2,7 @@ import logging
 import random
 import time
 from collections import deque
-from collections.abc import Iterable, MutableMapping, Sequence, Set
+from collections.abc import Generator, Iterable, MutableMapping, Sequence, Set
 from typing import Literal, Self, TypeVar
 
 import httpx2
@@ -374,6 +374,45 @@ class HTTPClient:
         return self._execute_raw_with_retries(
             "POST", url, self._max_retries, files=files, data=form_fields, headers=headers
         )
+
+    def stream_events(self, message: RequestMessage) -> Generator[str, None, None]:
+        """Send a request and yield the data of each server-sent event as it arrives.
+
+        The request is sent when iteration starts, and it is not retried, as that could repeat events.
+
+        Args:
+            message: The request message. Its accept header should be "text/event-stream".
+
+        Yields:
+            The data payload of each event, with multi-line data joined by newlines.
+        """
+        headers = self.create_headers(
+            message.api_version, message.content_type, message.accept, disable_gzip=message.disable_gzip
+        )
+        with self.session.stream(
+            message.method,
+            message.endpoint_url,
+            content=message.content,
+            headers=headers,
+            timeout=self.config.timeout,
+            follow_redirects=False,
+        ) as response:
+            if not 200 <= response.status_code < 300:
+                response.read()
+                FailedResponse(
+                    status_code=response.status_code,
+                    body=response.text,
+                    error=ErrorDetails.from_response(response),
+                ).get_success_or_raise(message)
+            data_lines: list[str] = []
+            for line in response.iter_lines():
+                if line.startswith("data:"):
+                    data_lines.append(line.removeprefix("data:").removeprefix(" "))
+                elif not line and data_lines:
+                    yield "\n".join(data_lines)
+                    data_lines = []
+            if data_lines:
+                yield "\n".join(data_lines)
 
     def request_items(self, message: ItemsRequest) -> Sequence[ItemsRequest | ItemsResultMessage]:
         """Send an HTTP request with multiple items and return the response.

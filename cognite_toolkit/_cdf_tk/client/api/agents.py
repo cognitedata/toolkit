@@ -12,8 +12,6 @@ from typing import Literal
 
 from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI, Endpoint, PagedResponse
 from cognite_toolkit._cdf_tk.client.http_client import (
-    ErrorDetails,
-    FailedResponse,
     HTTPClient,
     ItemsSuccessResponse,
     RequestMessage,
@@ -203,34 +201,8 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             accept="text/event-stream",
             api_version=self._api_version,
         )
-        http_client = self._http_client
-        headers = http_client.create_headers(
-            request.api_version, request.content_type, request.accept, disable_gzip=request.disable_gzip
-        )
-        with http_client.session.stream(
-            request.method,
-            request.endpoint_url,
-            content=request.content,
-            headers=headers,
-            timeout=http_client.config.timeout,
-            follow_redirects=False,
-        ) as response:
-            if not 200 <= response.status_code < 300:
-                response.read()
-                FailedResponse(
-                    status_code=response.status_code,
-                    body=response.text,
-                    error=ErrorDetails.from_response(response),
-                ).get_success_or_raise(request)
-            data_lines: builtins.list[str] = []
-            for line in response.iter_lines():
-                if line.startswith("data:"):
-                    data_lines.append(line.removeprefix("data:").removeprefix(" "))
-                elif not line and data_lines:
-                    yield AgentChatResponse.model_validate_json("\n".join(data_lines))
-                    data_lines = []
-            if data_lines:
-                yield AgentChatResponse.model_validate_json("\n".join(data_lines))
+        for data in self._http_client.stream_events(request):
+            yield AgentChatResponse.model_validate_json(data)
 
     @staticmethod
     def _create_chat_body(

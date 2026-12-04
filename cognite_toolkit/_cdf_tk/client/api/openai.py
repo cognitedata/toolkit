@@ -9,7 +9,7 @@ Note: Chat completions is an alpha API and models is a beta API. Both may change
 
 from collections.abc import Iterator
 
-from cognite_toolkit._cdf_tk.client.http_client import ErrorDetails, FailedResponse, HTTPClient, RequestMessage
+from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, RequestMessage
 from cognite_toolkit._cdf_tk.client.resource_classes.openai import (
     ChatCompletionChunk,
     ChatCompletionRequest,
@@ -22,7 +22,7 @@ _STREAM_DONE = "[DONE]"
 
 
 class OpenAIAPI:
-    """API for the OpenAI-compatible endpoints in CDF."""
+    """API for the OpenOAI-compatible endpoints in CDF."""
 
     def __init__(self, http_client: HTTPClient) -> None:
         self._http_client = http_client
@@ -69,39 +69,15 @@ class OpenAIAPI:
             accept="text/event-stream",
             api_version="alpha",
         )
-        http_client = self._http_client
-        headers = http_client.create_headers(
-            message.api_version, message.content_type, message.accept, disable_gzip=message.disable_gzip
-        )
-        with http_client.session.stream(
-            message.method,
-            message.endpoint_url,
-            content=message.content,
-            headers=headers,
-            timeout=http_client.config.timeout,
-            follow_redirects=False,
-        ) as response:
-            if not 200 <= response.status_code < 300:
-                response.read()
-                FailedResponse(
-                    status_code=response.status_code,
-                    body=response.text,
-                    error=ErrorDetails.from_response(response),
-                ).get_success_or_raise(message)
-            data_lines: list[str] = []
-            for line in response.iter_lines():
-                if line.startswith("data:"):
-                    data_lines.append(line.removeprefix("data:").removeprefix(" "))
-                    continue
-                if line or not data_lines:
-                    continue
-                data = "\n".join(data_lines)
-                data_lines = []
+        events = self._http_client.stream_events(message)
+        try:
+            for data in events:
                 if data == _STREAM_DONE:
                     return
                 yield ChatCompletionChunk.model_validate_json(data)
-            if data_lines and (data := "\n".join(data_lines)) != _STREAM_DONE:
-                yield ChatCompletionChunk.model_validate_json(data)
+        finally:
+            # Ensures the underlying connection is released when stopping early at [DONE].
+            events.close()
 
     def list_models(self) -> list[OpenAIModel]:
         """List the language models available in the CDF project.
