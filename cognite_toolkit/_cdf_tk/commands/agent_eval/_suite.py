@@ -1,16 +1,17 @@
-"""Eval suite files (`eval/eval.yaml`) and how they are loaded into eval cases.
+"""Eval suite files (`eval.yaml` and the files it includes) and how they are loaded into eval cases.
 
-The schema matches `cognite agents eval` in @cognite/cli, so that the same suite can be run with either
-tool. Supported so far: one suite file with multi-turn cases, the four scorers, case tags, and `tools` on the
-root, a case, or a scorer.
+The schema and the loading rules match `cognite agents eval` in @cognite/cli, so that the same suite can be run
+with either tool. Supported so far: suite lookup, `include` files, multi-turn cases, the four scorers, tags,
+`expectPass`, and `tools` on the root, an included file, a case, or a scorer. Session context is not supported yet.
 """
 
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, TypeVar
 
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, StrictBool, ValidationError
 from yaml import YAMLError
 
 from cognite_toolkit._cdf_tk.utils.file import read_yaml_content
@@ -22,6 +23,11 @@ from ._scorers import Scorer, ToolScorer
 
 EVAL_DIR = "eval"
 EVAL_CASES_FILE = "eval.yaml"
+_EVAL_SUITE_PATH = f"{EVAL_DIR}/{EVAL_CASES_FILE}"
+# Not searched for a nested eval.yaml, as in the CLI.
+_SKIP_WALK_DIRECTORIES = frozenset({"node_modules", "eval-report", "dist", "build", "coverage", "__pycache__", "venv"})
+
+Tags = list[Annotated[str, Field(min_length=1)]]
 
 
 class EvalTurn(EvalModel):
@@ -32,54 +38,114 @@ class EvalTurn(EvalModel):
 
 class EvalCaseYAML(EvalModel):
     id: str = Field(min_length=1)
-    tags: list[Annotated[str, Field(min_length=1)]] | None = None
+    tags: Tags | None = None
+    # False for a negative test: the case meets expectations when its scorers fail.
+    expect_pass: StrictBool = True
     tools: ToolList | None = None
     turns: list[EvalTurn] = Field(min_length=1)
 
 
 class EvalSuiteYAML(EvalModel):
-    """The root eval suite file, `eval/eval.yaml`."""
+    """The root eval suite file, `eval.yaml`."""
 
+    include: list[Annotated[str, Field(min_length=1)]] | None = None
     tools: ToolList | None = None
     cases: list[EvalCaseYAML] | None = None
 
 
+class EvalSuiteFileYAML(EvalModel):
+    """A file listed under `include` in the root eval suite file."""
+
+    tags: Tags | None = None
+    tools: ToolList | None = None
+    cases: list[EvalCaseYAML] = Field(min_length=1)
+
+
 @dataclass
 class EvalCase:
+    """An eval case, after the includes and the cascade from the root and the included file are resolved."""
+
     id: str
     turns: list[EvalTurn]
+    # The file the case is defined in, relative to the directory the suite was loaded from.
     source: str
+    expect_pass: bool = True
     tags: list[str] | None = None
     tools: list[EvalTool] | None = None
 
 
-def load_eval_cases(directory: Path) -> list[EvalCase]:
-    """Load the eval cases in `eval/eval.yaml` of a directory."""
-    path = directory / EVAL_DIR / EVAL_CASES_FILE
-    if not path.is_file():
-        raise AgentEvalError(f"No eval suite found at {path}", hint=f"Add {EVAL_DIR}/{EVAL_CASES_FILE}.")
-    try:
-        data = read_yaml_content(path.read_text(encoding="utf-8-sig"))
-    except YAMLError as error:
-        raise AgentEvalError(f"Failed to parse {path}: {error}", hint="Check the YAML syntax of the file.") from None
-    try:
-        suite = EvalSuiteYAML.model_validate(data)
-    except ValidationError as error:
-        issues = "\n".join(f"  - {issue}" for issue in humanize_validation_error(error, EvalSuiteYAML))
-        raise AgentEvalError(f"Invalid {path}:\n{issues}") from None
-    source = path.relative_to(directory).as_posix()
-    cases = [
-        EvalCase(
-            id=case.id,
-            turns=case.turns,
-            source=source,
-            tags=case.tags,
-            tools=case.tools if case.tools is not None else suite.tools,
+def display_source(directory: Path, path: Path) -> str:
+    return Path(os.path.relpath(path, directory)).as_posix()
+
+
+def resolve_eval_suite(directory: Path) -> tuple[Path, Path]:
+    """Find the root eval suite file for a directory: `eval.yaml`, `eval/eval.yaml`, or a single nested `eval.yaml`.
+
+    Returns:
+        The eval directory, which include paths are relative to, and the root eval suite file.
+    """
+    direct = directory / EVAL_CASES_FILE
+    nested = directory / EVAL_DIR / EVAL_CASES_FILE
+    has_direct, has_nested = direct.is_file(), nested.is_file()
+    if has_direct and has_nested:
+        raise AgentEvalError(
+            f"Found both eval suite layouts in:\n  {directory}\n  - {direct}\n  - {nested}",
+            hint=f"Keep one eval suite config: either {EVAL_CASES_FILE} in the directory you pass, "
+            f"or {_EVAL_SUITE_PATH} for an agent project. Remove the other.",
         )
-        for case in suite.cases or []
-    ]
+    if has_direct:
+        return directory, direct
+    if has_nested:
+        return directory / EVAL_DIR, nested
+
+    found = _find_eval_files_under(directory)
+    if len(found) == 1:
+        return found[0].parent, found[0]
+    if len(found) > 1:
+        listed = "\n".join(f"  - {source}" for source in sorted(display_source(directory, path) for path in found))
+        raise AgentEvalError(
+            f"Found multiple {EVAL_CASES_FILE} files in:\n  {directory}\n{listed}",
+            hint="Point [DIRECTORY] at the directory that contains the eval suite you want to run.",
+        )
+    raise AgentEvalError(
+        f"No eval suite config found in:\n  {directory}\n  Attempted:\n  - {direct}\n  - {nested}\n"
+        f"  Recursive search found no {EVAL_CASES_FILE} under this directory.",
+        hint=f"Add {EVAL_CASES_FILE} to the directory you pass, {_EVAL_SUITE_PATH} for an agent project, "
+        f"or nest a single {EVAL_CASES_FILE} deeper (for example eval/origem/{EVAL_CASES_FILE}).",
+    )
+
+
+def _find_eval_files_under(directory: Path) -> list[Path]:
+    found: list[Path] = []
+    for current, dir_names, file_names in os.walk(directory):
+        current_path = Path(current)
+        dir_names[:] = [
+            name
+            for name in dir_names
+            if not name.startswith(".")
+            and name not in _SKIP_WALK_DIRECTORIES
+            and not (current_path / name).is_symlink()
+        ]
+        if EVAL_CASES_FILE in file_names and not (current_path / EVAL_CASES_FILE).is_symlink():
+            found.append(current_path / EVAL_CASES_FILE)
+    return found
+
+
+def load_eval_cases(directory: Path) -> list[EvalCase]:
+    """Load the eval cases of the suite in a directory, including the cases of the files it includes."""
+    eval_dir, root_path = resolve_eval_suite(directory)
+    root_source = display_source(directory, root_path)
+    root = _validate(EvalSuiteYAML, root_path)
+    cases = [_build_case(case, root_source, root.tools) for case in root.cases or []]
+    for include in root.include or []:
+        path = eval_dir / include
+        file = _validate(EvalSuiteFileYAML, path)
+        source = display_source(directory, path)
+        cases.extend(_build_case(case, source, root.tools, file.tools, file.tags) for case in file.cases)
+
     if not cases:
-        raise AgentEvalError("No eval cases found.", hint=f"Add a cases list to {source}.")
+        raise AgentEvalError("No eval cases found.", hint=f"Add a cases list or an include field to {root_source}.")
+    _check_unique_case_ids(cases)
     for case in cases:
         if not any(turn.scorers for turn in case.turns):
             raise AgentEvalError(
@@ -87,6 +153,52 @@ def load_eval_cases(directory: Path) -> list[EvalCase]:
                 hint="Add scorers to at least one turn in each case.",
             )
     return cases
+
+
+TModel = TypeVar("TModel", bound=BaseModel)
+
+
+def _validate(model: type[TModel], path: Path) -> TModel:
+    try:
+        content = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        raise AgentEvalError(
+            f"Eval file not found:\n  {path}", hint="Check the include paths, which are relative to the eval.yaml."
+        ) from None
+    try:
+        data: Any = read_yaml_content(content)
+    except YAMLError as error:
+        raise AgentEvalError(f"Failed to parse {path}: {error}", hint="Check the YAML syntax of the file.") from None
+    try:
+        return model.model_validate(data)
+    except ValidationError as error:
+        issues = "\n".join(f"  - {issue}" for issue in humanize_validation_error(error, model))
+        raise AgentEvalError(f"Invalid {path}:\n{issues}") from None
+
+
+def _build_case(
+    case: EvalCaseYAML,
+    source: str,
+    root_tools: list[EvalTool] | None,
+    file_tools: list[EvalTool] | None = None,
+    file_tags: list[str] | None = None,
+) -> EvalCase:
+    # The cases of an included file get the file's tags, before their own.
+    tags = list(dict.fromkeys([*file_tags, *(case.tags or [])])) if file_tags else case.tags
+    tools = next((tools for tools in (case.tools, file_tools, root_tools) if tools is not None), None)
+    return EvalCase(id=case.id, turns=case.turns, source=source, expect_pass=case.expect_pass, tags=tags, tools=tools)
+
+
+def _check_unique_case_ids(cases: Sequence[EvalCase]) -> None:
+    sources_by_id: dict[str, list[str]] = {}
+    for case in cases:
+        sources_by_id.setdefault(case.id, []).append(case.source)
+    for case_id, sources in sources_by_id.items():
+        if len(sources) > 1:
+            listed = "\n".join(f"    - {source}" for source in dict.fromkeys(sources))
+            raise AgentEvalError(
+                f'Duplicate case id "{case_id}"\n  Defined in:\n{listed}', hint="Each case must have a unique id."
+            )
 
 
 def filter_eval_cases(

@@ -7,7 +7,7 @@ from typing import Any
 
 from ._errors import AgentEvalError
 from ._models import TOOL_TEXT_LIMIT, TurnRun
-from ._runner import CaseResult, EvalSummary, case_verdict_passed, count_verdict_passes
+from ._runner import CaseResult, EvalSummary, case_verdict_passed, count_verdict_passes, is_unexpected_pass
 from ._trace import format_duration_ms
 
 REPORT_JSON = "report.json"
@@ -34,8 +34,7 @@ def _serialize_case(result: CaseResult) -> dict[str, Any]:
     output: dict[str, Any] = {"id": case.id, "source": case.source}
     if case.tags:
         output["tags"] = case.tags
-    # Cases that are expected to fail (`expectPass: false`) are not supported yet.
-    output["expectPass"] = True
+    output["expectPass"] = case.expect_pass
     output["scorersPassed"] = result.passed
     output["verdictPassed"] = case_verdict_passed(result)
     if result.run is not None:
@@ -83,7 +82,7 @@ def build_report_document(summary: EvalSummary, traces: list[dict[str, Any]], me
             "skippedCases": summary.skipped_cases,
             "metExpectations": met_expectations,
             "verdictFailures": len(results) - met_expectations,
-            "unexpectedPassCount": 0,
+            "unexpectedPassCount": sum(1 for result in results if is_unexpected_pass(result)),
             "chatDurationMs": sum(result.chat_duration_ms for result in results),
             "judgeDurationMs": sum(result.judge_duration_ms or 0 for result in results),
             "durationMs": sum(result.duration_ms for result in results),
