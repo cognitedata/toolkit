@@ -201,8 +201,12 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             accept="text/event-stream",
             api_version=self._api_version,
         )
-        for data in self._http_client.stream_events(request):
-            yield AgentChatResponse.model_validate_json(data)
+        events = self._http_client.stream_events(request)
+        try:
+            for data in events:
+                yield AgentChatResponse.model_validate_json(data)
+        finally:
+            events.close()
 
     @staticmethod
     def _create_chat_body(

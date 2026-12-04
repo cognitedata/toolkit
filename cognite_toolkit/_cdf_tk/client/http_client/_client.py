@@ -394,7 +394,7 @@ class HTTPClient:
             message.endpoint_url,
             content=message.content,
             headers=headers,
-            timeout=self.config.timeout,
+            timeout=message.client_timeout or self.config.timeout,
             follow_redirects=False,
         ) as response:
             if not 200 <= response.status_code < 300:
