@@ -13,6 +13,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import AgentChatContextInformation
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 
 from ._agent_file import (
@@ -37,11 +38,40 @@ from ._runner import (
     is_unexpected_pass,
 )
 from ._service import EvalService, wrap_api_error
-from ._suite import check_tool_scorers_have_tools, filter_eval_cases, load_eval_cases
+from ._suite import EvalCase, check_tool_scorers_have_tools, filter_eval_cases, load_eval_cases
 from ._trace import TraceCapture, create_logger
 
 # The Atlas AI system agent, evaluated with --system-agent.
 SYSTEM_AGENT_EXTERNAL_ID = "cdf_atlas_ai"
+# Cognite's system agents. Only these accept extra subagents in the session context.
+SYSTEM_AGENT_PREFIX = "cdf_"
+
+
+def format_session_context(context: AgentChatContextInformation | None) -> str:
+    if context is None:
+        return "(none)"
+    parts: list[str] = []
+    model_count, space_count = len(context.data_models or []), len(context.instance_spaces or [])
+    if model_count or space_count:
+        parts.append(f"{model_count} data model(s), {space_count} space(s)")
+    if context.app_context:
+        parts.append("app context")
+    if context.skills:
+        parts.append(f"{len(context.skills)} skill(s)")
+    if context.subagents:
+        parts.append(f"{len(context.subagents)} subagent(s)")
+    return ", ".join(parts) if parts else "(none)"
+
+
+def summarize_session_context(cases: Sequence[EvalCase]) -> str | None:
+    """The session context of the cases, if all have the same, or how many cases have one."""
+    with_context = [case for case in cases if case.context_information is not None]
+    if not with_context:
+        return None
+    first = with_context[0].context_information
+    if len(with_context) == len(cases) and all(case.context_information == first for case in with_context):
+        return format_session_context(first)
+    return f"varies by case ({len(with_context)}/{len(cases)})"
 
 
 def _indent(text: str, level: int = 1) -> str:
@@ -125,6 +155,7 @@ class AgentEvalCommand(ToolkitCommand):
         multi_source = len(sources) > 1
         check_tool_scorers_have_tools(cases, agent_tools)
         agent_external_id = agent_external_id or self._select_agent(client)
+        self._check_runtime_subagents_allowed(agent_external_id, cases)
         if local_agent is not None:
             self._ensure_agent_config(client, local_agent, upsert, verbose, warn)
 
@@ -145,8 +176,12 @@ class AgentEvalCommand(ToolkitCommand):
 
         if multi_source:
             out.print(f"Matched {len(cases)} of {len(all_cases)} case(s) across {len(sources)} file(s)")
+        if (session_context := summarize_session_context(cases)) is not None:
+            out.print(f"Session context: {escape(session_context)}")
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
         logger.log(f"Agent: {agent_external_id}")
+        for case in cases:
+            logger.log(f"  {case.id}: {format_session_context(case.context_information)}")
         for source in sources:
             logger.log(f"  {source} ({sum(1 for case in all_cases if case.source == source)} case(s))")
         logger.log(f"Loaded {len(cases)} case(s): {', '.join(case.id for case in cases)}")
@@ -221,6 +256,20 @@ class AgentEvalCommand(ToolkitCommand):
             return None, None
         local_agent = read_local_agent(agent_file)
         return local_agent.external_id, local_agent
+
+    @staticmethod
+    def _check_runtime_subagents_allowed(agent_external_id: str, cases: Sequence[EvalCase]) -> None:
+        if agent_external_id.startswith(SYSTEM_AGENT_PREFIX):
+            return
+        with_subagents = [case.id for case in cases if case.context_information and case.context_information.subagents]
+        if with_subagents:
+            raise AgentEvalError(
+                "Runtime subagents are only supported when evaluating a Cognite builtin agent (external ID "
+                f"starting with `{SYSTEM_AGENT_PREFIX}`).",
+                hint="Remove runtime subagents (additionalSubagents) from: "
+                f"{', '.join(with_subagents)}. Or evaluate a Cognite builtin agent via --system-agent or "
+                f"--external-id with a {SYSTEM_AGENT_PREFIX} ID.",
+            )
 
     @staticmethod
     def _ensure_agent_config(
