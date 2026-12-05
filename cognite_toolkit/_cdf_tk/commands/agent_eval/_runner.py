@@ -84,10 +84,20 @@ class EvalSummary:
 
 
 def case_verdict_passed(result: CaseResult) -> bool:
-    """Whether a case met expectations."""
+    """Whether a case met expectations. With `expectPass: false`, the scorers are expected to fail."""
     if result.invoke_error is not None or result.score_error is not None:
         return False
-    return result.passed
+    return result.passed if result.eval_case.expect_pass else not result.passed
+
+
+def is_unexpected_pass(result: CaseResult) -> bool:
+    """Whether a case with `expectPass: false` ran and its scorers passed."""
+    return (
+        not result.eval_case.expect_pass
+        and result.invoke_error is None
+        and result.score_error is None
+        and result.passed
+    )
 
 
 def count_verdict_passes(results: Sequence[CaseResult]) -> int:
