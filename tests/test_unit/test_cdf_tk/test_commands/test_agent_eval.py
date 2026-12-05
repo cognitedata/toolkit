@@ -830,6 +830,13 @@ class TestTracesAndReport:
 
 
 PUMPS_MODEL = {"space": "sp", "externalId": "Pumps", "version": "v1"}
+PROJECT_CONFIG = {
+    "defaultAgent": "cdf_atlas_ai",
+    "systemAgentExtensions": [
+        {"type": "draft", "additionalInstructions": "Draft rules.", "additionalSkills": ["draft_skill"]},
+        {"type": "published", "additionalInstructions": "Published rules.", "additionalSubagents": ["helper", "old"]},
+    ],
+}
 
 
 class TestSessionContext:
@@ -853,13 +860,13 @@ class TestSessionContext:
             {
                 "more.yaml": {
                     "instanceSpaces": ["file_space"],
-                    "additionalInstructions": "Draft rules.",
-                    "additionalSkills": ["draft_skill"],
+                    "includeExtension": {"path": "config.yaml", "type": "draft"},
                     "cases": [
                         case("file", scored),
                         case("own", scored, appContext="Case context.", additionalSkills=[], additionalInstructions=""),
                     ],
                 },
+                "config.yaml": PROJECT_CONFIG,
             },
         )
 
@@ -882,6 +889,22 @@ class TestSessionContext:
             {"dataModels": [PUMPS_MODEL], "instanceSpaces": ["file_space"], "appContext": "Case context."},
         ]
 
+    def test_published_extension_records_subagents(self, tmp_path: Path) -> None:
+        self.write(
+            tmp_path,
+            suite(
+                case("a", turn("Hi", correctness("Greets"))),
+                includeExtension={"path": "config.yaml", "type": "published"},
+            ),
+            {"config.yaml": PROJECT_CONFIG},
+        )
+
+        (loaded,) = load_eval_cases(tmp_path)
+
+        assert loaded.context_information is not None
+        assert loaded.context_information.subagents == ["helper", "old"]
+        assert loaded.published_subagents == ["helper", "old"]
+
     @pytest.mark.parametrize(
         "root, files, message",
         [
@@ -889,7 +912,31 @@ class TestSessionContext:
                 {"dataModels": [PUMPS_MODEL]}, {}, 'Case "a" declares dataModels without instanceSpaces', id="pairing"
             ),
             pytest.param(
+                {"includeExtension": {"path": "config.yaml", "type": "draft"}, "additionalSkills": ["s"]},
+                {},
+                "includeExtension cannot be combined with additionalInstructions",
+                id="extension and additional fields",
+            ),
+            pytest.param(
                 {"additionalSubagents": ["a", "a"]}, {}, "subagent IDs must be unique", id="duplicate subagents"
+            ),
+            pytest.param(
+                {"includeExtension": {"path": "config.yaml", "type": "published"}},
+                {"config.yaml": {"systemAgentExtensions": [{"type": "draft"}]}},
+                "has no published entry in systemAgentExtensions",
+                id="missing extension",
+            ),
+            pytest.param(
+                {"includeExtension": {"path": "config.yaml", "type": "draft"}},
+                {"config.yaml": {"systemAgentExtensions": [{"type": "draft", "additionalSubagents": ["x"] * 2}]}},
+                "subagent IDs must be unique",
+                id="extension limits",
+            ),
+            pytest.param(
+                {"includeExtension": {"path": "missing.yaml", "type": "draft"}},
+                {},
+                "Extension file not found",
+                id="no file",
             ),
         ],
     )
@@ -908,6 +955,7 @@ class TestSessionContextRun:
     def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig):
         def run(content: dict, external_id: str = "my_agent") -> tuple[AgentEvalResult, str]:
             write_suite(tmp_path, content)
+            (tmp_path / "eval" / "config.yaml").write_text(yaml_safe_dump(PROJECT_CONFIG), encoding="utf-8")
             stdout = StringIO()
             client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
             result = AgentEvalCommand(skip_tracking=True).eval(client, external_id=external_id, directory=tmp_path)
@@ -944,3 +992,30 @@ class TestSessionContextRun:
     def test_runtime_subagents_need_system_agent(self, run_eval) -> None:
         with pytest.raises(AgentEvalError, match="Runtime subagents are only supported"):
             run_eval(suite(case("a", turn("Hi", correctness("Greets"))), additionalSubagents=["helper"]))
+
+    def test_drops_unpublished_subagents(
+        self,
+        run_eval,
+        agent_chat: respx.Route,
+        judge: respx.Route,
+        toolkit_config: ToolkitClientConfig,
+        respx_mock: respx.MockRouter,
+    ) -> None:
+        agent = {"name": "Helper", "createdTime": 0, "lastUpdatedTime": 0, "ownerId": "me", "runtimeVersion": "1"}
+        respx_mock.post(toolkit_config.create_api_url("/ai/agents/byids")).mock(
+            return_value=httpx2.Response(200, json={"items": [{**agent, "externalId": "helper", "labels": ["draft"]}]})
+        )
+        agent_chat.return_value = agent_reply("Hello!")
+
+        _, output = run_eval(
+            suite(
+                case("a", turn("Hi", correctness("Greets"))),
+                includeExtension={"path": "config.yaml", "type": "published"},
+            ),
+            external_id="cdf_atlas_ai",
+        )
+
+        context = request_body(agent_chat.calls[0])["contextInformation"]
+        assert context == {"appContext": "Published rules."}
+        assert 'subagent "helper" in the published includeExtension is not published; ignoring it.' in output
+        assert 'subagent "old" in the published includeExtension does not exist; ignoring it.' in output
