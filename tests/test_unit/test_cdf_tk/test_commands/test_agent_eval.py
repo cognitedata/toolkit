@@ -60,6 +60,7 @@ LOCAL_AGENT = {
     "externalId": "local_agent",
     "name": "Local agent",
     "model": "azure/gpt-4.1",
+    "runtimeVersion": "1",
     "tools": [{"type": "askDocument", "name": "ask_document", "description": "Answers questions about documents"}],
 }
 
@@ -436,6 +437,10 @@ class TestAgentEvalCommand:
         assert [call.name for call in reply.tool_calls] == ["run_code"]
 
 
+# The local agent as deployed, with another model.
+DEPLOYED_AGENT = {**LOCAL_AGENT, "model": "azure/gpt-5", "createdTime": 0, "lastUpdatedTime": 0, "ownerId": "me"}
+
+
 @pytest.mark.usefixtures("disable_gzip")
 class TestAgentIdentity:
     @pytest.fixture
@@ -466,7 +471,15 @@ class TestAgentIdentity:
             return_value=judge_reply("correct", "Fine")
         )
 
-    def test_evaluates_local_agent(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+    @pytest.fixture
+    def deployed(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/agents/byids")).mock(
+            return_value=httpx2.Response(200, json={"items": [DEPLOYED_AGENT]})
+        )
+
+    def test_evaluates_local_agent(
+        self, run_eval, agent_chat: respx.Route, judge: respx.Route, deployed: respx.Route
+    ) -> None:
         result, output = run_eval(LOCAL_AGENT, suite(case("asks", turn("Hi", {"type": "toolSelection"}))))
 
         assert result.has_failures is False, output
@@ -475,6 +488,34 @@ class TestAgentIdentity:
         # The judge uses the agent's model, and scores against the agent's tools.
         assert judge_request["model"] == "azure/gpt-4.1"
         assert "ask_document: Answers questions about documents" in judge_request["messages"][1]["content"]
+        assert "Warning: local *.agent.yaml differs from deployed config." in output
+        assert "Fields: model" in output
+
+    def test_warns_when_agent_is_not_deployed(
+        self, run_eval, agent_chat: respx.Route, judge: respx.Route, deployed: respx.Route
+    ) -> None:
+        deployed.return_value = httpx2.Response(200, json={"items": []})
+
+        _, output = run_eval(LOCAL_AGENT, suite(case("greets", turn("Hi", correctness("Greets")))))
+
+        assert 'Warning: agent "local_agent" is not deployed in CDF.' in output
+
+    def test_upsert_pushes_local_agent(
+        self,
+        run_eval,
+        agent_chat: respx.Route,
+        judge: respx.Route,
+        toolkit_config: ToolkitClientConfig,
+        respx_mock: respx.MockRouter,
+    ) -> None:
+        upsert = respx_mock.post(toolkit_config.create_api_url("/ai/agents")).mock(
+            return_value=httpx2.Response(200, json={"items": [DEPLOYED_AGENT]})
+        )
+
+        _, output = run_eval(LOCAL_AGENT, suite(case("greets", turn("Hi", correctness("Greets")))), upsert=True)
+
+        assert request_body(upsert.calls[0])["items"][0]["externalId"] == "local_agent"
+        assert 'Pushed agent "local_agent"' in output
 
     def test_flags_override_local_agent(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
         _, output = run_eval(
@@ -492,6 +533,8 @@ class TestAgentIdentity:
         "agent, options, message",
         [
             pytest.param(None, {"external_id": "a", "system_agent": True}, "cannot be used together", id="both ids"),
+            pytest.param(None, {"external_id": "a", "upsert": True}, "--upsert cannot be used", id="upsert with id"),
+            pytest.param(None, {"upsert": True}, "--upsert requires a local *.agent.yaml", id="upsert without file"),
             pytest.param(
                 {**LOCAL_AGENT, "instructions": "{{ instructions }}"}, {}, "contains Toolkit variables", id="variables"
             ),

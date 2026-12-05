@@ -1,5 +1,6 @@
-"""The local agent definition (`<name>.agent.yaml`) that an eval runs against."""
+"""The local agent definition (`<name>.agent.yaml`) that an eval runs against, and how it differs from CDF."""
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +10,7 @@ from pydantic import ValidationError
 from yaml import YAMLError
 
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
-from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentRequest
+from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentRequest, AgentResponse
 from cognite_toolkit._cdf_tk.resource_ios import AgentIO
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import FailedReadExtra, SuccessExtra
 from cognite_toolkit._cdf_tk.utils.file import read_yaml_content
@@ -23,6 +24,8 @@ AGENT_FILE_GLOB = "*.agent.yaml"
 _AGENT_FILE_SUFFIXES = (".agent.yaml", ".agent.yml")
 # The characters @cognite/cli replaces when it names the agent file after its folder.
 _UNSAFE_FILE_NAME_CHARACTERS = re.compile(r"[^A-Za-z0-9._-]")
+_SCALAR_FIELDS = ("name", "description", "instructions", "model", "runtimeVersion")
+_ARRAY_FIELDS = ("labels", "tools", "skills", "subagents", "exampleQuestions")
 
 
 @dataclass
@@ -131,3 +134,59 @@ def _inline_extra_files(path: Path, data: dict[str, Any]) -> dict[str, Any]:
         for remove_field in extras[0].remove_fields:
             output.pop(remove_field, None)
     return output
+
+
+@dataclass
+class AgentDrift:
+    field: str
+    local: str
+    remote: str
+
+
+def detect_agent_drift(local: AgentRequest, remote: AgentResponse) -> list[AgentDrift]:
+    """The fields where the local agent definition differs from the deployed agent."""
+    local_dump, remote_dump = local.dump(), remote.dump()
+    drift: list[AgentDrift] = []
+    for name in _SCALAR_FIELDS:
+        local_value, remote_value = local_dump.get(name) or "", remote_dump.get(name) or ""
+        if local_value != remote_value:
+            drift.append(AgentDrift(name, str(local_value), str(remote_value)))
+    for name in _ARRAY_FIELDS:
+        local_value = _stable_array(name, local_dump.get(name))
+        remote_value = _stable_array(name, remote_dump.get(name))
+        if local_value != remote_value:
+            drift.append(AgentDrift(name, local_value, remote_value))
+    return drift
+
+
+def format_agent_drift_warning(drift: list[AgentDrift], verbose: bool = False) -> str:
+    lines = [
+        f"Warning: local {AGENT_FILE_GLOB} differs from deployed config.",
+        f"  Fields: {', '.join(item.field for item in drift)}",
+    ]
+    if verbose:
+        for item in drift:
+            lines.append(f'   {item.field + ":":<18}"{item.remote}" → "{item.local}"')
+    lines.append("  Run with --upsert to push local changes before evaluating.")
+    return "\n".join(lines)
+
+
+def _stable(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _array_item_sort_key(field_name: str, item: Any) -> str:
+    if not isinstance(item, dict):
+        return _stable(item)
+    if field_name == "tools":
+        return str(item.get("name", ""))
+    if field_name == "subagents":
+        return str(item.get("agentExternalId", ""))
+    if field_name == "exampleQuestions":
+        return str(item.get("question", ""))
+    return _stable(item)
+
+
+def _stable_array(field_name: str, value: Any) -> str:
+    items = list(value or [])
+    return _stable(sorted(items, key=lambda item: _array_item_sort_key(field_name, item)))
