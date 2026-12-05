@@ -22,7 +22,7 @@ from cognite_toolkit._cdf_tk.commands.agent_eval._judge import (
     JUDGE_MODEL_ENV,
     resolve_judge_model_id,
 )
-from cognite_toolkit._cdf_tk.commands.agent_eval._models import EvalTool
+from cognite_toolkit._cdf_tk.commands.agent_eval._models import EvalTool, ToolCall
 from cognite_toolkit._cdf_tk.commands.agent_eval._runner import EvalRunner
 from cognite_toolkit._cdf_tk.commands.agent_eval._suite import (
     check_tool_scorers_have_tools,
@@ -641,7 +641,7 @@ class TestAgentIdentity:
 
 
 @pytest.mark.usefixtures("disable_gzip")
-class TestTraces:
+class TestTracesAndReport:
     @pytest.fixture
     def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter):
         """Runs a case that asks for a user session and calls a tool, and returns the result, stdout and traces."""
@@ -662,7 +662,9 @@ class TestTraces:
         )
 
         def run(**options: Any) -> tuple[AgentEvalResult, str, str]:
-            write_suite(tmp_path, suite(case("pumps", turn("Which pumps?", correctness("Lists pumps")))))
+            write_suite(
+                tmp_path, suite(case("pumps", turn("Which pumps?", correctness("Lists pumps")), tags=["smoke"]))
+            )
             stdout, traces = StringIO(), StringIO()
             client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
             result = AgentEvalCommand(skip_tracking=True).eval(
@@ -697,3 +699,24 @@ class TestTraces:
         _, _, traces = run_eval(verbose=True, judge_model="  ")
 
         assert "judge model: azure/gpt-5 (source: default)" in traces
+
+    def test_writes_report(self, run_eval, tmp_path: Path) -> None:
+        result, output, _ = run_eval(report_dir=tmp_path / "report")
+
+        assert result.report_paths == (tmp_path / "report" / "report.json", tmp_path / "report" / "report.md")
+        report = json.loads((tmp_path / "report" / "report.json").read_text(encoding="utf-8"))
+        assert report["meta"]["agentExternalId"] == "my_agent"
+        assert report["summary"]["metExpectations"] == 1
+        (reported,) = report["cases"]
+        assert reported["tags"] == ["smoke"] and reported["verdictPassed"] is True
+        assert reported["turns"][0]["apiRoundTrips"] == 2
+        assert reported["turns"][0]["toolCalls"] == [{"name": "find_assets", "input": {"query": "pump"}, "result": {}}]
+        assert {"type": "log", "message": "turn 2/8: conversation complete"} in report["traces"]
+        markdown = (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
+        assert "## PASS: `pumps`" in markdown
+        assert f"Wrote eval report: {tmp_path / 'report' / 'report.md'}" in output
+
+    def test_report_tool_call_from_confirmation_has_no_result(self) -> None:
+        call = ToolCall("delete_asset", {"id": 1}, synthesized=True)
+
+        assert call.dump() == {"name": "delete_asset", "input": {"id": 1}}

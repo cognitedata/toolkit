@@ -25,7 +25,7 @@ class EvalTool(EvalModel):
 ToolList = Annotated[list[EvalTool], Field(min_length=1)]
 
 
-# Tool inputs and results are cut at this length in the command output.
+# Tool inputs and results are cut at this length in the command output and the Markdown report.
 TOOL_TEXT_LIMIT = 500
 
 
@@ -62,6 +62,13 @@ class ToolCall:
             return None
         return truncate(" ".join(_compact_json(self.result).split()), max_chars)
 
+    def dump(self) -> dict[str, JsonValue]:
+        """The call as it is in report.json. A call recorded from a confirmation has no result."""
+        output: dict[str, JsonValue] = {"name": self.name, "input": self.input}
+        if not self.synthesized:
+            output["result"] = self.result
+        return output
+
 
 @dataclass
 class TurnRun:
@@ -70,6 +77,8 @@ class TurnRun:
     input: str
     output: str
     tool_calls: list[ToolCall] = field(default_factory=list)
+    # The chat requests the turn took: the user message plus the answers to the agent's actions.
+    api_round_trips: int = 1
 
 
 @dataclass
