@@ -638,3 +638,62 @@ class TestAgentIdentity:
         assert [result.eval_case.id for result in result.summary.results] == ["a"]
         assert result.summary.skipped_cases == 2
         assert "Stopped early (--fail-fast): 2 case(s) not run." in output
+
+
+@pytest.mark.usefixtures("disable_gzip")
+class TestTraces:
+    @pytest.fixture
+    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter):
+        """Runs a case that asks for a user session and calls a tool, and returns the result, stdout and traces."""
+        respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat")).mock(
+            side_effect=[
+                agent_reply(actions=[USER_SESSION], cursor="c1"),
+                agent_reply("Two pumps.", cursor="c2", tool_calls={"find_assets": {"query": "pump"}}),
+            ]
+        )
+        respx_mock.post(toolkit_config.create_api_url("/sessions")).mock(
+            return_value=httpx2.Response(200, json={"items": [{"id": 1, "nonce": "secret", "status": "READY"}]})
+        )
+        respx_mock.post(toolkit_config.create_api_url("/sessions/revoke")).mock(
+            return_value=httpx2.Response(200, json={"items": [{"id": 1}]})
+        )
+        respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions")).mock(
+            return_value=judge_reply("correct", "Lists the pumps")
+        )
+
+        def run(**options: Any) -> tuple[AgentEvalResult, str, str]:
+            write_suite(tmp_path, suite(case("pumps", turn("Which pumps?", correctness("Lists pumps")))))
+            stdout, traces = StringIO(), StringIO()
+            client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+            result = AgentEvalCommand(skip_tracking=True).eval(
+                client,
+                external_id="my_agent",
+                directory=tmp_path,
+                trace_console=Console(file=traces, width=200),
+                **options,
+            )
+            return result, stdout.getvalue(), traces.getvalue()
+
+        return run
+
+    def test_prints_tool_calls(self, run_eval) -> None:
+        _, output, traces = run_eval()
+
+        assert 'toolsCalled:\n    find_assets(query="pump")\n' in output
+        assert traces == ""
+
+    def test_verbose_prints_results_and_traces(self, run_eval) -> None:
+        _, output, traces = run_eval(verbose=True)
+
+        assert 'find_assets(query="pump") → {}' in output
+        assert '--- case "pumps" (eval/eval.yaml) invoke ---' in traces
+        assert "turn 1/8: userSession requested — actionId=a2, creating nonce…" in traces
+        assert "turn 2/8: conversation complete" in traces
+        assert "correctness judge result:" in traces
+        assert "secret" not in traces and "<redacted>" in traces
+
+    def test_verbose_judge_model_source_ignores_blank_flag(self, run_eval, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
+        _, _, traces = run_eval(verbose=True, judge_model="  ")
+
+        assert "judge model: azure/gpt-5 (source: default)" in traces

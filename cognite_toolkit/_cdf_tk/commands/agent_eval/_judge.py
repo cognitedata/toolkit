@@ -17,7 +17,8 @@ from ._errors import AgentEvalError
 from ._judge_templates import JudgeTemplate
 from ._models import Classification, ScoreResult
 from ._scorers import ScorerBase, ScoringContext
-from ._service import EvalService
+from ._service import CHAT_COMPLETIONS_PATH, EvalService
+from ._trace import EvalLogger, NoOpEvalLogger, format_duration_log, now_ms
 
 DEFAULT_JUDGE_MODEL = "azure/gpt-5"
 JUDGE_MODEL_ENV = "EVAL_JUDGE_MODEL"
@@ -58,9 +59,10 @@ def json_response_instruction(labels: Sequence[str]) -> str:
 class CdfJudge:
     """Classifies an answer with a judge prompt template, using a CDF language model."""
 
-    def __init__(self, model_id: str, service: EvalService) -> None:
+    def __init__(self, model_id: str, service: EvalService, logger: EvalLogger | None = None) -> None:
         self.model_id = model_id
         self.service = service
+        self.logger = logger or NoOpEvalLogger()
 
     def classify(self, template: JudgeTemplate, variables: dict[str, str]) -> Classification:
         labels = list(template.choices)
@@ -71,7 +73,12 @@ class CdfJudge:
                 OpenAIMessage(role="user", content=render_template(template.template, variables)),
             ],
         )
+        self.logger.log_json("chat/completions request", request.dump())
+        self.logger.log(f"judge POST {CHAT_COMPLETIONS_PATH}")
+        start = now_ms()
         response = self.service.post_chat_completions(request)
+        self.logger.log(format_duration_log(f"judge {CHAT_COMPLETIONS_PATH}", now_ms() - start))
+        self.logger.log_json("chat/completions response", response.dump())
         content = response.choices[0].message.content if response.choices else None
         label, explanation = _parse_classification(content or "", labels)
         return Classification(label=label, score=template.choices[label], explanation=explanation)
@@ -81,14 +88,22 @@ class CdfJudge:
         variables = scorer.judge_variables(context)
         if variables is None:
             return None
+        self.logger.log(f"scoring {scorer.type} (Phoenix + CDF {CHAT_COMPLETIONS_PATH})…")
+        self.logger.log_json(f"{scorer.type} judge input", variables)
+        start = now_ms()
         try:
             verdict = self.classify(scorer.template, variables)
         except AgentEvalError:
             raise
         except Exception as error:
             raise AgentEvalError(
-                f"Phoenix {scorer.type} judge failed ({error}). Judge uses CDF POST .../ai/openai/chat/completions."
+                f"Phoenix {scorer.type} judge failed ({error}). Judge uses CDF POST ...{CHAT_COMPLETIONS_PATH}."
             ) from error
+        self.logger.log(format_duration_log(f"{scorer.type} judge", now_ms() - start))
+        self.logger.log_json(
+            f"{scorer.type} judge result",
+            {"label": verdict.label, "score": verdict.score, "explanation": verdict.explanation},
+        )
         return ScoreResult(
             case_id=context.case_id,
             turn_index=context.turn_index,

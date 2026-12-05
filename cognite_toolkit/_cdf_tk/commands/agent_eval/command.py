@@ -1,10 +1,12 @@
 """`cdf dev run agent-eval`: run an eval suite against an Atlas AI agent, the same way as `cognite agents eval`."""
 
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import questionary
+from rich.console import Console
 from rich.markup import escape
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 
@@ -22,7 +24,8 @@ from ._agent_file import (
     resolve_agent_file,
 )
 from ._errors import AgentEvalError
-from ._judge import CdfJudge, resolve_judge_model_id
+from ._judge import JUDGE_MODEL_ENV, CdfJudge, resolve_judge_model_id
+from ._models import TOOL_TEXT_LIMIT, ToolCall
 from ._runner import (
     CaseResult,
     EvalRunner,
@@ -33,6 +36,7 @@ from ._runner import (
 )
 from ._service import EvalService, wrap_api_error
 from ._suite import check_tool_scorers_have_tools, filter_eval_cases, load_eval_cases
+from ._trace import create_logger
 
 # The Atlas AI system agent, evaluated with --system-agent.
 SYSTEM_AGENT_EXTERNAL_ID = "cdf_atlas_ai"
@@ -63,6 +67,8 @@ class AgentEvalCommand(ToolkitCommand):
         upsert: bool = False,
         fail_fast: bool = False,
         fail_on_tool_confirmation: bool = False,
+        verbose: bool = False,
+        trace_console: Console | None = None,
     ) -> AgentEvalResult:
         """Run the eval cases of an agent project directory.
 
@@ -81,6 +87,8 @@ class AgentEvalCommand(ToolkitCommand):
             upsert: Push the local agent definition to CDF before running the cases.
             fail_fast: Stop after the first case that does not meet expectations.
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
+            verbose: Print the request and response traces, and the tool call results.
+            trace_console: Console for the --verbose traces. Defaults to stderr.
 
         Returns:
             The eval summary. `has_failures` is True if any case did not meet expectations.
@@ -103,35 +111,47 @@ class AgentEvalCommand(ToolkitCommand):
                 f"--upsert requires a local {AGENT_FILE_GLOB} to push.",
                 hint=f"Remove --upsert, or add an agent definition ({AGENT_FILE_GLOB}) to this directory.",
             )
+
         agent_tools = local_agent.eval_tools() if local_agent is not None else None
         cases = filter_eval_cases(load_eval_cases(directory), case_filter, tag_filter)
         check_tool_scorers_have_tools(cases, agent_tools)
         agent_external_id = agent_external_id or self._select_agent(client)
         if local_agent is not None:
-            self._ensure_agent_config(client, local_agent, upsert, warn)
+            self._ensure_agent_config(client, local_agent, upsert, verbose, warn)
 
         service = EvalService(client, agent_external_id)
-        judge_model_id = resolve_judge_model_id(judge_model, local_agent.request.model if local_agent else None)
+        agent_model = local_agent.request.model if local_agent else None
+        judge_model_id = resolve_judge_model_id(judge_model, agent_model)
+        trace_console = (trace_console or Console(stderr=True)) if verbose else None
+        logger = create_logger(trace_console)
         runner = EvalRunner(
             service,
-            CdfJudge(judge_model_id, service),
+            CdfJudge(judge_model_id, service, logger),
             warn=warn,
             fail_on_tool_confirmation=fail_on_tool_confirmation,
             agent_tools=agent_tools,
+            logger=logger,
         )
 
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
+        logger.log(f"Agent: {agent_external_id}")
+        logger.log(f"Loaded {len(cases)} case(s): {', '.join(case.id for case in cases)}")
+        logger.log(f"judge model: {judge_model_id} (source: {self._judge_model_source(judge_model, agent_model)})")
+        logger.log(f"agent chat URL: {service.agent_chat_url}")
+        logger.log(f"chat completions URL: {service.chat_completions_url}")
 
         columns = (SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn())
         summary = EvalSummary()
-        with Progress(*columns, console=out, transient=True) as progress:
+        # The --verbose traces go to another console, which would break the live progress display.
+        with Progress(*columns, console=out, transient=True, disable=verbose) as progress:
             task = progress.add_task(f"Running eval cases against {escape(agent_external_id)}", total=len(cases))
             for case in cases:
                 result = runner.run_case(case)
                 summary.results.append(result)
-                self._print_case_result(result, progress.console.print)
+                self._print_case_result(result, progress.console.print, verbose)
                 progress.advance(task)
                 if fail_fast and not case_verdict_passed(result):
+                    logger.log(f'--- fail-fast: stopping after failed case "{case.id}" ({case.source}) ---')
                     break
         summary.skipped_cases = len(cases) - len(summary.results)
 
@@ -140,7 +160,18 @@ class AgentEvalCommand(ToolkitCommand):
         out.print(f"\n[bold {'red' if has_failures else 'green'}]{met}[/]")
         if summary.skipped_cases:
             out.print(f"[yellow]Stopped early (--fail-fast): {summary.skipped_cases} case(s) not run.[/]")
+
         return AgentEvalResult(summary=summary, has_failures=has_failures)
+
+    @staticmethod
+    def _judge_model_source(judge_model: str | None, agent_model: str | None) -> str:
+        # Same order and blank-value handling as resolve_judge_model_id.
+        candidates = (
+            ("--judge-model flag", judge_model),
+            (f"{JUDGE_MODEL_ENV} env", os.environ.get(JUDGE_MODEL_ENV)),
+            (f"{AGENT_FILE_GLOB} model fallback", agent_model),
+        )
+        return next((source for source, value in candidates if value and value.strip()), "default")
 
     @staticmethod
     def _resolve_agent_identity(
@@ -166,7 +197,9 @@ class AgentEvalCommand(ToolkitCommand):
         return local_agent.external_id, local_agent
 
     @staticmethod
-    def _ensure_agent_config(client: ToolkitClient, local_agent: LocalAgent, upsert: bool, warn: WarnFn) -> None:
+    def _ensure_agent_config(
+        client: ToolkitClient, local_agent: LocalAgent, upsert: bool, verbose: bool, warn: WarnFn
+    ) -> None:
         """Push the local agent with --upsert, or else warn if it is not deployed or differs from the deployed one."""
         if upsert:
             try:
@@ -194,7 +227,7 @@ class AgentEvalCommand(ToolkitCommand):
             return
         drift = detect_agent_drift(local_agent.request, deployed[0])
         if drift:
-            warn(format_agent_drift_warning(drift), None)
+            warn(format_agent_drift_warning(drift, verbose), None)
 
     @staticmethod
     def _select_agent(client: ToolkitClient) -> str:
@@ -209,7 +242,7 @@ class AgentEvalCommand(ToolkitCommand):
         return questionary.select("Select the agent to evaluate", choices=choices).unsafe_ask()
 
     @staticmethod
-    def _print_case_result(result: CaseResult, write: Callable[[str], None]) -> None:
+    def _print_case_result(result: CaseResult, write: Callable[[str], None], verbose: bool) -> None:
         case = result.eval_case
         mark = "[green]✓[/]" if case_verdict_passed(result) else "[red]✗[/]"
         write(f"{mark} {escape(case.id)}")
@@ -222,9 +255,30 @@ class AgentEvalCommand(ToolkitCommand):
                 write(_indent(f"[yellow]💡 {escape(error.hint)}[/]", 2))
             if label == "invoke":
                 return
+        # Every turn that ran is shown, so the tool calls are visible for turns without scorers and when scoring failed.
+        turns = result.run.turns if result.run is not None else []
+        indices = sorted({*range(len(turns)), *(score.turn_index for score in result.scores)})
+        multi_turn = len(indices) > 1
+        level = 2 if multi_turn else 1
+        for index in indices:
+            if multi_turn:
+                write(_indent(f"[dim]turn {index + 1}[/]"))
+            if index < len(turns):
+                AgentEvalCommand._print_tool_calls(turns[index].tool_calls, write, level, verbose)
+            for score in (score for score in result.scores if score.turn_index == index):
+                verdict = "[green]pass[/]" if score.passed else "[red]fail[/]"
+                write(_indent(f"{escape(score.scorer_type)}: {verdict}", level))
+                if score.explanation:
+                    write(_indent(f"[dim]{escape(score.explanation)}[/]", level + 1))
 
-        for score in result.scores:
-            verdict = "[green]pass[/]" if score.passed else "[red]fail[/]"
-            write(_indent(f"{escape(score.scorer_type)}: {verdict}"))
-            if score.explanation:
-                write(_indent(f"[dim]{escape(score.explanation)}[/]", 2))
+    @staticmethod
+    def _print_tool_calls(calls: Sequence[ToolCall], write: Callable[[str], None], level: int, verbose: bool) -> None:
+        """The tool calls the agent made in a turn. The results are shown with --verbose, as they can be long."""
+        if not calls:
+            return
+        write(_indent("[dim]toolsCalled:[/]", level))
+        for call in calls:
+            text = escape(call.format_invocation(TOOL_TEXT_LIMIT))
+            if verbose and (result := call.format_result()) is not None:
+                text += f" [dim]→ {escape(result)}[/]"
+            write(_indent(text, level + 1))
