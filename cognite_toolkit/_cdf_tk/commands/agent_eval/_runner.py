@@ -10,6 +10,7 @@ from typing import Any, TypeAlias
 
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
     AgentChatAgentMessage,
+    AgentChatContextInformation,
     AgentChatMessage,
     AgentChatRequest,
     AgentChatResponse,
@@ -260,8 +261,10 @@ class EvalRunner:
         for round_trip in range(1, MAX_ROUND_TRIPS + 1):
             label = f"turn {round_trip}/{MAX_ROUND_TRIPS}"
             log(f"{label}: sending chat request…")
-            self._logger.log_json(f"{label} request body", self._request_body(messages, cursor))
-            response = self._service.post_agent_chat(messages, cursor=cursor)
+            # The agent does not keep the context between requests, so it is sent with the answers to actions too.
+            context = case.context_information
+            self._logger.log_json(f"{label} request body", self._request_body(messages, cursor, context))
+            response = self._service.post_agent_chat(messages, cursor=cursor, context_information=context)
             self._logger.log_json(f"{label} response", response.dump())
             reply = self._as_reply(response)
             _merge_tool_calls(tool_calls, reply.tool_calls)
@@ -287,11 +290,19 @@ class EvalRunner:
             hint="The agent may be stuck in a tool-confirmation or user-session loop. Inspect the agent configuration.",
         )
 
-    def _request_body(self, messages: Sequence[AgentChatMessage], cursor: str | None) -> dict[str, Any]:
+    def _request_body(
+        self,
+        messages: Sequence[AgentChatMessage],
+        cursor: str | None,
+        context_information: AgentChatContextInformation | None,
+    ) -> dict[str, Any]:
         """The chat request as it is logged, with the session nonces redacted."""
-        body = AgentChatRequest(
-            agent_external_id=self._service.agent_external_id, messages=list(messages), cursor=cursor
-        ).dump()
+        request = AgentChatRequest(agent_external_id=self._service.agent_external_id, messages=list(messages))
+        if cursor is not None:
+            request.cursor = cursor
+        if context_information is not None:
+            request.context_information = context_information
+        body = request.dump()
         body["messages"] = [
             {**message, "nonce": "<redacted>"} if message.get("type") == "userSession" else message
             for message in body["messages"]

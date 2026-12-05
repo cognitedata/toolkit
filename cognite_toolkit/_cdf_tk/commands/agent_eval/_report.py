@@ -37,6 +37,8 @@ def _serialize_case(result: CaseResult) -> dict[str, Any]:
     output["expectPass"] = case.expect_pass
     output["scorersPassed"] = result.passed
     output["verdictPassed"] = case_verdict_passed(result)
+    if case.context_information is not None:
+        output["contextInformation"] = case.context_information.dump()
     if result.run is not None:
         output["turns"] = [
             {
