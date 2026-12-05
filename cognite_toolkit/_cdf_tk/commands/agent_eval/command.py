@@ -70,7 +70,7 @@ class AgentEvalCommand(ToolkitCommand):
         if external_id is not None and system_agent:
             raise AgentEvalError("--external-id and --system-agent cannot be used together.")
         agent_external_id, local_agent = self._resolve_agent_identity(directory, external_id, system_agent)
-        agent_tools = local_agent.eval_tools() if local_agent is not None else None
+        agent_tools = local_agent.tools if local_agent is not None else None
         cases = load_eval_cases(directory)
         check_tool_scorers_have_tools(cases, agent_tools)
         agent_external_id = agent_external_id or self._select_agent(client)

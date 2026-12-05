@@ -19,53 +19,45 @@ from ._errors import AgentEvalError
 from ._models import EvalTool
 
 AGENT_FILE_GLOB = "*.agent.yaml"
-# Matched case-insensitively, so Toolkit's `*.Agent.yaml` files are found too.
-_AGENT_FILE_SUFFIXES = (".agent.yaml", ".agent.yml")
+_AGENT_FILE_SUFFIX = ".agent.yaml"
 # The characters @cognite/cli replaces when it names the agent file after its folder.
 _UNSAFE_FILE_NAME_CHARACTERS = re.compile(r"[^A-Za-z0-9._-]")
 
 
 @dataclass
 class LocalAgent:
-    path: Path
     request: AgentRequest
+    # The agent's tools, used by the tool scorers when the eval suite declares none.
+    tools: list[EvalTool]
 
     @property
     def external_id(self) -> str:
         return self.request.external_id
 
-    def eval_tools(self) -> list[EvalTool]:
-        """The agent's tools, used by the tool scorers when the eval suite declares none."""
-        return [EvalTool(name=tool.name, description=tool.description) for tool in self.request.tools or []]
-
-
-def find_agent_files(directory: Path) -> list[Path]:
-    if not directory.is_dir():
-        return []
-    return sorted(
-        (path for path in directory.iterdir() if path.is_file() and path.name.lower().endswith(_AGENT_FILE_SUFFIXES)),
-        key=lambda path: path.name,
-    )
-
-
-def _agent_file_name(directory: Path) -> str:
-    return f"{_UNSAFE_FILE_NAME_CHARACTERS.sub('_', directory.resolve().name)}.agent.yaml"
-
 
 def resolve_agent_file(directory: Path) -> Path | None:
-    """The agent definition in a directory: the only one, or the one named after the directory. None if there is none."""
-    candidates = find_agent_files(directory)
-    if len(candidates) <= 1:
-        return candidates[0] if candidates else None
-    expected = _agent_file_name(directory).lower()
-    match = next((path for path in candidates if path.name.lower() == expected), None)
-    if match is not None:
-        return match
+    """The agent definition in a directory, as @cognite/cli finds it.
+
+    That is the only `*.agent.yaml` file, or the one named after the directory if there are several. The suffix is
+    matched case-insensitively, so Toolkit's `*.Agent.yaml` files are found too. None if there is no agent file.
+    """
+    candidates = sorted(
+        (path for path in directory.iterdir() if path.is_file() and path.name.lower().endswith(_AGENT_FILE_SUFFIX)),
+        key=lambda path: path.name,
+    )
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    expected = _UNSAFE_FILE_NAME_CHARACTERS.sub("_", directory.resolve().name) + _AGENT_FILE_SUFFIX
+    for path in candidates:
+        if path.name.lower() == expected.lower():
+            return path
     listed = "\n".join(f"  - {path.name}" for path in candidates)
     raise AgentEvalError(
         f"Found multiple {AGENT_FILE_GLOB} files in:\n  {directory}\n{listed}",
         hint="Each agent needs its own directory. Move the extra definitions elsewhere, or name the one you want "
-        f"after its folder ({_agent_file_name(directory)}).",
+        f"after its folder ({expected}).",
     )
 
 
@@ -79,7 +71,7 @@ def read_local_agent(path: Path) -> LocalAgent:
     raw = path.read_text(encoding="utf-8-sig")
     if "{{" in raw:
         raise AgentEvalError(
-            f"{path.name} contains Toolkit variables ({{{{ variable }}}}), which agent-eval does not resolve.",
+            f"Invalid {path}: it contains Toolkit variables ({{{{ variable }}}}), which agent-eval does not resolve.",
             hint="Pass --external-id to evaluate the deployed agent instead.",
         )
     try:
@@ -88,46 +80,41 @@ def read_local_agent(path: Path) -> LocalAgent:
         raise AgentEvalError(f"Failed to parse {path}: {error}", hint="Check the YAML syntax of the file.") from None
     if not isinstance(data, dict):
         raise AgentEvalError(f"Invalid {path}: expected a mapping with the agent definition.")
-    data = _inline_extra_files(path, data)
+    external_id = data.get("externalId")
+    if not isinstance(external_id, str) or not external_id.strip():
+        raise AgentEvalError(
+            f"Invalid {path}: externalId is missing or empty.",
+            hint="Set externalId in the agent definition, or pass --external-id.",
+        )
+    data = _inline_extra_files(path, ExternalId(external_id=external_id), data)
     try:
         request = AgentRequest.model_validate(data)
     except ValidationError as error:
         issues = "\n".join(f"  - {issue}" for issue in humanize_validation_error(error, AgentRequest))
         raise AgentEvalError(f"Invalid {path}:\n{issues}") from None
-    if not request.external_id.strip():
-        raise AgentEvalError(
-            f"Invalid {path}: externalId cannot be empty.",
-            hint="Set externalId in the agent definition, or pass --external-id.",
-        )
-    local_agent = LocalAgent(path=path, request=request)
     try:
-        local_agent.eval_tools()
+        tools = [EvalTool(name=tool.name, description=tool.description) for tool in request.tools or []]
     except ValidationError:
         raise AgentEvalError(
             f"Invalid {path}: every tool needs a name and a description.",
             hint="The tool scorers show the judge each tool's name and description.",
         ) from None
-    return local_agent
+    return LocalAgent(request=request, tools=tools)
 
 
-def _inline_extra_files(path: Path, data: dict[str, Any]) -> dict[str, Any]:
-    external_id = data.get("externalId")
-    identifier = ExternalId(external_id=external_id if isinstance(external_id, str) and external_id else "unknown")
-    extra_by_field: dict[str, list[SuccessExtra]] = {}
-    # Reading the Python code files inlines them into `data` (as `cdf build` does), so they need no handling here.
+def _inline_extra_files(path: Path, identifier: ExternalId, data: dict[str, Any]) -> dict[str, Any]:
+    """Inline the files the agent definition references, as `cdf build` does."""
+    extras_by_field: dict[str, list[SuccessExtra]] = {}
+    # Python code files are inlined into `data` while they are read, and have no resource field.
     for extra in AgentIO.get_extra_files(path, identifier, data):
         if isinstance(extra, FailedReadExtra):
             raise AgentEvalError(f"Invalid {path}: {extra.error}")
         if isinstance(extra, SuccessExtra) and extra.resource_field is not None:
-            extra_by_field.setdefault(extra.resource_field, []).append(extra)
+            extras_by_field.setdefault(extra.resource_field, []).append(extra)
     output = dict(data)
-    for field_name, extras in extra_by_field.items():
-        if extras[0].is_list:
-            output[field_name] = [
-                extra.content_parsed or extra.content for extra in extras if extra.content_parsed or extra.content
-            ]
-        else:
-            output[field_name] = extras[0].content_parsed or extras[0].content
+    for field_name, extras in extras_by_field.items():
+        contents = [extra.content_parsed or extra.content for extra in extras]
+        output[field_name] = [content for content in contents if content] if extras[0].is_list else contents[0]
         for remove_field in extras[0].remove_fields:
             output.pop(remove_field, None)
     return output

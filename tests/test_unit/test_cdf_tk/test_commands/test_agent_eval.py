@@ -496,7 +496,9 @@ class TestAgentIdentity:
                 {**LOCAL_AGENT, "instructions": "{{ instructions }}"}, {}, "contains Toolkit variables", id="variables"
             ),
             pytest.param("externalId: [unclosed", {}, "Failed to parse", id="invalid yaml"),
-            pytest.param({**LOCAL_AGENT, "externalId": " "}, {}, "externalId cannot be empty", id="empty external id"),
+            pytest.param(
+                {**LOCAL_AGENT, "externalId": " "}, {}, "externalId is missing or empty", id="empty external id"
+            ),
             pytest.param(
                 {**LOCAL_AGENT, "tools": [{"type": "askDocument", "name": "ask_document", "description": ""}]},
                 {},
