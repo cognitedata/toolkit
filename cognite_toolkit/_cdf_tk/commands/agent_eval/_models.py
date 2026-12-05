@@ -63,11 +63,9 @@ class ToolCall:
         return truncate(" ".join(_compact_json(self.result).split()), max_chars)
 
     def dump(self) -> dict[str, JsonValue]:
-        """The call as it is in report.json."""
+        """The call as it is in report.json. A call recorded from a confirmation has no result."""
         output: dict[str, JsonValue] = {"name": self.name, "input": self.input}
-        if self.synthesized:
-            output["synthesized"] = True
-        else:
+        if not self.synthesized:
             output["result"] = self.result
         return output
 

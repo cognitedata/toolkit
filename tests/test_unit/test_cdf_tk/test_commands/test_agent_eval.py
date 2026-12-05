@@ -22,7 +22,7 @@ from cognite_toolkit._cdf_tk.commands.agent_eval._judge import (
     JUDGE_MODEL_ENV,
     resolve_judge_model_id,
 )
-from cognite_toolkit._cdf_tk.commands.agent_eval._models import EvalTool
+from cognite_toolkit._cdf_tk.commands.agent_eval._models import EvalTool, ToolCall
 from cognite_toolkit._cdf_tk.commands.agent_eval._runner import EvalRunner
 from cognite_toolkit._cdf_tk.commands.agent_eval._suite import (
     check_tool_scorers_have_tools,
@@ -715,3 +715,8 @@ class TestTracesAndReport:
         markdown = (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
         assert "## PASS: `pumps`" in markdown
         assert f"Wrote eval report: {tmp_path / 'report' / 'report.md'}" in output
+
+    def test_report_tool_call_from_confirmation_has_no_result(self) -> None:
+        call = ToolCall("delete_asset", {"id": 1}, synthesized=True)
+
+        assert call.dump() == {"name": "delete_asset", "input": {"id": 1}}
