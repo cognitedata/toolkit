@@ -6,6 +6,7 @@ with `explanation` and `label`, followed by the Phoenix prompt template with the
 """
 
 import json
+import os
 import re
 from collections.abc import Sequence
 from typing import Any
@@ -19,13 +20,15 @@ from ._scorers import ScorerBase, ScoringContext
 from ._service import EvalService
 
 DEFAULT_JUDGE_MODEL = "azure/gpt-5"
+JUDGE_MODEL_ENV = "EVAL_JUDGE_MODEL"
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 
 
-def resolve_judge_model_id(agent_model: str | None = None) -> str:
-    """The judge model: the agent's model, then azure/gpt-5."""
-    if agent_model and agent_model.strip():
-        return agent_model.strip()
+def resolve_judge_model_id(judge_model: str | None = None, agent_model: str | None = None) -> str:
+    """The judge model: --judge-model, then EVAL_JUDGE_MODEL, then the agent's model, then azure/gpt-5."""
+    for candidate in (judge_model, os.environ.get(JUDGE_MODEL_ENV), agent_model):
+        if candidate and candidate.strip():
+            return candidate.strip()
     return DEFAULT_JUDGE_MODEL
 
 

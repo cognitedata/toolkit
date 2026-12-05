@@ -17,15 +17,29 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
 from cognite_toolkit._cdf_tk.client.testing import ToolkitClientMock
 from cognite_toolkit._cdf_tk.commands.agent_eval import AgentEvalCommand, AgentEvalError
 from cognite_toolkit._cdf_tk.commands.agent_eval._agent_file import resolve_agent_file
-from cognite_toolkit._cdf_tk.commands.agent_eval._judge import DEFAULT_JUDGE_MODEL
+from cognite_toolkit._cdf_tk.commands.agent_eval._judge import (
+    DEFAULT_JUDGE_MODEL,
+    JUDGE_MODEL_ENV,
+    resolve_judge_model_id,
+)
 from cognite_toolkit._cdf_tk.commands.agent_eval._models import EvalTool
 from cognite_toolkit._cdf_tk.commands.agent_eval._runner import EvalRunner
-from cognite_toolkit._cdf_tk.commands.agent_eval._suite import check_tool_scorers_have_tools, load_eval_cases
+from cognite_toolkit._cdf_tk.commands.agent_eval._suite import (
+    check_tool_scorers_have_tools,
+    filter_eval_cases,
+    load_eval_cases,
+)
 from cognite_toolkit._cdf_tk.commands.agent_eval.command import AgentEvalResult
 from cognite_toolkit._cdf_tk.utils.file import yaml_safe_dump
 from tests.test_unit.utils import MockQuestionary
 
 # Eval suites are built as dicts and written to eval/eval.yaml.
+
+
+@pytest.fixture(autouse=True)
+def no_judge_model_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep a developer's EVAL_JUDGE_MODEL from changing the judge model the tests expect."""
+    monkeypatch.delenv(JUDGE_MODEL_ENV, raising=False)
 
 
 def suite(*cases: dict, **root: Any) -> dict:
@@ -185,6 +199,56 @@ class TestLoadEvalCases:
             check_tool_scorers_have_tools(cases, agent_tools=None)
         # The agent definition's tools count.
         check_tool_scorers_have_tools(cases, agent_tools=[EvalTool(name="t", description="A tool")])
+
+    @pytest.mark.parametrize(
+        "case_ids, tags, expected",
+        [
+            pytest.param(None, None, ["a", "b", "c"], id="no filter"),
+            pytest.param(["a", "c"], None, ["a", "c"], id="case ids"),
+            pytest.param(None, ["smoke"], ["a", "b"], id="tag"),
+            pytest.param(["b", "c"], ["smoke"], ["b"], id="case ids and tag"),
+        ],
+    )
+    def test_filter_cases(
+        self, tmp_path: Path, case_ids: list[str] | None, tags: list[str] | None, expected: list[str]
+    ) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        write_suite(
+            tmp_path,
+            suite(case("a", scored, tags=["smoke"]), case("b", scored, tags=["smoke", "slow"]), case("c", scored)),
+        )
+
+        cases = filter_eval_cases(load_eval_cases(tmp_path), case_ids, tags)
+
+        assert [case.id for case in cases] == expected
+
+    def test_filter_matching_nothing(self, tmp_path: Path) -> None:
+        write_suite(tmp_path, suite(case("a", turn("Hi", correctness("Greets")))))
+
+        with pytest.raises(AgentEvalError, match=r"No eval cases matched the filter\."):
+            filter_eval_cases(load_eval_cases(tmp_path), ["missing"], None)
+
+
+@pytest.mark.parametrize(
+    "judge_model, env, agent_model, expected",
+    [
+        pytest.param("flag/model", "env/model", "agent/model", "flag/model", id="flag"),
+        pytest.param(None, "env/model", "agent/model", "env/model", id="environment variable"),
+        pytest.param(None, None, "agent/model", "agent/model", id="agent model"),
+        pytest.param(None, None, None, DEFAULT_JUDGE_MODEL, id="default"),
+    ],
+)
+def test_resolve_judge_model_id(
+    judge_model: str | None,
+    env: str | None,
+    agent_model: str | None,
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if env is not None:
+        monkeypatch.setenv(JUDGE_MODEL_ENV, env)
+
+    assert resolve_judge_model_id(judge_model, agent_model) == expected
 
 
 @pytest.mark.usefixtures("disable_gzip")
@@ -562,3 +626,15 @@ class TestAgentIdentity:
 
         # @cognite/cli keeps repeated underscores when it names the file after the folder.
         assert resolve_agent_file(directory) == directory / "my__agent.agent.yaml"
+
+    def test_fail_fast_skips_remaining_cases(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        judge.return_value = judge_reply("incorrect", "Wrong")
+        scored = turn("Hi", correctness("Greets"))
+
+        result, output = run_eval(
+            None, suite(case("a", scored), case("b", scored), case("c", scored)), external_id="x", fail_fast=True
+        )
+
+        assert [result.eval_case.id for result in result.summary.results] == ["a"]
+        assert result.summary.skipped_cases == 2
+        assert "Stopped early (--fail-fast): 2 case(s) not run." in output
