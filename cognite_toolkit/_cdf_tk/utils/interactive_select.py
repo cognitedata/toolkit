@@ -870,13 +870,15 @@ class DataModelingSelect:
             message = f"In which Space{'(s)' if multiselect else ''} do you want to {self.operation} instances?"
         choices = [
             Choice(title=f"{space} ({count:,} instances)", value=space)
-            for space, count in sorted(count_by_space.items(), key=lambda item: item[1], reverse=True)
+            for space, count in sorted(count_by_space.items(), key=lambda item: (item[0], item[1]), reverse=True)
         ]
         if multiselect:
             selected_spaces = questionary.checkbox(
                 message,
                 choices=choices,
                 validate=lambda choices: True if choices else "You must select at least one space.",
+                use_jk_keys=False,
+                use_search_filter=True,
             ).unsafe_ask()
         else:
             selected_spaces = questionary.select(message, choices=choices).unsafe_ask()
