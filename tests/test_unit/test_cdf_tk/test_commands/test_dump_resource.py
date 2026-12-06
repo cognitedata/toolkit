@@ -1384,7 +1384,7 @@ class TestSpaceFinder:
             finder = SpaceFinder(client, None)
             selected = finder._interactive_select()
 
-        assert selected == ("spaceB", "spaceA")
+        assert selected == ("spaceB", "spaceC")
 
 
 class TestDumpSpaces:
