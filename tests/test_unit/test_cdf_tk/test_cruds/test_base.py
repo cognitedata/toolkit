@@ -361,8 +361,8 @@ class TestResourceBaseIOs:
         duplicated: dict[str, Counter[str]] = defaultdict(Counter)
         for cruds in RESOURCE_BASE_IO_BY_FOLDER_NAME_INCLUDE_ALPHA.values():
             for crud in cruds:
-                # Todo: Remove in v1.0
                 if crud.folder_name == "data_modeling":
+                    # Todo: Remove in v1.0
                     continue
                 if crud is GroupResourceScopedIO:
                     # GroupResourceScopedIO is a special case that is allowed to have the same kind as GroupIO
