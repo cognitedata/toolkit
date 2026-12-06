@@ -359,11 +359,12 @@ authentication:
 class TestResourceCRUDs:
     def test_unique_kind_by_folder(self):
         kind = defaultdict(list)
-        for crud in RESOURCE_IO_LIST:
-            # Todo: Remove in v1.0
-            if crud.folder_name == "data_modeling":
-                continue
-            kind[crud.folder_name].append(crud.kind)
+        for cruds in RESOURCE_BASE_IO_BY_FOLDER_NAME_INCLUDE_ALPHA.values():
+            for crud in cruds:
+                # Todo: Remove in v1.0
+                if crud.folder_name == "data_modeling":
+                    continue
+                kind[crud.folder_name].append(crud.kind)
 
         duplicated = {folder: Counter(kinds) for folder, kinds in kind.items() if len(set(kinds)) != len(kinds)}
         # we have two types Group loaders, one for scoped and one for all
