@@ -1,7 +1,7 @@
 """`cdf dev run agent-eval`: run an eval suite against an Atlas AI agent, the same way as `cognite agents eval`."""
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import questionary
@@ -23,6 +23,7 @@ from ._runner import (
     CaseResult,
     EvalRunner,
     EvalSummary,
+    WarnFn,
     case_verdict_passed,
     count_verdict_passes,
     is_unexpected_pass,
@@ -32,6 +33,7 @@ from ._suite import EvalCase, check_tool_scorers_have_tools, filter_eval_cases, 
 
 # Cognite's system agents. Only these accept extra subagents in the session context.
 SYSTEM_AGENT_PREFIX = "cdf_"
+PUBLISHED_LABEL = "published"
 
 
 def format_session_context(context: AgentChatContextInformation | None) -> str:
@@ -111,6 +113,12 @@ class AgentEvalCommand(ToolkitCommand):
             The eval summary. `has_failures` is True if any case did not meet expectations.
         """
         out = client.console
+
+        def warn(message: str, hint: str | None = None) -> None:
+            out.print(f"[yellow]{escape(message)}[/]")
+            if hint:
+                out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
+
         if external_id is not None and not external_id.strip():
             raise AgentEvalError("--external-id cannot be empty.", hint="Provide a valid agent external ID.")
         directory = (directory or Path.cwd()).resolve()
@@ -126,13 +134,9 @@ class AgentEvalCommand(ToolkitCommand):
             cases = self._select_cases(cases)
         agent_external_id = agent.external_id
         self._check_runtime_subagents_allowed(agent_external_id, cases)
+        cases = self._drop_unpublished_subagents(client, cases, warn)
         agent_tools = [EvalTool(name=tool.name, description=tool.description) for tool in agent.tools or []]
         check_tool_scorers_have_tools(cases, agent_tools)
-
-        def warn(message: str, hint: str | None = None) -> None:
-            out.print(f"[yellow]{escape(message)}[/]")
-            if hint:
-                out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
 
         service = EvalService(client, agent_external_id)
         judge_model_id = resolve_judge_model_id(judge_model, agent.model)
@@ -192,10 +196,45 @@ class AgentEvalCommand(ToolkitCommand):
             raise AgentEvalError(
                 "Runtime subagents are only supported when evaluating a Cognite builtin agent (external ID "
                 f"starting with `{SYSTEM_AGENT_PREFIX}`).",
-                hint="Remove runtime subagents (additionalSubagents) from: "
+                hint="Remove runtime subagents (additionalSubagents or includeExtension) from: "
                 f"{', '.join(with_subagents)}. Or evaluate a Cognite builtin agent with --external-id "
                 f"{SYSTEM_AGENT_PREFIX}<name>.",
             )
+
+    @staticmethod
+    def _drop_unpublished_subagents(client: ToolkitClient, cases: list[EvalCase], warn: WarnFn) -> list[EvalCase]:
+        """Drop the subagents of a published extension that do not exist or are not published.
+
+        Atlas runs only the published subagents of a published extension, so the eval does the same.
+        """
+        wanted = list(dict.fromkeys(name for case in cases for name in case.published_subagents or []))
+        if not wanted:
+            return cases
+        try:
+            found = client.agents.retrieve([ExternalId(external_id=name) for name in wanted], ignore_unknown_ids=True)
+        except ToolkitAPIError as error:
+            raise wrap_api_error(error, "Looking up the subagents of the published extension") from error
+        labels = {agent.external_id: agent.labels or [] for agent in found}
+        missing = [name for name in wanted if name not in labels]
+        unpublished = [name for name in wanted if name in labels and PUBLISHED_LABEL not in labels[name]]
+        for name in unpublished:
+            warn(f'Warning: subagent "{name}" in the published includeExtension is not published; ignoring it.', None)
+        for name in missing:
+            warn(f'Warning: subagent "{name}" in the published includeExtension does not exist; ignoring it.', None)
+        ignored = {*missing, *unpublished}
+        if not ignored:
+            return cases
+        output: list[EvalCase] = []
+        for case in cases:
+            context = case.context_information
+            if not case.published_subagents or context is None or not context.subagents:
+                output.append(case)
+                continue
+            kept = [name for name in context.subagents if name not in ignored]
+            values = context.model_dump(exclude_unset=True, exclude={"subagents"})
+            new_context = AgentChatContextInformation(**values, **({"subagents": kept} if kept else {}))
+            output.append(replace(case, context_information=new_context))
+        return output
 
     @staticmethod
     def _retrieve_agent(client: ToolkitClient, external_id: str) -> AgentResponse:

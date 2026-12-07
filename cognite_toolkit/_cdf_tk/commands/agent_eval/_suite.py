@@ -18,7 +18,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import AgentChat
 from cognite_toolkit._cdf_tk.utils.file import read_yaml_content
 from cognite_toolkit._cdf_tk.validation import humanize_validation_error
 
-from ._context import LevelContext, SessionContextFields, cascade, level_context, to_context_information
+from ._context import ExtensionReader, LevelContext, SessionContextFields, cascade, to_context_information
 from ._errors import AgentEvalError
 from ._models import EvalModel, EvalTool, ToolList
 from ._scorers import Scorer, ToolScorer
@@ -76,6 +76,8 @@ class EvalCase:
     tools: list[EvalTool] | None = None
     # Sent with each chat request of the case.
     context_information: AgentChatContextInformation | None = None
+    # The case's subagents, if they came from a published system agent extension.
+    published_subagents: list[str] | None = None
 
 
 def display_source(directory: Path, path: Path) -> str:
@@ -141,15 +143,18 @@ def load_eval_cases(directory: Path) -> list[EvalCase]:
     """Load the eval cases of the suite in a directory, including the cases of the files it includes."""
     eval_dir, root_path = resolve_eval_suite(directory)
     root_source = display_source(directory, root_path)
+    extensions = ExtensionReader(eval_dir)
     root = _validate(EvalSuiteYAML, root_path)
-    root_context = level_context(root)
-    cases = [_build_case(case, root_source, root, root_context) for case in root.cases or []]
+    root_context = extensions.resolve(root)
+    cases = [_build_case(case, root_source, extensions, root, root_context) for case in root.cases or []]
     for include in root.include or []:
         path = eval_dir / include
         file = _validate(EvalSuiteFileYAML, path)
         source = display_source(directory, path)
-        file_context = level_context(file)
-        cases.extend(_build_case(case, source, root, root_context, file, file_context) for case in file.cases)
+        file_context = extensions.resolve(file)
+        cases.extend(
+            _build_case(case, source, extensions, root, root_context, file, file_context) for case in file.cases
+        )
 
     if not cases:
         raise AgentEvalError("No eval cases found.", hint=f"Add a cases list or an include field to {root_source}.")
@@ -192,6 +197,7 @@ def _validate(model: type[TModel], path: Path) -> TModel:
 def _build_case(
     case: EvalCaseYAML,
     source: str,
+    extensions: ExtensionReader,
     root: EvalSuiteYAML,
     root_context: LevelContext,
     file: EvalSuiteFileYAML | None = None,
@@ -202,7 +208,7 @@ def _build_case(
     tags = list(dict.fromkeys([*file_tags, *(case.tags or [])])) if file_tags else case.tags
     file_tools = file.tools if file else None
     tools = next((tools for tools in (case.tools, file_tools, root.tools) if tools is not None), None)
-    context = cascade(root_context, file_context, level_context(case))
+    context = cascade(root_context, file_context, extensions.resolve(case))
     return EvalCase(
         id=case.id,
         turns=case.turns,
@@ -211,6 +217,7 @@ def _build_case(
         tags=tags,
         tools=tools,
         context_information=to_context_information(context, case.id),
+        published_subagents=context.published_subagents or None,
     )
 
 
