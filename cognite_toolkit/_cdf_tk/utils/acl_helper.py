@@ -62,10 +62,10 @@ def as_instance_acl_actions(
 
 def as_list_write_actions(
     actions: set[Literal["READ", "WRITE"]],
-) -> list[Literal["READ", "WRITE", "LIST"]]:
-    acl_actions: list[Literal["READ", "WRITE", "LIST"]] = []
+) -> list[Literal["WRITE", "LIST"]]:
+    acl_actions: list[Literal["WRITE", "LIST"]] = []
     if "READ" in actions:
-        acl_actions.extend(["LIST"])
+        acl_actions.append("LIST")
     if "WRITE" in actions:
         acl_actions.append("WRITE")
     return acl_actions
