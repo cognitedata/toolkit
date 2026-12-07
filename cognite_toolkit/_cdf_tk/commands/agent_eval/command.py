@@ -27,11 +27,11 @@ from ._runner import (
     count_verdict_passes,
     is_unexpected_pass,
 )
-from ._service import EvalService, wrap_api_error
+from ._service import SYSTEM_AGENT_PREFIX, EvalService, chat_route, wrap_api_error
 from ._suite import EvalCase, check_tool_scorers_have_tools, filter_eval_cases, load_eval_cases
 
-# Cognite's system agents. Only these accept extra subagents in the session context.
-SYSTEM_AGENT_PREFIX = "cdf_"
+# The Atlas AI system agent, offered first when selecting the agent.
+SYSTEM_AGENT_EXTERNAL_ID = "cdf_atlas_ai"
 
 
 def format_session_context(context: AgentChatContextInformation | None) -> str:
@@ -119,14 +119,16 @@ class AgentEvalCommand(ToolkitCommand):
         cases = filter_eval_cases(all_cases, case_filter, tag_filter)
         sources = list(dict.fromkeys(case.source for case in all_cases))
         multi_source = len(sources) > 1
-        agent = (
-            self._retrieve_agent(client, external_id.strip()) if external_id is not None else self._select_agent(client)
-        )
+        agent_external_id = external_id.strip() if external_id is not None else self._select_agent(client)
+        # None for a system agent that cannot be retrieved, which then has no model and tools to fall back on.
+        agent = self._retrieve_agent(client, agent_external_id)
         if interactive and not case_filter and not tag_filter and len(cases) > 1:
             cases = self._select_cases(cases)
-        agent_external_id = agent.external_id
+        agent_model = agent.model if agent is not None else None
+        agent_tools = (
+            [EvalTool(name=tool.name, description=tool.description) for tool in agent.tools or []] if agent else []
+        )
         self._check_runtime_subagents_allowed(agent_external_id, cases)
-        agent_tools = [EvalTool(name=tool.name, description=tool.description) for tool in agent.tools or []]
         check_tool_scorers_have_tools(cases, agent_tools)
 
         def warn(message: str, hint: str | None = None) -> None:
@@ -135,7 +137,7 @@ class AgentEvalCommand(ToolkitCommand):
                 out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
 
         service = EvalService(client, agent_external_id)
-        judge_model_id = resolve_judge_model_id(judge_model, agent.model)
+        judge_model_id = resolve_judge_model_id(judge_model, agent_model)
         if interactive and configured_judge_model(judge_model) is None:
             judge_model_id = self._select_judge_model(client, judge_model_id)
         runner = EvalRunner(
@@ -174,7 +176,7 @@ class AgentEvalCommand(ToolkitCommand):
             out.print(f"[yellow]Stopped early (--fail-fast): {summary.skipped_cases} case(s) not run.[/]")
         report_path: Path | None = None
         if report_dir is not None:
-            meta = {"agentExternalId": agent_external_id, "judgeModelId": judge_model_id, "route": "public"}
+            meta = {"agentExternalId": agent_external_id, "judgeModelId": judge_model_id, "route": service.route}
             try:
                 report_path = write_report(report_dir.resolve(), summary, meta)
             except OSError as error:
@@ -198,11 +200,14 @@ class AgentEvalCommand(ToolkitCommand):
             )
 
     @staticmethod
-    def _retrieve_agent(client: ToolkitClient, external_id: str) -> AgentResponse:
+    def _retrieve_agent(client: ToolkitClient, external_id: str) -> AgentResponse | None:
+        """The deployed agent. None for a system agent (cdf_*) that is not returned by the agents API."""
         try:
             agents = client.agents.retrieve([ExternalId(external_id=external_id)], ignore_unknown_ids=True)
         except ToolkitAPIError as error:
             raise wrap_api_error(error, f'Retrieving agent "{external_id}"') from error
+        if not agents and chat_route(external_id) == "internal":
+            return None
         if not agents:
             raise AgentEvalError(
                 f'Agent "{external_id}" not found in project {client.config.project}.',
@@ -211,13 +216,15 @@ class AgentEvalCommand(ToolkitCommand):
         return agents[0]
 
     @staticmethod
-    def _select_agent(client: ToolkitClient) -> AgentResponse:
+    def _select_agent(client: ToolkitClient) -> str:
+        """The external ID of an agent in the project, or of the Atlas AI system agent, which is listed first."""
         agents = sorted(client.agents.list(limit=None), key=lambda agent: agent.name.casefold())
-        if not agents:
-            raise AgentEvalError(
-                f"No agents found in project {client.config.project}.", hint="Deploy an agent before running evals."
-            )
-        choices = [questionary.Choice(title=f"{agent.name} ({agent.external_id})", value=agent) for agent in agents]
+        choices = [questionary.Choice(title=f"Atlas AI ({SYSTEM_AGENT_EXTERNAL_ID})", value=SYSTEM_AGENT_EXTERNAL_ID)]
+        choices.extend(
+            questionary.Choice(title=f"{agent.name} ({agent.external_id})", value=agent.external_id)
+            for agent in agents
+            if agent.external_id != SYSTEM_AGENT_EXTERNAL_ID
+        )
         return questionary.select("Select the agent to evaluate", choices=choices).unsafe_ask()
 
     @staticmethod

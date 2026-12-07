@@ -11,7 +11,6 @@ import respx
 from rich.console import Console
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
-from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
     AgentChatResponse,
     AgentChatToolConfirmationRequest,
@@ -481,6 +480,7 @@ class TestAgentEvalCommand:
         self,
         tmp_path: Path,
         toolkit_config: ToolkitClientConfig,
+        deployed: respx.Route,
         agent_chat: respx.Route,
         judge: respx.Route,
         monkeypatch: pytest.MonkeyPatch,
@@ -499,8 +499,7 @@ class TestAgentEvalCommand:
 
             return staticmethod(ask)
 
-        agent = AgentResponse.model_validate(DEPLOYED_AGENT)
-        monkeypatch.setattr(AgentEvalCommand, "_select_agent", prompt("agent", lambda client: agent))
+        monkeypatch.setattr(AgentEvalCommand, "_select_agent", prompt("agent", lambda client: "my_agent"))
         monkeypatch.setattr(AgentEvalCommand, "_select_cases", prompt("cases", lambda cases: cases))
         monkeypatch.setattr(
             AgentEvalCommand, "_select_judge_model", prompt("judge model", lambda client, default: default)
@@ -551,6 +550,33 @@ class TestAgentEvalCommand:
         assert selected == "azure/gpt-5"
         assert offered == ["custom/model", "azure/gpt-4.1", "azure/gpt-5"]
 
+    def test_system_agent_uses_internal_chat_route(
+        self,
+        tmp_path: Path,
+        toolkit_config: ToolkitClientConfig,
+        respx_mock: respx.MockRouter,
+        deployed: respx.Route,
+        judge: respx.Route,
+    ) -> None:
+        # System agents are not returned by the agents API, so there is no model or tools to fall back on.
+        deployed.return_value = httpx2.Response(200, json={"items": []})
+        internal_chat = respx_mock.post(toolkit_config.create_api_url("/ai/internal/agents/chat")).mock(
+            return_value=agent_reply("Hello!")
+        )
+        judge.return_value = judge_reply("correct", "Greets")
+        write_suite(tmp_path, suite(case("greets", turn("Hi", correctness("Greets")))))
+        client = ToolkitClient(toolkit_config, console=Console(file=StringIO(), width=200))
+
+        result = AgentEvalCommand(skip_tracking=True).eval(
+            client, external_id="cdf_atlas_ai", directory=tmp_path, report_dir=tmp_path / "report"
+        )
+
+        assert result.has_failures is False
+        assert request_body(internal_chat.calls[0])["agentExternalId"] == "cdf_atlas_ai"
+        assert request_body(judge.calls[0])["model"] == DEFAULT_JUDGE_MODEL
+        report = json.loads((tmp_path / "report" / "report.json").read_text(encoding="utf-8"))
+        assert report["meta"]["route"] == "internal"
+
     def test_selects_agent_when_no_external_id(self) -> None:
         client = ToolkitClientMock()
         client.agents.list.return_value = [
@@ -566,8 +592,9 @@ class TestAgentEvalCommand:
         with MockQuestionary(AgentEvalCommand.__module__, [answer]):
             selected = AgentEvalCommand._select_agent(client)
 
-        assert selected.external_id == "a"
-        assert titles == ["Alpha (a)", "beta (b)"]
+        assert selected == "cdf_atlas_ai"
+        # The Atlas AI system agent comes first, then the project's agents by name.
+        assert titles == ["Atlas AI (cdf_atlas_ai)", "Alpha (a)", "beta (b)"]
 
     def test_multi_turn_case_with_tool_scorers(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
         agent_chat.side_effect = [
