@@ -856,3 +856,123 @@ def test_writes_report(tmp_path: Path, toolkit_config: ToolkitClientConfig, resp
         {"name": "find_assets", "input": {"query": "pump"}, "result": {}}
     ]
     assert (report_dir / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"
+
+
+PUMPS_MODEL = {"space": "sp", "externalId": "Pumps", "version": "v1"}
+
+
+class TestSessionContext:
+    def write(self, root: Path, content: dict, files: dict[str, dict] | None = None) -> None:
+        write_suite(root, content)
+        for name, file_content in (files or {}).items():
+            (root / "eval" / name).write_text(yaml_safe_dump(file_content), encoding="utf-8")
+
+    def test_cascades_from_root_to_file_to_case(self, tmp_path: Path) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        self.write(
+            tmp_path,
+            {
+                "include": ["more.yaml"],
+                "dataModels": [PUMPS_MODEL],
+                "instanceSpaces": ["root_space"],
+                "appContext": "Root context.",
+                "additionalSkills": ["root_skill"],
+                "cases": [case("root", scored)],
+            },
+            {
+                "more.yaml": {
+                    "instanceSpaces": ["file_space"],
+                    "additionalInstructions": "Draft rules.",
+                    "additionalSkills": ["draft_skill"],
+                    "cases": [
+                        case("file", scored),
+                        case("own", scored, appContext="Case context.", additionalSkills=[], additionalInstructions=""),
+                    ],
+                },
+            },
+        )
+
+        contexts = [c.context_information.dump() for c in load_eval_cases(tmp_path) if c.context_information]
+
+        assert contexts == [
+            {
+                "dataModels": [PUMPS_MODEL],
+                "instanceSpaces": ["root_space"],
+                "appContext": "Root context.",
+                "skills": ["root_skill"],
+            },
+            {
+                "dataModels": [PUMPS_MODEL],
+                "instanceSpaces": ["file_space"],
+                "appContext": "Root context.\n\nDraft rules.",
+                "skills": ["draft_skill"],
+            },
+            # Empty values clear what the file set.
+            {"dataModels": [PUMPS_MODEL], "instanceSpaces": ["file_space"], "appContext": "Case context."},
+        ]
+
+    @pytest.mark.parametrize(
+        "root, files, message",
+        [
+            pytest.param(
+                {"dataModels": [PUMPS_MODEL]}, {}, 'Case "a" declares dataModels without instanceSpaces', id="pairing"
+            ),
+            pytest.param(
+                {"additionalSubagents": ["a", "a"]}, {}, "subagent IDs must be unique", id="duplicate subagents"
+            ),
+        ],
+    )
+    def test_invalid_context(self, tmp_path: Path, root: dict, files: dict, message: str) -> None:
+        self.write(tmp_path, suite(case("a", turn("Hi", correctness("Greets"))), **root), files)
+
+        with pytest.raises(AgentEvalError) as exc_info:
+            load_eval_cases(tmp_path)
+
+        assert message in str(exc_info.value)
+
+
+@pytest.mark.usefixtures("disable_gzip")
+class TestSessionContextRun:
+    @pytest.fixture
+    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter):
+        def run(content: dict, external_id: str = "my_agent") -> tuple[AgentEvalResult, str]:
+            respx_mock.post(toolkit_config.create_api_url("/ai/agents/byids")).mock(
+                return_value=httpx2.Response(200, json={"items": [{**DEPLOYED_AGENT, "externalId": external_id}]})
+            )
+            write_suite(tmp_path, content)
+            stdout = StringIO()
+            client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+            result = AgentEvalCommand(skip_tracking=True).eval(client, external_id=external_id, directory=tmp_path)
+            return result, stdout.getvalue()
+
+        return run
+
+    @pytest.fixture
+    def agent_chat(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat"))
+
+    @pytest.fixture
+    def judge(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions")).mock(
+            return_value=judge_reply("correct", "Fine")
+        )
+
+    def test_sends_context_with_every_request(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        agent_chat.side_effect = [agent_reply(actions=[TOOL_CONFIRMATION], cursor="c1"), agent_reply("Done.")]
+
+        _, output = run_eval(
+            suite(
+                case("a", turn("Run code", correctness("Runs it"))),
+                dataModels=[PUMPS_MODEL],
+                instanceSpaces=["sp"],
+                appContext="Be brief.",
+            )
+        )
+
+        expected = {"dataModels": [PUMPS_MODEL], "instanceSpaces": ["sp"], "appContext": "Be brief."}
+        assert [request_body(call)["contextInformation"] for call in agent_chat.calls] == [expected, expected]
+        assert "Session context: 1 data model(s), 1 space(s), app context" in output
+
+    def test_runtime_subagents_need_system_agent(self, run_eval) -> None:
+        with pytest.raises(AgentEvalError, match="Runtime subagents are only supported"):
+            run_eval(suite(case("a", turn("Hi", correctness("Greets"))), additionalSubagents=["helper"]))
