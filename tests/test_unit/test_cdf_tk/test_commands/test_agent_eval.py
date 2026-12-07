@@ -703,3 +703,31 @@ def test_format_result_keeps_string_values() -> None:
 
     assert call.format_result() == '{"rows":"a  b\\nc","count":2}'
     assert call.format_result(max_chars=10) == '{"rows":"a… (18 more chars)'
+
+
+@pytest.mark.usefixtures("disable_gzip")
+def test_writes_report(tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> None:
+    respx_mock.post(toolkit_config.create_api_url("/ai/agents/byids")).mock(
+        return_value=httpx2.Response(200, json={"items": [DEPLOYED_AGENT]})
+    )
+    respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat")).mock(
+        return_value=agent_reply("Two pumps.", cursor="c1", tool_calls={"find_assets": {"query": "pump"}})
+    )
+    respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions")).mock(
+        return_value=judge_reply("correct", "Lists the pumps")
+    )
+    write_suite(tmp_path, suite(case("pumps", turn("Which pumps?", correctness("Lists pumps")))))
+    report_dir = tmp_path / "report"
+
+    result = AgentEvalCommand(skip_tracking=True).eval(
+        ToolkitClient(toolkit_config), external_id="my_agent", directory=tmp_path, report_dir=report_dir
+    )
+
+    assert result.report_path == report_dir / "report.json"
+    report = json.loads(result.report_path.read_text(encoding="utf-8"))
+    assert report["summary"]["metExpectations"] == 1
+    assert report["cases"][0]["durationMs"] == report["summary"]["durationMs"] >= 0
+    assert report["cases"][0]["turns"][0]["toolCalls"] == [
+        {"name": "find_assets", "input": {"query": "pump"}, "result": {}}
+    ]
+    assert (report_dir / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"

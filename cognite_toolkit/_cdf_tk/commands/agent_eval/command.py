@@ -17,6 +17,7 @@ from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 from ._errors import AgentEvalError
 from ._judge import CdfJudge, configured_judge_model, resolve_judge_model_id
 from ._models import TOOL_TEXT_LIMIT, EvalTool, ToolCall, truncate
+from ._report import write_report
 from ._runner import (
     CaseResult,
     EvalRunner,
@@ -36,6 +37,8 @@ def _indent(text: str, level: int = 1) -> str:
 class AgentEvalResult:
     summary: EvalSummary
     has_failures: bool
+    # report.json, if --report-dir was given and it was written.
+    report_path: Path | None = None
 
 
 class AgentEvalCommand(ToolkitCommand):
@@ -52,6 +55,7 @@ class AgentEvalCommand(ToolkitCommand):
         fail_fast: bool = False,
         fail_on_tool_confirmation: bool = False,
         verbose: bool = False,
+        report_dir: Path | None = None,
     ) -> AgentEvalResult:
         """Run the eval cases of an agent project directory against a deployed agent.
 
@@ -69,6 +73,7 @@ class AgentEvalCommand(ToolkitCommand):
             fail_fast: Stop after the first case that does not meet expectations.
             fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
             verbose: Also print the agent's answers and the results of its tool calls.
+            report_dir: Write report.json to this directory.
 
         Returns:
             The eval summary. `has_failures` is True if any case did not meet expectations.
@@ -88,7 +93,7 @@ class AgentEvalCommand(ToolkitCommand):
         agent_tools = [EvalTool(name=tool.name, description=tool.description) for tool in agent.tools or []]
         check_tool_scorers_have_tools(cases, agent_tools)
 
-        def warn(message: str, hint: str | None) -> None:
+        def warn(message: str, hint: str | None = None) -> None:
             out.print(f"[yellow]{escape(message)}[/]")
             if hint:
                 out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
@@ -125,7 +130,16 @@ class AgentEvalCommand(ToolkitCommand):
         out.print(f"\n[bold {'red' if has_failures else 'green'}]{met}[/]")
         if summary.skipped_cases:
             out.print(f"[yellow]Stopped early (--fail-fast): {summary.skipped_cases} case(s) not run.[/]")
-        return AgentEvalResult(summary=summary, has_failures=has_failures)
+        report_path: Path | None = None
+        if report_dir is not None:
+            meta = {"agentExternalId": agent_external_id, "judgeModelId": judge_model_id, "route": "public"}
+            try:
+                report_path = write_report(report_dir.resolve(), summary, meta)
+            except OSError as error:
+                warn(f"Warning: failed to write eval report: {error}")
+            else:
+                out.print(f"Wrote eval report: {escape(str(report_path))}")
+        return AgentEvalResult(summary=summary, has_failures=has_failures, report_path=report_path)
 
     @staticmethod
     def _retrieve_agent(client: ToolkitClient, external_id: str) -> AgentResponse:
