@@ -633,3 +633,42 @@ class TestAgentEvalCommand:
 
         assert isinstance(reply.pending_action, AgentChatToolConfirmationRequest)
         assert [call.name for call in reply.tool_calls] == ["run_code"]
+
+
+@pytest.mark.usefixtures("disable_gzip")
+class TestToolCallOutput:
+    @pytest.fixture
+    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter):
+        """Runs a case where the agent calls a tool, and returns the command output."""
+        respx_mock.post(toolkit_config.create_api_url("/ai/agents/byids")).mock(
+            return_value=httpx2.Response(200, json={"items": [DEPLOYED_AGENT]})
+        )
+        respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat")).mock(
+            return_value=agent_reply("Two pumps.", cursor="c1", tool_calls={"find_assets": {"query": "pump"}})
+        )
+        respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions")).mock(
+            return_value=judge_reply("correct", "Lists the pumps")
+        )
+
+        def run(verbose: bool) -> str:
+            write_suite(tmp_path, suite(case("pumps", turn("Which pumps?", correctness("Lists pumps")))))
+            stdout = StringIO()
+            client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+            AgentEvalCommand(skip_tracking=True).eval(
+                client, external_id="my_agent", directory=tmp_path, verbose=verbose
+            )
+            return stdout.getvalue()
+
+        return run
+
+    @pytest.mark.parametrize(
+        "verbose, expected",
+        [
+            pytest.param(False, 'toolsCalled:\n    find_assets(query="pump")\n', id="default"),
+            pytest.param(
+                True, 'answer: Two pumps.\n  toolsCalled:\n    find_assets(query="pump") → {}\n', id="verbose"
+            ),
+        ],
+    )
+    def test_prints_tool_calls(self, run_eval, verbose: bool, expected: str) -> None:
+        assert expected in run_eval(verbose)
