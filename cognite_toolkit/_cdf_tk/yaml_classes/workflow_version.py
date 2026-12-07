@@ -277,8 +277,49 @@ class FunctionAppTask(TaskDefinition):
     parameters: FunctionAppTaskParameters
 
 
+class IcebergSyncParameters(BaseModelResource):
+    project: str | None = Field(
+        None,
+        description="The CDF project containing the data product and view. Defaults to the target deployment project when omitted.",
+    )
+    data_product_external_id: str = Field(
+        description="The external ID of the Data Product to sync, or a runtime reference like ${workflow.input.dataProductExternalId}.",
+    )
+    space: str = Field(
+        description="The space of the view to sync, or a runtime reference like ${workflow.input.space}.",
+    )
+    view_external_id: str = Field(
+        description="The external ID of the view to sync, or a runtime reference like ${workflow.input.viewExternalId}.",
+    )
+    view_version: str = Field(
+        description="The version of the view to sync, or a runtime reference like ${workflow.input.viewVersion}.",
+    )
+    partition_field: str | None = Field(
+        None,
+        description="Optional field name to partition the Iceberg table by, or a runtime reference like ${workflow.input.partitionField}.",
+    )
+
+
+class IcebergSyncTaskParameters(BaseModelResource):
+    iceberg_sync: IcebergSyncParameters = Field(
+        description="Parameters for syncing a Data Modeling view into an Iceberg table for a Data Product."
+    )
+
+
+class IcebergSyncTask(TaskDefinition):
+    type: Literal["icebergSync"] = "icebergSync"
+    parameters: IcebergSyncTaskParameters
+
+
 Task = Annotated[
-    FunctionTask | TransformationTask | CDFTask | DynamicTask | SubworkflowTask | SimulationTask | FunctionAppTask,
+    FunctionTask
+    | TransformationTask
+    | CDFTask
+    | DynamicTask
+    | SubworkflowTask
+    | SimulationTask
+    | FunctionAppTask
+    | IcebergSyncTask,
     Field(discriminator="type"),
 ]
 

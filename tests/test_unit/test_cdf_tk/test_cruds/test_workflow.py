@@ -19,6 +19,8 @@ from cognite_toolkit._cdf_tk.client.resource_classes.workflow_trigger import (
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_version import (
     CogniteFunctionRef,
     FunctionTaskParameters,
+    IcebergSyncParameters,
+    IcebergSyncTaskParameters,
     LineageInfo,
     SubworkflowTaskParameters,
     Task,
@@ -31,6 +33,7 @@ from cognite_toolkit._cdf_tk.client.testing import monkeypatch_toolkit_client
 from cognite_toolkit._cdf_tk.exceptions import ToolkitCycleError, ToolkitRequiredValueError
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
 from cognite_toolkit._cdf_tk.resource_ios import (
+    DataProductIO,
     FunctionIO,
     SimulatorRoutineIO,
     TransformationIO,
@@ -417,3 +420,215 @@ class TestWorkflowVersionLineageAnnotation:
 
         assert local_by_cdf == {0: 0}
         assert added == []
+
+
+class TestWorkflowVersionIcebergSync:
+    def test_load_resource_file_preserves_workflow_input_references(self) -> None:
+        raw_yaml = """workflowExternalId: cdf_zero-copy-sync-my-dp-1.0.0
+version: "1"
+workflowDefinition:
+  tasks:
+    - externalId: sync-view
+      type: icebergSync
+      parameters:
+        icebergSync:
+          dataProductExternalId: my-dp
+          space: "${workflow.input.space}"
+          viewExternalId: "${workflow.input.viewExternalId}"
+          viewVersion: "${workflow.input.viewVersion}"
+"""
+        filepath = MagicMock(spec=Path)
+        filepath.read_text.return_value = raw_yaml
+        filepath.as_posix.return_value = "sync.WorkflowVersion.yaml"
+
+        with monkeypatch_toolkit_client() as client:
+            loader = WorkflowVersionIO(client)
+            loaded_dicts = loader.load_resource_file(filepath, {"SOME_ENV": "val"})
+
+        iceberg_params = loaded_dicts[0]["workflowDefinition"]["tasks"][0]["parameters"]["icebergSync"]
+        assert iceberg_params == {
+            "dataProductExternalId": "my-dp",
+            "space": "${workflow.input.space}",
+            "viewExternalId": "${workflow.input.viewExternalId}",
+            "viewVersion": "${workflow.input.viewVersion}",
+        }
+
+    def test_load_resource_populates_project_from_client_config_when_omitted(self) -> None:
+        local_dict = {
+            "workflowExternalId": "cdf_zero-copy-sync-my-dp-1.0.0",
+            "version": "1",
+            "workflowDefinition": {
+                "tasks": [
+                    {
+                        "externalId": "sync-view",
+                        "type": "icebergSync",
+                        "parameters": {
+                            "icebergSync": {
+                                "dataProductExternalId": "my-dp",
+                                "space": "${workflow.input.space}",
+                                "viewExternalId": "${workflow.input.viewExternalId}",
+                                "viewVersion": "${workflow.input.viewVersion}",
+                            }
+                        },
+                    }
+                ]
+            },
+        }
+        with monkeypatch_toolkit_client() as client:
+            client.config.project = "target-cdf-project"
+            loader = WorkflowVersionIO(client)
+            request = loader.load_resource(local_dict)
+
+        task_params = request.workflow_definition.tasks[0].parameters
+        assert isinstance(task_params, IcebergSyncTaskParameters)
+        assert task_params.iceberg_sync.project == "target-cdf-project"
+        # Ensure caller dict is not mutated
+        assert "project" not in local_dict["workflowDefinition"]["tasks"][0]["parameters"]["icebergSync"]
+
+    def test_load_resource_preserves_explicit_project(self) -> None:
+        local_dict = {
+            "workflowExternalId": "cdf_zero-copy-sync-my-dp-1.0.0",
+            "version": "1",
+            "workflowDefinition": {
+                "tasks": [
+                    {
+                        "externalId": "sync-view",
+                        "type": "icebergSync",
+                        "parameters": {
+                            "icebergSync": {
+                                "project": "explicit-project",
+                                "dataProductExternalId": "my-dp",
+                                "space": "my_space",
+                                "viewExternalId": "Equipment",
+                                "viewVersion": "v1",
+                            }
+                        },
+                    }
+                ]
+            },
+        }
+        with monkeypatch_toolkit_client() as client:
+            client.config.project = "target-cdf-project"
+            loader = WorkflowVersionIO(client)
+            request = loader.load_resource(local_dict)
+
+        task_params = request.workflow_definition.tasks[0].parameters
+        assert isinstance(task_params, IcebergSyncTaskParameters)
+        assert task_params.iceberg_sync.project == "explicit-project"
+
+    def test_dump_resource_strips_default_project_when_omitted_locally(self) -> None:
+        local_dict = {
+            "workflowExternalId": "cdf_zero-copy-sync-my-dp-1.0.0",
+            "version": "1",
+            "workflowDefinition": {
+                "tasks": [
+                    {
+                        "externalId": "sync-view",
+                        "type": "icebergSync",
+                        "parameters": {
+                            "icebergSync": {
+                                "dataProductExternalId": "my-dp",
+                                "space": "${workflow.input.space}",
+                                "viewExternalId": "${workflow.input.viewExternalId}",
+                                "viewVersion": "${workflow.input.viewVersion}",
+                            }
+                        },
+                    }
+                ]
+            },
+        }
+        cdf_response = WorkflowVersionResponse(
+            workflow_external_id="cdf_zero-copy-sync-my-dp-1.0.0",
+            version="1",
+            workflow_definition=WorkflowDefinition(
+                tasks=[
+                    Task(
+                        external_id="sync-view",
+                        type="icebergSync",
+                        parameters=IcebergSyncTaskParameters(
+                            iceberg_sync=IcebergSyncParameters(
+                                project="target-cdf-project",
+                                data_product_external_id="my-dp",
+                                space="${workflow.input.space}",
+                                view_external_id="${workflow.input.viewExternalId}",
+                                view_version="${workflow.input.viewVersion}",
+                            )
+                        ),
+                    )
+                ]
+            ),
+            created_time=0,
+            last_updated_time=0,
+        )
+        with monkeypatch_toolkit_client() as client:
+            client.config.project = "target-cdf-project"
+            loader = WorkflowVersionIO(client)
+            dumped = loader.dump_resource(cdf_response, local_dict)
+
+        assert dumped == local_dict
+
+    def test_get_dependencies_yields_data_product_when_alpha_flag_enabled(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = FeatureFlag.is_enabled
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: flag is Flags.DATA_PRODUCTS or original(flag))
+        resource = WorkflowVersionYAML.model_validate(
+            {
+                "workflowExternalId": "cdf_zero-copy-sync-my-dp-1.0.0",
+                "version": "1",
+                "workflowDefinition": {
+                    "tasks": [
+                        {
+                            "externalId": "sync-view",
+                            "type": "icebergSync",
+                            "parameters": {
+                                "icebergSync": {
+                                    "dataProductExternalId": "my-dp",
+                                    "space": "${workflow.input.space}",
+                                    "viewExternalId": "${workflow.input.viewExternalId}",
+                                    "viewVersion": "${workflow.input.viewVersion}",
+                                }
+                            },
+                        }
+                    ]
+                },
+            }
+        )
+
+        actual = list(WorkflowVersionIO.get_dependencies(resource))
+
+        assert actual == [
+            (WorkflowIO, ExternalId(external_id="cdf_zero-copy-sync-my-dp-1.0.0")),
+            (DataProductIO, ExternalId(external_id="my-dp")),
+        ]
+
+    def test_get_dependencies_skips_runtime_data_product_ref_or_disabled_flag(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda _flag: False)
+        resource = WorkflowVersionYAML.model_validate(
+            {
+                "workflowExternalId": "cdf_zero-copy-sync-my-dp-1.0.0",
+                "version": "1",
+                "workflowDefinition": {
+                    "tasks": [
+                        {
+                            "externalId": "sync-view",
+                            "type": "icebergSync",
+                            "parameters": {
+                                "icebergSync": {
+                                    "dataProductExternalId": "my-dp",
+                                    "space": "${workflow.input.space}",
+                                    "viewExternalId": "${workflow.input.viewExternalId}",
+                                    "viewVersion": "${workflow.input.viewVersion}",
+                                }
+                            },
+                        }
+                    ]
+                },
+            }
+        )
+
+        assert list(WorkflowVersionIO.get_dependencies(resource)) == [
+            (WorkflowIO, ExternalId(external_id="cdf_zero-copy-sync-my-dp-1.0.0"))
+        ]
