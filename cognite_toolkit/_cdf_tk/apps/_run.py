@@ -63,7 +63,8 @@ class RunApp(typer.Typer):
         directory: Annotated[
             Path | None,
             typer.Argument(
-                help="Agent directory, with eval/eval.yaml. Defaults to the current directory.",
+                help="Agent directory, with eval.yaml or eval/eval.yaml (or a single eval.yaml in a subdirectory). "
+                "Defaults to the current directory.",
                 exists=True,
                 file_okay=False,
                 dir_okay=True,
@@ -116,11 +117,11 @@ class RunApp(typer.Typer):
     ) -> None:
         """Run eval cases for an Atlas AI agent
 
-        Runs the cases in eval/eval.yaml against a deployed Atlas AI agent and scores the answers with an LLM
-        judge. The suite format and the scoring are the same as `cognite agents eval` in @cognite/cli. Without
-        --external-id, you select the agent, the cases to run and the judge model. The command approves the tool
-        calls the agent asks to confirm, and creates a session when the agent asks for one. It exits with code 1
-        if any case does not meet expectations.
+        Runs the cases in eval/eval.yaml, and the files it includes, against a deployed Atlas AI agent and scores
+        the answers with an LLM judge. The suite format and the scoring are the same as `cognite agents eval` in
+        @cognite/cli. Without --external-id, you select the agent, the cases to run and the judge model. The
+        command approves the tool calls the agent asks to confirm, and creates a session when the agent asks for
+        one. It exits with code 1 if any case does not meet expectations.
 
         \b
         Examples:
