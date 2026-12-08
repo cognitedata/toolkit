@@ -4,12 +4,21 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import Field, model_validator
 
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId, SequenceRowId
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 
 from .base import BaseModelResource, ToolkitResource
 
 if TYPE_CHECKING:
     from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning, Recommendation
     from cognite_toolkit._cdf_tk.resource_ios import ResourceType
+
+
+_DEPRECATED_SEQUENCE_ROWS = WarningRule(
+    code="DEPRECATED-FEATURE",
+    resource_types=("Sequence row",),
+    context="Build",
+    reported_when="The `SequenceRow` resource type is deprecated in the Cognite Toolkit.",
+)
 
 
 class SequenceColumnDTO(BaseModelResource):
@@ -137,8 +146,7 @@ class SequenceRowYAML(ToolkitResource):
         insights: list[BuildWarning | Recommendation] = []
         if not _HAS_WARNED:
             insights.append(
-                BuildWarning(
-                    code="DEPRECATED-FEATURE",
+                _DEPRECATED_SEQUENCE_ROWS.create(
                     message=f"Resource type {resource_type!s} is deprecated and will be removed in a future version of the Toolkit.",
                     source_file=source_file,
                     fix="Use the `cdf data download sequences` and `cdf data upload dir` commands instead.",

@@ -4,13 +4,10 @@ from pathlib import Path
 
 from cognite_toolkit._cdf_tk.client._resource_base import Identifier
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import contains_unresolved_variable
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildWarning,
-    Insight,
-    InternalValidatorException,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning, Insight, InternalValidatorException
 from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import ResourceType
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 from cognite_toolkit._cdf_tk.utils.file import relative_to_modules
 
@@ -22,6 +19,14 @@ from ._base import (
     identifier_values,
     quote_identifier,
     with_position,
+)
+
+_DUPLICATED_IDENTIFIER = WarningRule(
+    code="DUPLICATED-IDENTIFIER",
+    resource_types=("All",),
+    context="Build",
+    alpha=True,
+    reported_when="The same identifier is defined in more than one file.",
 )
 
 
@@ -71,11 +76,9 @@ class DuplicateRuleSet(ToolkitRuleSet):
         )
         if others := list(dict.fromkeys(display_paths[1:index] + display_paths[index + 1 :])):
             message += f" It is also defined in {humanize_collection(others, sort=False)}."
-        warning = BuildWarning(
-            code="DUPLICATED-IDENTIFIER",
+        warning = _DUPLICATED_IDENTIFIER.create(
             message=message,
             fix="Remove the duplicate definition or give it a unique identifier.",
             source_file=source,
-            alpha=True,
         )
         return with_position(warning, values=identifier_values(resource.identifier), variables=resource.variables)
