@@ -1,14 +1,10 @@
-from typing import TYPE_CHECKING, Literal, get_args
+from typing import Literal, get_args
 
 from pydantic import Field
 
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 
 from .base import BaseModelResource, ToolkitResource
-
-if TYPE_CHECKING:
-    pass
-
 
 StreamTemplate = Literal["ImmutableTestStream", "BasicArchive", "BasicLiveData"]
 AVAILABLE_STREAM_TEMPLATES = get_args(StreamTemplate)
