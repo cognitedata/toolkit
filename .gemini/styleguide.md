@@ -54,6 +54,12 @@ call". A change that intentionally reverses a decision should add or update a TD
   an external-to-internal ID lookup or creating a session nonce to prepare that call. Waiting for jobs or combining
   endpoints belongs elsewhere, e.g. `cdf dev`. Commands are `cdf api <object> <verb>`, where the object has the same
   name as the API resource, and objects are identified by `--external-id`, never internal ID
+- **TDL-0007, CLI and interactive modes**: Every command has a CLI mode, where all input is given as arguments and
+  it never prompts, and an interactive mode, where it prompts for missing input. Ideally a single argument selects
+  the mode: passed means CLI mode, omitted means interactive mode. Commands that modify CDF require the user to type
+  the CDF project name, which must match the project in the credentials. `cdf deploy` and `cdf data upload` can
+  bypass the prompt with `--cdf-project`, which is checked against the credentials. `cdf data purge` can never
+  bypass it
 
 ## Line Length and Formatting
 
