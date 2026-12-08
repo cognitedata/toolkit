@@ -1247,7 +1247,7 @@ class BuildV2Command(ToolkitCommand):
             return (
                 IgnoredFile(
                     filepath=resource_file,
-                    code=_MISSING_FILE_SUFFIX.code,
+                    rule=_MISSING_FILE_SUFFIX,
                     reason=f"Resource file {resource_file.name!r} is ignored because it does not have a suffix to indicate the resource type.",
                     fix=f"Rename it with the resource type: {resource_file.stem}.<ResourceType>{resource_file.suffix}.",
                 ),
@@ -1261,7 +1261,7 @@ class BuildV2Command(ToolkitCommand):
                 None,
                 FailedReadYAMLFile(
                     source_path=resource_file,
-                    code=_INVALID_FILE_SUFFIX.code,
+                    rule=_INVALID_FILE_SUFFIX,
                     error=f"Resource file {resource_file.name!r} has unknown resource type '{resource_type}' for folder '{resource_folder}'",
                 ),
                 None,
@@ -1284,7 +1284,7 @@ class BuildV2Command(ToolkitCommand):
             return FailedReadYAMLFile(
                 source_path=resource_file,
                 error=f"Failed to read resource file: {read_error!s}",
-                code=_UNREADABLE_FILE.code,
+                rule=_UNREADABLE_FILE,
             )
         # Ignore rules in file?
         rules_ignore = self._get_ignore_rule_codes(content)
@@ -1303,7 +1303,7 @@ class BuildV2Command(ToolkitCommand):
         elif parsed_yaml is None:
             return FailedReadYAMLFile(
                 source_path=resource_file,
-                code=_INVALID_FILE_CONTENT.code,
+                rule=_INVALID_FILE_CONTENT,
                 error="The YAML file is empty. Please add content to the file or remove it if it is not needed.",
                 unresolved_variables=unresolved_variables,
             )
@@ -1341,7 +1341,7 @@ class BuildV2Command(ToolkitCommand):
             position = yaml_error_position(yaml_error)
             return FailedReadYAMLFile(
                 source_path=resource_file,
-                code=_INVALID_FILE_CONTENT.code,
+                rule=_INVALID_FILE_CONTENT,
                 error=error,
                 unresolved_variables=unresolved_variables,
                 line=position.line if position else None,
@@ -1372,7 +1372,7 @@ class BuildV2Command(ToolkitCommand):
             except KeyError:
                 return FailedReadYAMLFile(
                     source_path=result.source_path,
-                    code=_UNREADABLE_FILE.code,
+                    rule=_UNREADABLE_FILE,
                     error=f"Failed to get identifier for resource file '{resource_file.name!r}' after validation error: {errors!s}",
                 )
         else:
@@ -1426,7 +1426,7 @@ class BuildV2Command(ToolkitCommand):
                 except KeyError:
                     return FailedReadYAMLFile(
                         source_path=result.source_path,
-                        code=_UNREADABLE_FILE.code,
+                        rule=_UNREADABLE_FILE,
                         error=f"Failed to get identifier for resource in file '{resource_file.name!r}' after validation error.",
                     )
             else:
