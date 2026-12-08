@@ -70,8 +70,12 @@ class ReadExtra(BaseModel):
 
 
 class FailedReadExtra(ReadExtra):
-    code: InsightCode
+    rule: ErrorRule
     error: str
+
+    @property
+    def code(self) -> InsightCode:
+        return self.rule.code
 
 
 class SuccessExtra(ReadExtra):

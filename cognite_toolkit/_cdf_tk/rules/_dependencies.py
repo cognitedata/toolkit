@@ -7,12 +7,9 @@ from cognite_toolkit._cdf_tk.client._resource_base import (
 )
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import contains_unresolved_variable
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildError,
-    BuildWarning,
-    Insight,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight
 from cognite_toolkit._cdf_tk.resource_ios import ResourceIO, ResourceType
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, WarningRule
 
 from ._base import (
     InternalValidatorException,
@@ -23,6 +20,19 @@ from ._base import (
     identifier_values,
     quote_identifier,
     with_position,
+)
+
+_MISSING_REFERENCED_RESOURCE = ErrorRule(
+    code="MISSING-REFERENCED-RESOURCE",
+    resource_types=("All",),
+    context="Build with CDF",
+    reported_when="The referenced resource isn't in the build and doesn't exist in CDF.",
+)
+_UNVERIFIED_REFERENCED_RESOURCE = WarningRule(
+    code="UNVERIFIED-REFERENCED-RESOURCE",
+    resource_types=("All",),
+    context="Build",
+    reported_when="The Cognite Toolkit has no CDF credentials, so it didn't check CDF.",
 )
 
 
@@ -88,8 +98,7 @@ class DependencyRuleSet(ToolkitRuleSet):
                     for identifier in missing:
                         for resource, source_path in expected_by_identifier[identifier]:
                             yield with_position(
-                                BuildError(
-                                    code="MISSING-REFERENCED-RESOURCE",
+                                _MISSING_REFERENCED_RESOURCE.create(
                                     message=f"The {resource_label} {quote_identifier(identifier)} does not exist locally or in CDF. "
                                     f"It is referenced by {quote_identifier(resource.identifier)}.",
                                     fix=f"Ensure that the {resource_label} exists or remove the reference to it.",
@@ -104,8 +113,7 @@ class DependencyRuleSet(ToolkitRuleSet):
                 for identifier, expected_resources in expected_by_identifier.items():
                     for resource, source_path in expected_resources:
                         yield with_position(
-                            BuildWarning(
-                                code="UNVERIFIED-REFERENCED-RESOURCE",
+                            _UNVERIFIED_REFERENCED_RESOURCE.create(
                                 message=f"Missing {resource_type_name} {quote_identifier(identifier)}. "
                                 f"It is referenced by {quote_identifier(resource.identifier)}.",
                                 fix=f"Provide credentials to enable CDF verification. "
