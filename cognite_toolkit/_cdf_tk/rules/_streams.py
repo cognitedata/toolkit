@@ -96,11 +96,6 @@ class StreamRuleSet(ToolkitRuleSet):
                     "Run as part of a deploy to check that the project has room for new streams."
                 ),
             )
-        if not Flags.ALPHA_RULES.is_enabled():
-            return RuleSetStatus(
-                code="ready",
-                message="Will validate that the project has capacity for the streams to be created.",
-            )
         return RuleSetStatus(
             code="ready",
             message=(
@@ -118,7 +113,7 @@ class StreamRuleSet(ToolkitRuleSet):
         try:
             limits = StreamLimits.from_responses(self.client.limits.list(prefix=_STREAMS_LIMIT_PREFIX, limit=None))
             existing = self.client.streams.list()
-            templates = self.client.streams.list_templates() if Flags.ALPHA_RULES.is_enabled() else None
+            templates = self.client.streams.list_templates()
         except ToolkitAPIError as error:
             yield InternalValidatorException(
                 message=f"Failed to retrieve stream limits, streams, or stream templates: {error}", source="Streams"
