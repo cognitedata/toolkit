@@ -11,6 +11,7 @@ import click
 import questionary
 import typer
 from cognite.client.config import global_config
+from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 
@@ -19,8 +20,6 @@ from cognite_toolkit._cdf_tk.hints import Hint
 # Do not warn the user about feature previews from the Cognite-SDK we use in Toolkit
 global_config.disable_pypi_version_check = True
 global_config.silence_feature_preview_warnings = True
-
-from rich import print
 
 from cognite_toolkit._cdf_tk.apps import (
     APIApp,
@@ -50,6 +49,9 @@ from cognite_toolkit._cdf_tk.utils import (
     sentry_exception_filter,
 )
 from cognite_toolkit._version import __version__ as current_version
+
+# Errors and diagnostics go to stderr, keeping stdout for regular command output.
+err_console = Console(stderr=True)
 
 if USE_SENTRY:
     import sentry_sdk
@@ -186,7 +188,7 @@ def _get_unknown_command(exit_err: SystemExit) -> str | None:
 def _handle_disabled_plugin(plugin_name: str) -> None:
     """Informs the user that the plugin is disabled and offers to enable it in the cdf.toml file."""
     plugin_section = r"[plugins]"
-    print(f"{HINT_LEAD_TEXT} The plugin [bold]{plugin_name}[/bold] is not enabled.")
+    err_console.print(f"{HINT_LEAD_TEXT} The plugin [bold]{plugin_name}[/bold] is not enabled.")
     try:
         enable = questionary.confirm(
             f"Do you want to enable the '{plugin_name}' plugin in {CDFToml.file_name}?", default=True
@@ -197,12 +199,12 @@ def _handle_disabled_plugin(plugin_name: str) -> None:
 
     if enable:
         file_path = CDFToml.set_plugin(plugin_name, enabled=True)
-        print(
+        err_console.print(
             f"The plugin [bold]{plugin_name}[/bold] is now enabled in [bold]{file_path.name}[/bold]. "
             "Rerun your command to use it."
         )
         return
-    print(
+    err_console.print(
         f"Enable it in the [bold]{CDFToml.file_name}[/bold] file by setting '{plugin_name} = true' in the "
         f"[bold]{escape(plugin_section)}[/bold] section."
         f"\nDocs to learn more: {Hint.link(URL.plugins, URL.plugins)}"
@@ -221,9 +223,9 @@ def app() -> NoReturn:
         _app()
     except ToolkitError as err:
         if show_traceback:
-            print(Panel(escape(traceback.format_exc()), title="Traceback", expand=False))
+            err_console.print(Panel(escape(traceback.format_exc()), title="Traceback", expand=False))
 
-        print(f"  [bold red]ERROR ([/][red]{type(err).__name__}[/][bold red]):[/] {err}")
+        err_console.print(f"  [bold red]ERROR ([/][red]{type(err).__name__}[/][bold red]):[/] {err}")
         raise SystemExit(1)
     except Exception as err:
         # Anything that is not a ToolkitError is a bug in Toolkit. The traceback is always shown,
@@ -231,18 +233,20 @@ def app() -> NoReturn:
         # the exception here bypasses Sentry's uncaught-exception hook.
         if USE_SENTRY:
             sentry_sdk.capture_exception(err)
-        print(Panel(escape(traceback.format_exc()), title="Traceback", expand=False, border_style="red"))
-        print(
+        err_console.print(Panel(escape(traceback.format_exc()), title="Traceback", expand=False, border_style="red"))
+        err_console.print(
             f"  [bold red]UNEXPECTED ERROR ([/][red]{escape(type(err).__name__)}[/][bold red]):[/] {escape(str(err))}"
         )
-        print(f"{HINT_LEAD_TEXT}This is likely a bug in Toolkit. Please report it, including the traceback above.")
+        err_console.print(
+            f"{HINT_LEAD_TEXT}This is likely a bug in Toolkit. Please report it, including the traceback above."
+        )
         raise SystemExit(1)
     except SystemExit as exit_err:
         if cmd := _get_unknown_command(exit_err):
             if cmd in Plugins.list():
                 _handle_disabled_plugin(cmd)
             elif suggestion := _suggest_command(cmd):
-                print(f"{HINT_LEAD_TEXT} {suggestion}")
+                err_console.print(f"{HINT_LEAD_TEXT} {suggestion}")
         raise
 
     raise SystemExit(0)

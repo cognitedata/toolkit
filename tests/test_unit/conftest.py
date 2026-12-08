@@ -243,7 +243,6 @@ def buildable_modules_mutable(
 def capture_print(monkeypatch: MonkeyPatch) -> PrintCapture:
     capture = PrintCapture()
     toolkit_path = REPO_ROOT / "cognite_toolkit"
-    monkeypatch.setattr("cognite_toolkit._cdf.print", capture)
 
     # Monkeypatch all print functions in the toolkit automatically
     for folder in ["_cdf_tk", "_api"]:
