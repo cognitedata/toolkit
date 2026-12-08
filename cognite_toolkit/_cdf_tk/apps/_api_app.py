@@ -201,7 +201,7 @@ class RawApp(typer.Typer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.callback(invoke_without_command=True)(self.main)
-        self.add_typer(RawDatabaseApp(*args, **kwargs), name="database")
+        self.add_typer(RawDatabaseApp(*args, **kwargs), name="databases")
 
     @staticmethod
     def main(ctx: typer.Context) -> None:
