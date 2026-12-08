@@ -17,6 +17,8 @@ from cognite_toolkit._cdf_tk.client.resource_classes.skill import SkillRequest, 
 from cognite_toolkit._cdf_tk.constants import BUILD_FOLDER_ENCODING
 from cognite_toolkit._cdf_tk.exceptions import ToolkitFileNotFoundError, ToolkitValueError
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
+    INVALID_REFERENCED_FILE_CONTENT,
+    MISSING_REFERENCED_DEFINITION_FILE,
     FailedReadExtra,
     ReadExtra,
     ResourceIO,
@@ -114,7 +116,7 @@ class SkillIO(ResourceIO[ExternalId, SkillRequest, SkillResponse, SkillYAML]):
         if skill_md_path is None:
             yield FailedReadExtra(
                 source_path=filepath,
-                code="MISSING-REFERENCED-FILE",
+                rule=MISSING_REFERENCED_DEFINITION_FILE,
                 error=(
                     f"Missing skill content for {prefix!r} in {filepath.as_posix()}. "
                     f"No 'content' field found and no <prefix>.md file found. Expected one of: "
@@ -129,7 +131,7 @@ class SkillIO(ResourceIO[ExternalId, SkillRequest, SkillResponse, SkillYAML]):
         except (ValidationError, ValueError) as e:
             yield FailedReadExtra(
                 source_path=skill_md_path,
-                code="INVALID-FILE-CONTENT",
+                rule=INVALID_REFERENCED_FILE_CONTENT,
                 error=f"\nInvalid markdown in {skill_md_path.parent.name}/{skill_md_path.name}.\n{e}",
             )
             return

@@ -2162,6 +2162,8 @@ class TestCDFResourceAPI:
         except ToolkitAPIError as e:
             if e.code == 403:
                 pytest.skip("The smoke test principal is not an organization admin")
+            elif e.code == 401:
+                pytest.skip("The smoke test principal is not issued by CogIDP.")
             raise
         if retrieved.id != org:
             raise EndpointAssertionError(
@@ -3287,6 +3289,8 @@ class TestCDFResourceAPI:
             except ToolkitAPIError as e:
                 if e.code == 403:
                     pytest.skip("Missing permission to create applications in the organization")
+                elif e.code == 401:
+                    pytest.skip("The smoke test principal is not issued by CogIDP.")
                 raise EndpointAssertionError(endpoints["create"].path, f"Creating application failed: {e!s}") from e
             if len(created) != 1:
                 raise EndpointAssertionError(endpoints["create"].path, f"Expected 1 created item, got {len(created)}")
