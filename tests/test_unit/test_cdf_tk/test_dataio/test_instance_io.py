@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+from typing import Literal
+from unittest.mock import MagicMock
 
 import httpx2
 import pytest
@@ -14,6 +16,7 @@ from cognite_toolkit._cdf_tk.client.http_client import (
 )
 from cognite_toolkit._cdf_tk.client.identifiers import EdgeTypeId, NodeId
 from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import (
+    EdgeResponse,
     NodeResponse,
     ViewResponse,
 )
@@ -22,6 +25,7 @@ from cognite_toolkit._cdf_tk.commands import DownloadCommand, UploadCommand
 from cognite_toolkit._cdf_tk.commands._migrate.image_360_mappings import create_360_image_selectors
 from cognite_toolkit._cdf_tk.constants import SUBSELECTION_LIMIT_QUERY_ENDPOINT
 from cognite_toolkit._cdf_tk.dataio import DataItem, InstanceIO, Page
+from cognite_toolkit._cdf_tk.dataio.logger import FileWithAggregationLogger
 from cognite_toolkit._cdf_tk.dataio.progress import CursorBookmark
 from cognite_toolkit._cdf_tk.dataio.selectors import (
     InstanceQuerySelector,
@@ -29,6 +33,7 @@ from cognite_toolkit._cdf_tk.dataio.selectors import (
     InstanceViewSelector,
     SelectedView,
 )
+from cognite_toolkit._cdf_tk.utils.fileio import NDJsonWriter
 from cognite_toolkit._cdf_tk.utils.useful_types import JsonVal
 from tests.constants import CDF_CLUSTER
 from tests.test_unit.approval_client import ApprovalToolkitClient
@@ -146,6 +151,92 @@ class TestInstanceIO:
         pages = list(InstanceIO(client).stream_data(selector))
         downloaded = [item.item.external_id for page in pages for item in page.items]
         assert downloaded == ["live_template"]
+
+    @pytest.mark.parametrize("instance_type", ["node", "edge"])
+    def test_sync_download_logs_instances_modified_during_download(
+        self, instance_type: Literal["node", "edge"], respx_mock: respx.MockRouter, toolkit_config: ToolkitClientConfig
+    ) -> None:
+        client = ToolkitClient(config=toolkit_config)
+        selector = InstanceViewSelector(
+            view=SelectedView(space="my_schema", external_id="MyView", version="v1"),
+            instance_type=instance_type,
+            endpoint="sync",
+        )
+
+        def _instance(external_id: str, version: int) -> dict:
+            instance: dict = {
+                "externalId": external_id,
+                "space": "my_space",
+                "instanceType": instance_type,
+                "createdTime": 0,
+                "lastUpdatedTime": version,
+                "version": version,
+            }
+            if instance_type == "edge":
+                instance["type"] = {"space": "my_schema", "externalId": "MyEdgeType"}
+                instance["startNode"] = {"space": "my_space", "externalId": "start"}
+                instance["endNode"] = {"space": "my_space", "externalId": "end"}
+            return instance
+
+        # The second response is the change phase of the sync, returning instance_1 again as it was modified,
+        # and instance_2 again unchanged.
+        respx_mock.post(toolkit_config.create_api_url("/models/instances/sync")).mock(
+            side_effect=[
+                httpx2.Response(
+                    200,
+                    json={
+                        "items": {"root": [_instance(f"instance_{no}", 1) for no in range(1, 4)]},
+                        "nextCursor": {"root": "c"},
+                    },
+                ),
+                httpx2.Response(
+                    200,
+                    json={
+                        "items": {"root": [_instance("instance_1", 2), _instance("instance_2", 1)]},
+                        "nextCursor": {"root": "d"},
+                    },
+                ),
+                httpx2.Response(200, json={"items": {"root": []}, "nextCursor": {"root": "e"}}),
+                httpx2.Response(200, json={"items": {"root": []}, "nextCursor": {"root": "e"}}),
+            ]
+        )
+        io = InstanceIO(client)
+        with FileWithAggregationLogger(MagicMock(spec=NDJsonWriter)) as logger:
+            io.logger = logger
+            pages = list(io.stream_data(selector))
+            results = {result.status: result for result in logger.finalize(is_dry_run=False)}
+
+        assert [item.item.version for page in pages for item in page.items] == [1, 1, 1, 2, 1]
+        assert {status: result.count for status, result in results.items()} == {
+            "success": 1,
+            "success-with-warning": 2,
+        }
+        assert {label.label for label in results["success-with-warning"].labels} == {
+            "Modified during download",
+            "Returned again unchanged during download",
+        }
+
+    def test_emit_registered_page_skips_edges_when_disabled(self, toolkit_config: ToolkitClientConfig) -> None:
+        edge = EdgeResponse.model_validate(
+            {
+                "space": "my_space",
+                "externalId": "edge_1",
+                "instanceType": "edge",
+                "version": 1,
+                "createdTime": 0,
+                "lastUpdatedTime": 0,
+                "type": {"space": "my_schema", "externalId": "MyEdgeType"},
+                "startNode": {"space": "my_space", "externalId": "start"},
+                "endNode": {"space": "my_space", "externalId": "end"},
+            }
+        )
+        io = InstanceIO(ToolkitClient(config=toolkit_config), register={"nodes"})
+        logger = MagicMock()
+        io.logger = logger
+
+        io.emit_registered_page(Page(worker_id="main", items=[DataItem(tracking_id="my_space:edge_1", item=edge)]))
+
+        logger.register.assert_not_called()
 
     @pytest.mark.usefixtures("disable_gzip", "disable_pypi_check")
     def test_upload_force(self, toolkit_config: ToolkitClientConfig) -> None:

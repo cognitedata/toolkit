@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from types import MappingProxyType
 from typing import Any, ClassVar, Literal, cast
 
@@ -59,7 +59,9 @@ class InstanceIO(
         client (ToolkitClient): An instance of ToolkitClient to interact with the CDF API.
         remove_existing_version (bool): Whether to remove existing versions of instances during upload.
             Default is True. Existing versions are used to safeguard against accidental overwrites.
-
+        api_format: The format to download instances in, either "request" or "response".
+        register: Whether to register nodes and edges in the logger, this improves log messages when for example
+            a node or edges is downloaded twice.
     """
 
     KIND = "Instances"
@@ -81,12 +83,15 @@ class InstanceIO(
         client: ToolkitClient,
         remove_existing_version: bool = True,
         api_format: Literal["request", "response"] = "request",
+        register: Set[Literal["nodes", "edges"]] = frozenset({"nodes", "edges"}),
     ) -> None:
         super().__init__(client, api_format=api_format)
         self._remove_existing_version = remove_existing_version
+        self._register = register
         # Cache for view to read-only properties mapping
         self._view_readonly_properties_cache: dict[ViewId, set[str]] = {}
         self._view_crud = ViewIO(self.client)
+        self._version_by_tracking_id: dict[str, int] = {}
 
     @staticmethod
     def _exclude_deleted(items: Iterable[InstanceResponse]) -> list[InstanceResponse]:
@@ -99,9 +104,59 @@ class InstanceIO(
         return [item for item in items if item.deleted_time is None]
 
     def emit_registered_page(self, page: "Page[NodeOrEdgeResponse]") -> "Page[NodeOrEdgeResponse]":
-        ids = [item.tracking_id for item in page.items if not isinstance(item.item, EdgeResponse)]
-        if ids:
-            self.logger.register(ids)
+        """Registers the nodes and, unless disabled, the edges in the page with the logger.
+
+        The /sync endpoint first backfills all existing instances and then returns the instances that changed
+        after the download started. Thus, an instance created or modified while downloading is returned again,
+        and so are the edges fetched together with a node that is returned again. Such repeats are logged
+        as a warning instead of being registered a second time.
+        """
+        new_ids: list[str] = []
+        repeated: list[LogEntryV2] = []
+        for data_item in page.items:
+            instance = data_item.item
+            if (isinstance(instance, EdgeResponse) and "edges" not in self._register) or (
+                isinstance(instance, NodeResponse) and "nodes" not in self._register
+            ):
+                continue
+            if not isinstance(instance, NodeResponse | EdgeResponse):
+                # Upload pages contain raw dicts read from file.
+                new_ids.append(data_item.tracking_id)
+                continue
+            previous_version = self._version_by_tracking_id.get(data_item.tracking_id)
+            self._version_by_tracking_id[data_item.tracking_id] = instance.version
+            if previous_version is None:
+                new_ids.append(data_item.tracking_id)
+            elif previous_version != instance.version:
+                repeated.append(
+                    LogEntryV2(
+                        id=data_item.tracking_id,
+                        label="Modified during download",
+                        severity=Severity.warning,
+                        message=(
+                            f"{data_item.tracking_id} was modified in CDF after the download started and was "
+                            f"returned again (version {previous_version} -> {instance.version}). Both versions are "
+                            "written to the output; the last one is the most recent."
+                        ),
+                    )
+                )
+            else:
+                repeated.append(
+                    LogEntryV2(
+                        id=data_item.tracking_id,
+                        label="Returned again unchanged during download",
+                        severity=Severity.warning,
+                        message=(
+                            f"{data_item.tracking_id} was returned again with unchanged version {instance.version}, "
+                            "because it, or for edges the node it is connected to, was created or modified after the "
+                            "download started. The output contains identical duplicate rows."
+                        ),
+                    )
+                )
+        if new_ids:
+            self.logger.register(new_ids)
+        if repeated:
+            self.logger.log(repeated)
         return page
 
     @staticmethod
@@ -304,6 +359,7 @@ class InstanceIO(
         bookmark: Bookmark | None = None,
     ) -> Iterable[Page[NodeOrEdgeResponse]]:
         init_cursor = bookmark.cursor if isinstance(bookmark, CursorBookmark) else None
+        self._version_by_tracking_id.clear()
         if isinstance(selector, InstanceViewSelector) and selector.edge_types and selector.instance_type == "node":
             pages = self._instances_with_container_and_edge_properties(selector, limit, init_cursor)
         elif isinstance(selector, InstanceViewSelector | InstanceSpaceSelector):
