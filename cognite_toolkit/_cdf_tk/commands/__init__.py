@@ -1,4 +1,3 @@
-from cognite_toolkit._cdf_tk.commands.api_commands.extractors import ExtractorsCommand
 from cognite_toolkit._cdf_tk.commands.api_commands.functions_api import FunctionsAPICommand
 from cognite_toolkit._cdf_tk.commands.api_commands.instances import InstancesAPICommand
 from cognite_toolkit._cdf_tk.commands.api_commands.raw import RawCommand
@@ -47,7 +46,6 @@ __all__ = [
     "DeploymentStep",
     "DownloadCommand",
     "DumpResourceCommand",
-    "ExtractorsCommand",
     "FunctionsAPICommand",
     "FunctionsCommand",
     "InitCommand",
