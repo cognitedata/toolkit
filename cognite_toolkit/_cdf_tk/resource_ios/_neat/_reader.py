@@ -8,8 +8,9 @@ from pydantic import TypeAdapter, ValidationError
 
 from cognite_toolkit._cdf_tk.client.identifiers import ContainerId, DataModelId, NodeId, SpaceId, ViewId
 from cognite_toolkit._cdf_tk.feature_flags import Flags
-from cognite_toolkit._cdf_tk.resource_ios._base_ios import CrudResource
+from cognite_toolkit._cdf_tk.resource_ios._base_ios import UNPARSABLE_VALUE, CrudResource
 from cognite_toolkit._cdf_tk.resource_ios._datamodel import ContainerIO, DataModelIO, NodeIO, SpaceIO, ViewIO
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, WarningRule
 from cognite_toolkit._cdf_tk.utils.collection import humanize_collection
 from cognite_toolkit._cdf_tk.utils.file import YamlPosition
 from cognite_toolkit._cdf_tk.validation import humanize_validation_error
@@ -44,11 +45,7 @@ from cognite_toolkit._cdf_tk.yaml_classes.neat._table_source import NeatTableSou
 from cognite_toolkit._cdf_tk.yaml_classes.view_field_definitions import ViewPropertyType
 
 if TYPE_CHECKING:
-    from cognite_toolkit._cdf_tk.data_classes._insights import (
-        BuildError,
-        BuildWarning,
-        InsightCode,
-    )
+    from cognite_toolkit._cdf_tk.data_classes._insights import BuildError, BuildWarning
 
 
 # A spreadsheet cell holding this value is treated the same as an empty cell. See NeatTableReader.read
@@ -63,6 +60,20 @@ ViewRef = tuple[str, str, str]
 _VIEW_PROPERTY_ADAPTER: TypeAdapter[ViewPropertyType] = TypeAdapter(ViewPropertyType)
 _CONSTRAINT_ADAPTER: TypeAdapter[ConstraintType] = TypeAdapter(ConstraintType)
 _INDEX_ADAPTER: TypeAdapter[IndexType] = TypeAdapter(IndexType)
+
+
+_MISSING_REFERENCED_RESOURCE = ErrorRule(
+    code="MISSING-REFERENCED-RESOURCE",
+    resource_types=("Data model spreadsheet",),
+    context="Build",
+    reported_when="A property references a view or container that isn't in the spreadsheet.",
+)
+_CONFLICTING_DEFINITION = WarningRule(
+    code="INVALID-VALUE",
+    resource_types=("Data model spreadsheet",),
+    context="Build",
+    reported_when="Rows in the spreadsheet conflict, for example, several rows define the same container property differently.",
+)
 
 
 @dataclass
@@ -163,10 +174,8 @@ class NeatTableReader:
         loc: tuple[int | str, ...],
         validation_error: ValidationError | str,
         validation_type: Any | None = None,
-        code: "InsightCode" = "INVALID-VALUE",
+        rule: ErrorRule = UNPARSABLE_VALUE,
     ) -> None:
-        from cognite_toolkit._cdf_tk.data_classes._insights import BuildError
-
         if isinstance(validation_error, ValidationError):
             errors = humanize_validation_error(validation_error, validation_type)
             message = "\n".join(item for item in errors)
@@ -175,35 +184,28 @@ class NeatTableReader:
         location = self.source.location(loc)
         if isinstance(location, str):
             message = f"{location}: {message}"
-        self._errors.append(
-            BuildError(
-                code=code,
-                message=message,
-                source_file=self.source.source,
-                line=location.line if isinstance(location, YamlPosition) else None,
-                column=location.column if isinstance(location, YamlPosition) else None,
-                alpha=Flags.NEAT.is_enabled(),
-                fix="Compare the YAML with reference documentation and make sure it is valid.",
-            )
+        error = rule.create(
+            message=message,
+            source_file=self.source.source,
+            line=location.line if isinstance(location, YamlPosition) else None,
+            column=location.column if isinstance(location, YamlPosition) else None,
+            fix="Compare the YAML with reference documentation and make sure it is valid.",
         )
+        # The spreadsheet rules are labeled alpha while the NEAT feature is in alpha.
+        self._errors.append(error.model_copy(update={"alpha": Flags.NEAT.is_enabled()}))
 
-    def _create_warning(self, code: "InsightCode", message: str, loc: tuple[int | str, ...]) -> None:
-        from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning
-
+    def _create_warning(self, rule: WarningRule, message: str, loc: tuple[int | str, ...]) -> None:
         location = self.source.location(loc)
         if isinstance(location, str):
             message = f"{location}: {message}"
 
-        self._warnings.append(
-            BuildWarning(
-                code=code,
-                message=message,
-                source_file=Path(self.source.source),
-                line=location.line if isinstance(location, YamlPosition) else None,
-                column=location.column if isinstance(location, YamlPosition) else None,
-                alpha=Flags.NEAT.is_enabled(),
-            )
+        warning = rule.create(
+            message=message,
+            source_file=Path(self.source.source),
+            line=location.line if isinstance(location, YamlPosition) else None,
+            column=location.column if isinstance(location, YamlPosition) else None,
         )
+        self._warnings.append(warning.model_copy(update={"alpha": Flags.NEAT.is_enabled()}))
 
     # --- Entity -> reference helpers -------------------------------------------------------------
 
@@ -244,7 +246,7 @@ class NeatTableReader:
         try:
             return parse_entity(value)
         except ValueError as e:
-            self._create_error(loc, f"Failed to parse {value!r}: {e!s}", code="INVALID-VALUE")
+            self._create_error(loc, f"Failed to parse {value!r}: {e!s}", rule=UNPARSABLE_VALUE)
             return None
 
     def _container_refs(self, containers: list[DMSContainer]) -> set[ContainerRef]:
@@ -339,17 +341,17 @@ class NeatTableReader:
         try:
             view_property = _VIEW_PROPERTY_ADAPTER.validate_python(data)
         except ValidationError as e:
-            self._create_error((SHEET_PROPERTIES, row_no), e, _VIEW_PROPERTY_ADAPTER, "INVALID-VALUE")
+            self._create_error((SHEET_PROPERTIES, row_no), e, _VIEW_PROPERTY_ADAPTER, UNPARSABLE_VALUE)
             return None
         view_ref = self._view_ref_key(prop.view)
         if view_ref is None:
-            self._create_error((SHEET_PROPERTIES, row_no, "View"), "Invalid view reference", code="INVALID-VALUE")
+            self._create_error((SHEET_PROPERTIES, row_no, "View"), "Invalid view reference", rule=UNPARSABLE_VALUE)
             return None
         if view_ref not in view_refs:
             self._create_error(
                 (SHEET_PROPERTIES, row_no, "View"),
                 f"the view {prop.view!s} was not found in the {SHEET_VIEWS!r} table.",
-                code="MISSING-REFERENCED-RESOURCE",
+                rule=_MISSING_REFERENCED_RESOURCE,
             )
             return None
         return _ReadViewProperty(prop_id=prop.view_property, row_no=row_no, view_ref=view_ref, definition=view_property)
@@ -364,7 +366,7 @@ class NeatTableReader:
         self._create_error(
             (SHEET_PROPERTIES, row_no, "Connection"),
             f"invalid connection type {prop.connection.suffix!r}",
-            code="INVALID-VALUE",
+            rule=UNPARSABLE_VALUE,
         )
         return None
 
@@ -430,14 +432,14 @@ class NeatTableReader:
         try:
             definition = ContainerPropertyDefinition.model_validate(data)
         except ValidationError as e:
-            self._create_error((SHEET_PROPERTIES, row_no), e, ContainerPropertyDefinition, "INVALID-VALUE")
+            self._create_error((SHEET_PROPERTIES, row_no), e, ContainerPropertyDefinition, UNPARSABLE_VALUE)
             return None
         container_ref = self._container_ref_key(prop.container)
         if container_ref is None:
             self._create_error(
                 (SHEET_PROPERTIES, row_no, "Container"),
                 f"the container reference {prop.container!s} is invalid.",
-                code="INVALID-VALUE",
+                rule=UNPARSABLE_VALUE,
             )
             return None
         if container_ref not in container_refs:
@@ -447,7 +449,7 @@ class NeatTableReader:
                 self._create_error(
                     (SHEET_PROPERTIES, row_no, "Container"),
                     f"the container {prop.container!s} was not found in the {SHEET_CONTAINERS!r} table.",
-                    code="MISSING-REFERENCED-RESOURCE",
+                    rule=_MISSING_REFERENCED_RESOURCE,
                 )
             return None
         return _ReadContainerProperty(prop.container_property, row_no, container_ref, definition)
@@ -512,7 +514,7 @@ class NeatTableReader:
             try:
                 definition = adapter.validate_python(data)
             except ValidationError as e:
-                self._create_error((SHEET_PROPERTIES, row_no, column), e, adapter, "INVALID-VALUE")
+                self._create_error((SHEET_PROPERTIES, row_no, column), e, adapter, UNPARSABLE_VALUE)
                 continue
             order: int | None = None
             if order_raw is not None:
@@ -526,7 +528,7 @@ class NeatTableReader:
         try:
             return int(order_raw)
         except ValueError:
-            self._create_error(loc, f"invalid order value {order_raw!r}, must be an integer.", code="INVALID-VALUE")
+            self._create_error(loc, f"invalid order value {order_raw!r}, must be an integer.", rule=UNPARSABLE_VALUE)
             return None
 
     def _finalize_container_properties(
@@ -540,7 +542,7 @@ class NeatTableReader:
                     [self.source.adjust_row_number(SHEET_PROPERTIES, entry.row_no) for entry in entries]
                 )
                 self._create_warning(
-                    "INVALID-VALUE",
+                    _CONFLICTING_DEFINITION,
                     f"Multiple properties map to container {container_ref[0]}:{container_ref[1]} property "
                     f"{prop_id!r} with different definitions. Using the first definition found, from rows: {rows}.",
                     (SHEET_PROPERTIES,),
@@ -561,7 +563,7 @@ class NeatTableReader:
                     (SHEET_PROPERTIES,),
                     f"The combination of 'View' and 'View Property' must be unique. Duplicated entries for view "
                     f"{view_ref[0]}:{view_ref[1]}(version={view_ref[2]}) property {prop_id!r} found in rows: {rows}.",
-                    code="INVALID-VALUE",
+                    rule=UNPARSABLE_VALUE,
                 )
         return result
 
@@ -584,7 +586,7 @@ class NeatTableReader:
                     [self.source.adjust_row_number(SHEET_PROPERTIES, entry.row_no) for entry in missing_order]
                 )
                 self._create_warning(
-                    "INVALID-VALUE",
+                    _CONFLICTING_DEFINITION,
                     f"The {kind} {identifier!r} on container {container_ref[0]}:{container_ref[1]} is defined on "
                     f"multiple properties and requires the 'order' property to be set. It is missing in rows: {rows}.",
                     (SHEET_PROPERTIES, column),
@@ -610,7 +612,7 @@ class NeatTableReader:
             ref = self._container_ref_key(container.container)
             if ref is None:
                 self._create_error(
-                    (SHEET_CONTAINERS, row_no, "Container"), "Invalid container reference.", code="INVALID-VALUE"
+                    (SHEET_CONTAINERS, row_no, "Container"), "Invalid container reference.", rule=UNPARSABLE_VALUE
                 )
                 continue
 
@@ -618,7 +620,7 @@ class NeatTableReader:
             container_constraints = self._read_container_constraints(container, row_no)
             if conflict := set(property_constraints) & set(container_constraints):
                 self._create_warning(
-                    "INVALID-VALUE",
+                    _CONFLICTING_DEFINITION,
                     f"container {ref[0]}:{ref[1]} has "
                     f"constraint identifier(s) that conflict with a uniqueness constraint defined in the "
                     f"{SHEET_PROPERTIES!r} table: {humanize_collection(conflict)}.",
@@ -639,7 +641,7 @@ class NeatTableReader:
             try:
                 container_yaml = ContainerYAML.model_validate(data)
             except ValidationError as e:
-                self._create_error((SHEET_CONTAINERS, row_no, "Container"), e, ContainerYAML, "INVALID-VALUE")
+                self._create_error((SHEET_CONTAINERS, row_no, "Container"), e, ContainerYAML, UNPARSABLE_VALUE)
                 continue
 
             rows_by_ref[ref].append(row_no)
@@ -651,7 +653,7 @@ class NeatTableReader:
                     (SHEET_CONTAINERS, "Container"),
                     f"The values in column 'Container' must be unique. Duplicated entries for container "
                     f"{ref[0]}:{ref[1]} found in rows: {rows}.",
-                    code="INVALID-VALUE",
+                    rule=UNPARSABLE_VALUE,
                 )
                 continue
 
@@ -673,7 +675,7 @@ class NeatTableReader:
                     (SHEET_CONTAINERS, row_no, "Constraint"),
                     f"The constraint {entity.suffix!r} has an invalid type {entity.prefix!r}. Only "
                     "'requires' constraints are supported at the container level.",
-                    code="INVALID-VALUE",
+                    rule=UNPARSABLE_VALUE,
                 )
                 continue
             if "require" not in entity.properties:
@@ -681,7 +683,7 @@ class NeatTableReader:
                     (SHEET_CONTAINERS, row_no, "Constraint"),
                     f"The constraint {entity.suffix!r} is missing the 'require' property, which is "
                     "required for container-level constraints.",
-                    code="INVALID-VALUE",
+                    rule=UNPARSABLE_VALUE,
                 )
                 continue
             required_entity = self._parse_entity_str(
@@ -694,7 +696,7 @@ class NeatTableReader:
             try:
                 definition = _CONSTRAINT_ADAPTER.validate_python(data)
             except ValidationError as e:
-                self._create_error((SHEET_CONTAINERS, row_no, "Constraint"), e, _CONSTRAINT_ADAPTER, "INVALID-VALUE")
+                self._create_error((SHEET_CONTAINERS, row_no, "Constraint"), e, _CONSTRAINT_ADAPTER, UNPARSABLE_VALUE)
                 continue
             result[entity.suffix] = definition
         return result
@@ -711,7 +713,7 @@ class NeatTableReader:
         for row_no, view in enumerate(views):
             ref = self._view_ref_key(view.view)
             if ref is None:
-                self._create_error((SHEET_VIEWS, row_no, "View"), "invalid view reference.", code="INVALID-VALUE")
+                self._create_error((SHEET_VIEWS, row_no, "View"), "invalid view reference.", rule=UNPARSABLE_VALUE)
                 continue
 
             implements = [self.view_ref_dict(entity) for entity in view.implements] if view.implements else None
@@ -730,7 +732,7 @@ class NeatTableReader:
             try:
                 view_yaml = ViewYAML.model_validate(data)
             except ValidationError as e:
-                self._create_error((SHEET_VIEWS, row_no), e, ViewYAML, "INVALID-VALUE")
+                self._create_error((SHEET_VIEWS, row_no), e, ViewYAML, UNPARSABLE_VALUE)
                 continue
 
             rows_by_ref[ref].append(row_no)
@@ -740,7 +742,7 @@ class NeatTableReader:
                     (SHEET_VIEWS, row_no, "View"),
                     f"The values in column 'View' must be unique. Duplicated entries for view "
                     f"{ref[0]}:{ref[1]}(version={ref[2]}) found in rows: {rows}.",
-                    code="INVALID-VALUE",
+                    rule=UNPARSABLE_VALUE,
                 )
                 continue
 
@@ -763,7 +765,7 @@ class NeatTableReader:
                 self._create_error(
                     (SHEET_VIEWS, row_no, "Filter"),
                     f"filter must be valid JSON. Got error: {e!s}",
-                    code="INVALID-VALUE",
+                    rule=UNPARSABLE_VALUE,
                 )
                 return None
         if not isinstance(filter_, EntityTableFilter):
@@ -783,12 +785,12 @@ class NeatTableReader:
         for row_no, node in enumerate(nodes):
             node_ref = self._node_ref_dict(node.node)
             if not node_ref:
-                self._create_error((SHEET_NODES, row_no, "Node"), "invalid node reference.", code="INVALID-VALUE")
+                self._create_error((SHEET_NODES, row_no, "Node"), "invalid node reference.", rule=UNPARSABLE_VALUE)
                 continue
             try:
                 node_yaml = NodeYAML.model_validate(node_ref)
             except ValidationError as e:
-                self._create_error((SHEET_NODES, row_no, "Node"), e, NodeYAML, "INVALID-VALUE")
+                self._create_error((SHEET_NODES, row_no, "Node"), e, NodeYAML, UNPARSABLE_VALUE)
                 continue
             results.append(
                 CrudResource(
@@ -825,7 +827,7 @@ class NeatTableReader:
         try:
             data_model_yaml = DataModelYAML.model_validate(data)
         except ValidationError as e:
-            self._create_error((SHEET_METADATA,), e, DataModelYAML, "INVALID-VALUE")
+            self._create_error((SHEET_METADATA,), e, DataModelYAML, UNPARSABLE_VALUE)
             raise NeatTableError("Invalid data model") from None
         return CrudResource(
             raw=data_model_yaml.model_dump(by_alias=True, exclude_none=True),
