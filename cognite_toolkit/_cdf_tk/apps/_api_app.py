@@ -4,7 +4,7 @@ from typing import Any
 import typer
 
 from cognite_toolkit._cdf_tk.apps._helpers import print_help_if_no_subcommand
-from cognite_toolkit._cdf_tk.commands import FunctionsAPICommand, InstancesAPICommand
+from cognite_toolkit._cdf_tk.commands import FunctionsAPICommand, InstancesAPICommand, RawCommand
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 
 DEFAULT_LIST_LIMIT = 25
@@ -29,6 +29,7 @@ class APIApp(typer.Typer):
         self.callback(invoke_without_command=True)(self.main)
         self.add_typer(FunctionsApp(*args, **kwargs), name="functions")
         self.add_typer(InstancesApp(*args, **kwargs), name="instances")
+        self.add_typer(RawApp(*args, **kwargs), name="raw")
 
     @staticmethod
     def main(ctx: typer.Context) -> None:
@@ -194,3 +195,70 @@ class InstancesApp(typer.Typer):
         client = EnvironmentVariables.create_from_environment().get_client()
         cmd = InstancesAPICommand()
         cmd.run(lambda: cmd.list(client, view=view, filter=filter, limit=limit, instance_type=instance_type.value))
+
+
+class RawApp(typer.Typer):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.callback(invoke_without_command=True)(self.main)
+        self.add_typer(RawDatabaseApp(*args, **kwargs), name="database")
+
+    @staticmethod
+    def main(ctx: typer.Context) -> None:
+        """Commands to work with CDF RAW
+
+        \b
+        Examples:
+          cdf api raw database list
+        """
+        print_help_if_no_subcommand(ctx)
+
+
+RAW_DATABASE_LIMIT_OPTION = typer.Option(
+    DEFAULT_LIST_LIMIT,
+    "--limit",
+    "-l",
+    help="Maximum number of databases to return.",
+    min=1,
+    max=1000,
+)
+
+
+class RawDatabaseApp(typer.Typer):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.callback(invoke_without_command=True)(self.main)
+        self.command()(self.list)
+
+    @staticmethod
+    def main(ctx: typer.Context, limit: int = RAW_DATABASE_LIMIT_OPTION) -> None:
+        """Commands to work with RAW databases
+
+        Running `cdf api raw database` without a subcommand is the same as `cdf api raw database list`.
+
+        \b
+        Examples:
+          cdf api raw database
+          cdf api raw database list --limit 100
+        """
+        if ctx.invoked_subcommand is None:
+            RawDatabaseApp.list(limit=limit)
+
+    @staticmethod
+    def list(limit: int = RAW_DATABASE_LIMIT_OPTION) -> None:
+        """List RAW databases
+
+        Prints the RAW databases in the project as returned by CDF.
+
+        \b
+        Examples:
+          List the first 25 databases:
+          cdf api raw database list
+
+        \b
+          List up to 1000 databases:
+          cdf api raw database list --limit 1000
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = RawCommand()
+        cmd.run(lambda: cmd.list_databases(client, limit=limit))

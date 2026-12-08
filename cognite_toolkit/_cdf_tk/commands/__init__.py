@@ -1,5 +1,6 @@
 from cognite_toolkit._cdf_tk.commands.api_commands.functions_api import FunctionsAPICommand
 from cognite_toolkit._cdf_tk.commands.api_commands.instances import InstancesAPICommand
+from cognite_toolkit._cdf_tk.commands.api_commands.raw import RawCommand
 
 from ._build_deploy_validate import BuildDeployValidateCommand
 from ._check import CheckCommand, CheckType
@@ -55,6 +56,7 @@ __all__ = [
     "ModulesCommand",
     "PullV2Command",
     "PurgeCommand",
+    "RawCommand",
     "RepoCommand",
     "ResourcesCommand",
     "RespaceCommand",
