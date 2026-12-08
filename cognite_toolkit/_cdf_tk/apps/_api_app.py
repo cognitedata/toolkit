@@ -201,7 +201,7 @@ class RawApp(typer.Typer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.callback(invoke_without_command=True)(self.main)
-        self.add_typer(RawDatabaseApp(*args, **kwargs), name="database")
+        self.add_typer(RawDatabaseApp(*args, **kwargs), name="databases")
 
     @staticmethod
     def main(ctx: typer.Context) -> None:
@@ -209,7 +209,7 @@ class RawApp(typer.Typer):
 
         \b
         Examples:
-          cdf api raw database list
+          cdf api raw databases list
         """
         print_help_if_no_subcommand(ctx)
 
@@ -238,8 +238,8 @@ class RawDatabaseApp(typer.Typer):
 
         \b
         Examples:
-          cdf api raw database
-          cdf api raw database list --limit 100
+          cdf api raw databases
+          cdf api raw databases list --limit 100
         """
         if ctx.invoked_subcommand is None:
             RawDatabaseApp.list(limit=limit)
@@ -253,11 +253,11 @@ class RawDatabaseApp(typer.Typer):
         \b
         Examples:
           List the first 25 databases:
-          cdf api raw database list
+          cdf api raw databases list
 
         \b
           List up to 1000 databases:
-          cdf api raw database list --limit 1000
+          cdf api raw databases list --limit 1000
         """
         client = EnvironmentVariables.create_from_environment().get_client()
         cmd = RawCommand()
