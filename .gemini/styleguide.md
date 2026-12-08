@@ -28,6 +28,33 @@
 - **Extend, don't duplicate.** If more detail is needed, clearly state what is
   missing from the PR description and add only the necessary context.
 
+## Technical Decision Log
+
+Check changes against the accepted decisions in `technical_decision_log/` (`TDL-XXXX-*.md`). Flag a change that
+contradicts a decision and reference the TDL number, e.g. "Conflicts with TDL-0006: `cdf api` commands make one API
+call". A change that intentionally reverses a decision should add or update a TDL. Summary of the decisions:
+
+- **TDL-0001, No package selection**: Selecting modules by package names defined in `cdf.toml`
+  (`[modules.packages]`) is dropped from v0.8. Select modules by name or path in `config.<env>.yaml`
+- **TDL-0002, Download to a single folder**: Download commands (`cdf data download ...`) take `--output-dir`
+  (default `data`) and write all selected data into one subdirectory of it. One download run gives one directory
+- **TDL-0003, Interactive mode may change in a patch**: Changes to interactive prompts are not breaking changes,
+  as interactive mode never runs in CI/CD. Don't flag them as breaking
+- **TDL-0004, Error vs warning semantics**: Collect issues and fail at the phase boundary, like `ruff` and `mypy`.
+  Use three severities. `ERROR`: Toolkit cannot honour the user's intent, fails the phase. `WARNING`: something is
+  probably wrong, never fails. `HINT`: advisory, never fails. Problems with the environment, such as auth, network,
+  file IO, or internal invariants, raise `ToolkitError` and abort immediately. `cdf build` fails before writing, and
+  `cdf deploy`/`cdf clean` fail before applying. The apply phase stays fail-fast
+- **TDL-0005, Insight code naming**: Insight codes follow `<PROBLEM>-<SUBJECT>`, e.g. `MISSING-FILE-SUFFIX`.
+  `MISSING-*`, `INVALID-*`, and `EXCEEDED-*` mean a known problem. `UNVERIFIED-*` and `UNRECOGNIZED-*` mean a
+  suspected problem and are always warnings. The heading is derived from the code, so don't add a hand-written title.
+  Details that distinguish cases sharing a code belong in the message
+- **TDL-0006, `cdf api` commands map to one endpoint**: `cdf api` only reads or runs resources (`list`, `retrieve`,
+  `status`, calling a function), never creates or upserts them. Each command makes exactly one API call, except for
+  an external-to-internal ID lookup or creating a session nonce to prepare that call. Waiting for jobs or combining
+  endpoints belongs elsewhere, e.g. `cdf dev`. Commands are `cdf api <object> <verb>`, where the object has the same
+  name as the API resource, and objects are identified by `--external-id`, never internal ID
+
 ## Line Length and Formatting
 
 - **Maximum line length**: 120 characters (configured in ruff)
