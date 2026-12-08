@@ -49,12 +49,8 @@ from cognite_toolkit._cdf_tk.client.resource_classes.workflow_version import (
     TransformationTaskParameters,
     WorkflowVersionResponse,
 )
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildError,
-    Insight,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight
 from cognite_toolkit._cdf_tk.exceptions import AuthorizationError, SandboxUnavailableError
-from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import (
     FunctionIO,
     HostedExtractorJobIO,
@@ -63,6 +59,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     WorkflowIO,
     WorkflowVersionIO,
 )
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 from cognite_toolkit._cdf_tk.utils.time import datetime_to_ms
 from cognite_toolkit._cdf_tk.yaml_classes import (
@@ -95,6 +92,13 @@ FAILED_HOSTED_EXTRACTOR_JOB_STATUSES = frozenset(
 VALID_SESSION_STATUSES = frozenset({"READY", "ACTIVE"})
 COMPLETED_TASK_STATUS = "COMPLETED"
 READ_ONLY_CDF_REQUEST_SUFFIXES = ("/list", "/byids", "/search", "/aggregate", "/query", "/sync", "/filter")
+
+_FAILING_JOB = ErrorRule(
+    code="FAILING-JOB",
+    resource_types=("Workflow", "Function", "Hosted extractor job", "Transformation"),
+    context="Check",
+    reported_when="The job failed within the lookback period.",
+)
 
 
 @dataclass
@@ -621,10 +625,8 @@ class FailingJobRuleSet(ToolkitRuleSet):
                 )
             if failure.impact:
                 message += f"\nNot updated while failing: {humanize_collection(failure.impact)}."
-            yield BuildError(
-                code="FAILING-JOB",
+            yield _FAILING_JOB.create(
                 message=message,
                 source_url=failure.url,
                 fix=failure.suggested_fix,
-                alpha=Flags.ALPHA_RULES.is_enabled(),
             )
