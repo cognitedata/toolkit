@@ -65,7 +65,9 @@ class ExtractorsApp(typer.Typer):
           cdf api extractors releases list my_extractor
           cdf api extractors releases retrieve my_extractor 1.2.3
           cdf api extractors solutions list
+          cdf api extractors solutions retrieve my_solution
           cdf api extractors source-systems list
+          cdf api extractors source-systems retrieve my_source_system
           cdf api extractors schema retrieve my_extractor 1.2.3
         """
         print_help_if_no_subcommand(ctx)

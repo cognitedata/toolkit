@@ -5,6 +5,7 @@ from pydantic import JsonValue
 from rich.json import JSON
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
+from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId, ExtractorReleaseId
 from cognite_toolkit._cdf_tk.client.resource_classes.extractor import (
     ExtractorReleaseResponse,
@@ -139,7 +140,13 @@ class ExtractorsCommand(ToolkitCommand):
         Returns:
             The configuration schema as a JSON Schema document.
         """
-        schema = client.extractors.schema(extractor, version)
+        try:
+            schema = client.extractors.schema(extractor, version)
+        except ToolkitAPIError as e:
+            if e.response:
+                client.console.print(JSON.from_data(e.response.model_dump()))
+            raise SystemExit(e)
+
         client.console.print(JSON.from_data(schema))
         return schema
 
@@ -156,7 +163,12 @@ class ExtractorsCommand(ToolkitCommand):
         retrieve: Callable[..., list[T_Response]],
         display_name: str,
     ) -> list[T_Response]:
-        items = retrieve(ids, ignore_unknown_ids=True)
+        try:
+            items = retrieve(ids, ignore_unknown_ids=True)
+        except ToolkitAPIError as e:
+            if e.response:
+                client.console.print(JSON.from_data(e.response.model_dump()))
+            raise SystemExit(e)
         found = {item.as_id() for item in items}
         if missing := [id_ for id_ in ids if id_ not in found]:
             raise ToolkitMissingResourceError(
