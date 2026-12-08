@@ -6,13 +6,14 @@ from rich.json import JSON
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import InstanceResponse
-from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 from cognite_toolkit._cdf_tk.exceptions import ToolkitValueError
 from cognite_toolkit._cdf_tk.utils.cli_args import parse_view_str
 from cognite_toolkit._cdf_tk.utils.file import read_yaml_content
 
+from ._base import APICommand
 
-class InstancesAPICommand(ToolkitCommand):
+
+class InstancesAPICommand(APICommand):
     """Commands for working with data modeling instances."""
 
     def list(
