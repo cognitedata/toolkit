@@ -1,4 +1,20 @@
+from collections.abc import Callable
+from typing import Any
+
+from rich.console import Console
+from rich.json import JSON
+
+from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
+from cognite_toolkit._cdf_tk.exceptions import ToolkitUserAPIError
 
 
-class APICommand(ToolkitCommand): ...
+class APICommand(ToolkitCommand):
+    def run(self, execute: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        try:
+            return super().run(execute, *args, **kwargs)
+        except ToolkitAPIError as e:
+            if e.response:
+                err_console = Console(stderr=True)
+                err_console.print(JSON.from_data(e.response.model_dump(exclude_unset=True)))
+            raise ToolkitUserAPIError(str(e))
