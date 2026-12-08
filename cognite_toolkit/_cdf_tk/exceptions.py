@@ -275,7 +275,7 @@ class ToolkitRepeatedUploadFailureError(ToolkitRuntimeError):
     ...
 
 
-class ToolkitUserAPIError(RuntimeError):
+class ToolkitUserAPIError(ToolkitRuntimeError):
     """Raised when the user caused an API error."""
 
     ...

@@ -17,4 +17,4 @@ class APICommand(ToolkitCommand):
             if e.response:
                 err_console = Console(stderr=True)
                 err_console.print(JSON.from_data(e.response.model_dump(exclude_unset=True)))
-            raise ToolkitUserAPIError(str(e))
+            raise ToolkitUserAPIError(str(e)) from e
