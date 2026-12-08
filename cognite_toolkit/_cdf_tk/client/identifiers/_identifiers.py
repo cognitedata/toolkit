@@ -233,6 +233,19 @@ class WorkflowExecutionId(Identifier):
         return self.id
 
 
+class ExtractorReleaseId(Identifier):
+    external_id: str
+    version: str
+
+    def __str__(self) -> str:
+        return f"externalId='{self.external_id}', version='{self.version}'"
+
+    def _as_filename(self, include_type: bool = False) -> str:
+        if include_type:
+            return f"externalId-{self.external_id}.version-{self.version}"
+        return f"{self.external_id}.{self.version}"
+
+
 class AppVersionId(Identifier):
     app_external_id: str
     version: str
@@ -322,6 +335,20 @@ class PrincipalId(Identifier):
         return self.id
 
 
+class ApplicationId(Identifier):
+    """The client ID of an application registered for an organization."""
+
+    id: str
+
+    def __str__(self) -> str:
+        return f"id='{self.id}'"
+
+    def _as_filename(self, include_type: bool = False) -> str:
+        if include_type:
+            return f"id-{self.id}"
+        return self.id
+
+
 class UserProfileId(Identifier):
     user_identifier: str
 
@@ -344,6 +371,18 @@ class MeterId(Identifier):
         if include_type:
             return f"meterId-{self.meter_id}"
         return self.meter_id
+
+
+class OrgId(Identifier):
+    id: str
+
+    def __str__(self) -> str:
+        return f"id='{self.id}'"
+
+    def _as_filename(self, include_type: bool = False) -> str:
+        if include_type:
+            return f"orgId-{self.id}"
+        return self.id
 
 
 class PrincipalLoginId(Identifier):
