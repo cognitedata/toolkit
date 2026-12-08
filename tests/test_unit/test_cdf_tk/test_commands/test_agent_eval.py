@@ -141,11 +141,6 @@ class TestLoadEvalCases:
                 'Case "a" (eval/eval.yaml) has no scored turns',
                 id="no scored turns",
             ),
-            pytest.param(
-                suite(case("a", turn("Hi", {"type": "toolSelection"}))),
-                'Case "a" (eval/eval.yaml) has only tool scorers and no tools',
-                id="only tool scorers without tools",
-            ),
         ],
     )
     def test_invalid_suites(self, tmp_path: Path, content: dict, message: str) -> None:
@@ -172,10 +167,27 @@ class TestLoadEvalCases:
         assert [[tool.name for tool in case.tools or []] for case in cases] == [["root_tool"], ["case_tool"]]
 
 
+# The deployed agent that the command tests evaluate.
+DEPLOYED_AGENT = {
+    "externalId": "my_agent",
+    "name": "My agent",
+    "createdTime": 0,
+    "lastUpdatedTime": 0,
+    "ownerId": "me",
+    "runtimeVersion": "1",
+}
+
+
 @pytest.mark.usefixtures("disable_gzip")
 class TestAgentEvalCommand:
     @pytest.fixture
-    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig):
+    def deployed(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/agents/byids")).mock(
+            return_value=httpx2.Response(200, json={"items": [DEPLOYED_AGENT]})
+        )
+
+    @pytest.fixture
+    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig, deployed: respx.Route):
         """Writes the suite, runs the command against `my_agent`, and returns the result and the printed output."""
 
         def run(content: dict, **options: Any) -> tuple[AgentEvalResult, str]:
@@ -231,6 +243,41 @@ class TestAgentEvalCommand:
                 ToolkitClient(toolkit_config), external_id=" ", directory=tmp_path
             )
 
+    def test_uses_deployed_agent_model_and_tools(
+        self, run_eval, deployed: respx.Route, agent_chat: respx.Route, judge: respx.Route
+    ) -> None:
+        deployed.return_value = httpx2.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        **DEPLOYED_AGENT,
+                        "model": "azure/gpt-4.1",
+                        "tools": [{"type": "askDocument", "name": "ask_document", "description": "Asks a document"}],
+                    }
+                ]
+            },
+        )
+        agent_chat.return_value = agent_reply("Hello!", tool_calls={"ask_document": {"question": "Hi"}})
+        judge.return_value = judge_reply("correct", "Right tool")
+
+        result, _ = run_eval(suite(case("asks", turn("Hi", {"type": "toolSelection"}))))
+
+        assert result.has_failures is False
+        judge_request = request_body(judge.calls[0])
+        assert judge_request["model"] == "azure/gpt-4.1"
+        assert "ask_document" in judge_request["messages"][1]["content"]
+
+    def test_only_tool_scorers_need_tools(self, run_eval) -> None:
+        with pytest.raises(AgentEvalError, match="has only tool scorers and no tools"):
+            run_eval(suite(case("a", turn("Hi", {"type": "toolSelection"}))))
+
+    def test_agent_not_found(self, run_eval, deployed: respx.Route) -> None:
+        deployed.return_value = httpx2.Response(200, json={"items": []})
+
+        with pytest.raises(AgentEvalError, match='Agent "my_agent" not found'):
+            run_eval(suite(case("a", turn("Hi", correctness("Greets")))))
+
     def test_selects_agent_when_no_external_id(self) -> None:
         client = ToolkitClientMock()
         client.agents.list.return_value = [
@@ -246,7 +293,7 @@ class TestAgentEvalCommand:
         with MockQuestionary(AgentEvalCommand.__module__, [answer]):
             selected = AgentEvalCommand._select_agent(client)
 
-        assert selected == "a"
+        assert selected.external_id == "a"
         assert titles == ["Alpha (a)", "beta (b)"]
 
     def test_multi_turn_case_with_tool_scorers(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
