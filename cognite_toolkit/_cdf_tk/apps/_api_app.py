@@ -6,7 +6,8 @@ import typer
 from click.core import ParameterSource
 
 from cognite_toolkit._cdf_tk.apps._helpers import print_help_if_no_subcommand
-from cognite_toolkit._cdf_tk.commands import FunctionsAPICommand, InstancesAPICommand, RawCommand
+from cognite_toolkit._cdf_tk.client.identifiers import ExtractorReleaseId
+from cognite_toolkit._cdf_tk.commands import ExtractorsCommand, FunctionsAPICommand, InstancesAPICommand, RawCommand
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 
 DEFAULT_LIST_LIMIT = 25
@@ -29,6 +30,7 @@ class APIApp(typer.Typer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.callback(invoke_without_command=True)(self.main)
+        self.add_typer(ExtractorsApp(*args, **kwargs), name="extractors")
         self.add_typer(FunctionsApp(*args, **kwargs), name="functions")
         self.add_typer(InstancesApp(*args, **kwargs), name="instances")
         self.add_typer(RawApp(*args, **kwargs), name="raw")
@@ -37,6 +39,275 @@ class APIApp(typer.Typer):
     def main(ctx: typer.Context) -> None:
         """Commands to call CDF APIs"""
         print_help_if_no_subcommand(ctx)
+
+
+class ExtractorsApp(typer.Typer):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.callback(invoke_without_command=True)(self.main)
+        self.command()(self.list)
+        self.command()(self.retrieve)
+        self.add_typer(ExtractorReleasesApp(*args, **kwargs), name="releases")
+        self.add_typer(ExtractorSolutionsApp(*args, **kwargs), name="solutions")
+        self.add_typer(ExtractorSourceSystemsApp(*args, **kwargs), name="source-systems")
+        self.add_typer(ExtractorSchemaApp(*args, **kwargs), name="schema")
+
+    @staticmethod
+    def main(ctx: typer.Context) -> None:
+        """Commands to work with the extractor catalog
+
+        The catalog lists the extractors Cognite provides, their releases, the source systems they read from, and the solutions that connect an extractor to a source system.
+
+        \b
+        Examples:
+          cdf api extractors list
+          cdf api extractors retrieve my_extractor
+          cdf api extractors releases list my_extractor
+          cdf api extractors releases retrieve my_extractor 1.2.3
+          cdf api extractors solutions list
+          cdf api extractors source-systems list
+          cdf api extractors schema retrieve my_extractor 1.2.3
+        """
+        print_help_if_no_subcommand(ctx)
+
+    @staticmethod
+    def list() -> None:
+        """List the extractors in the catalog
+
+        Prints every extractor in the catalog as returned by CDF.
+
+        \b
+        Example:
+          cdf api extractors list
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = ExtractorsCommand()
+        cmd.run(lambda: cmd.list_extractors(client))
+
+    @staticmethod
+    def retrieve(
+        external_ids: builtins.list[str] = typer.Argument(..., help="External IDs of the extractors to retrieve."),
+    ) -> None:
+        """Retrieve extractors by external ID
+
+        Prints the extractors as returned by CDF. The command fails if any of the extractors do not exist.
+
+        \b
+        Examples:
+          cdf api extractors retrieve my_extractor
+          cdf api extractors retrieve my_extractor another_extractor
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = ExtractorsCommand()
+        cmd.run(lambda: cmd.retrieve_extractors(client, external_ids=external_ids))
+
+
+class ExtractorReleasesApp(typer.Typer):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.callback(invoke_without_command=True)(self.main)
+        self.command()(self.list)
+        self.command()(self.retrieve)
+
+    @staticmethod
+    def main(ctx: typer.Context) -> None:
+        """Commands to work with extractor releases
+
+        \b
+        Examples:
+          cdf api extractors releases list my_extractor
+          cdf api extractors releases retrieve my_extractor 1.2.3
+        """
+        print_help_if_no_subcommand(ctx)
+
+    @staticmethod
+    def list(
+        external_id: str = typer.Argument(..., help="External ID of the extractor to list releases for."),
+    ) -> None:
+        """List the releases of an extractor
+
+        Prints every release of the extractor as returned by CDF.
+
+        \b
+        Example:
+          cdf api extractors releases list my_extractor
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = ExtractorsCommand()
+        cmd.run(lambda: cmd.list_releases(client, external_id=external_id))
+
+    @staticmethod
+    def retrieve(
+        external_id_version_pairs: builtins.list[str] = typer.Argument(
+            ...,
+            help="Pairs of extractor external ID and release version, e.g. `my_extractor 1.2.3`.",
+            metavar="EXTERNAL_ID VERSION [EXTERNAL_ID VERSION]...",
+        ),
+    ) -> None:
+        """Retrieve extractor releases by extractor external ID and version
+
+        The arguments are read pairwise as external ID followed by version. Prints the releases as returned by CDF. The command fails if any of the releases do not exist.
+
+        \b
+        Examples:
+          Retrieve one release:
+          cdf api extractors releases retrieve my_extractor 1.2.3
+
+        \b
+          Retrieve two releases:
+          cdf api extractors releases retrieve my_extractor 1.2.3 another_extractor 2.0.0
+        """
+        if len(external_id_version_pairs) % 2 != 0:
+            raise typer.BadParameter(
+                "Expected pairs of external ID and version, e.g. `my_extractor 1.2.3`, "
+                f"got an odd number of arguments ({len(external_id_version_pairs)}).",
+                param_hint="EXTERNAL_ID VERSION",
+            )
+        release_ids = [
+            ExtractorReleaseId(external_id=external_id, version=version)
+            for external_id, version in zip(
+                external_id_version_pairs[::2], external_id_version_pairs[1::2], strict=True
+            )
+        ]
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = ExtractorsCommand()
+        cmd.run(lambda: cmd.retrieve_releases(client, release_ids=release_ids))
+
+
+class ExtractorSolutionsApp(typer.Typer):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.callback(invoke_without_command=True)(self.main)
+        self.command()(self.list)
+        self.command()(self.retrieve)
+
+    @staticmethod
+    def main(ctx: typer.Context) -> None:
+        """Commands to work with extractor solutions
+
+        A solution connects an extractor to a source system it can read from.
+
+        \b
+        Examples:
+          cdf api extractors solutions list
+          cdf api extractors solutions retrieve my_solution
+        """
+        print_help_if_no_subcommand(ctx)
+
+    @staticmethod
+    def list() -> None:
+        """List the solutions in the extractor catalog
+
+        Prints every solution as returned by CDF.
+
+        \b
+        Example:
+          cdf api extractors solutions list
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = ExtractorsCommand()
+        cmd.run(lambda: cmd.list_solutions(client))
+
+    @staticmethod
+    def retrieve(
+        external_ids: builtins.list[str] = typer.Argument(..., help="External IDs of the solutions to retrieve."),
+    ) -> None:
+        """Retrieve solutions by external ID
+
+        Prints the solutions as returned by CDF. The command fails if any of the solutions do not exist.
+
+        \b
+        Examples:
+          cdf api extractors solutions retrieve my_solution
+          cdf api extractors solutions retrieve my_solution another_solution
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = ExtractorsCommand()
+        cmd.run(lambda: cmd.retrieve_solutions(client, external_ids=external_ids))
+
+
+class ExtractorSourceSystemsApp(typer.Typer):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.callback(invoke_without_command=True)(self.main)
+        self.command()(self.list)
+        self.command()(self.retrieve)
+
+    @staticmethod
+    def main(ctx: typer.Context) -> None:
+        """Commands to work with the source systems extractors can read from
+
+        \b
+        Examples:
+          cdf api extractors source-systems list
+          cdf api extractors source-systems retrieve my_source_system
+        """
+        print_help_if_no_subcommand(ctx)
+
+    @staticmethod
+    def list() -> None:
+        """List the source systems in the extractor catalog
+
+        Prints every source system as returned by CDF.
+
+        \b
+        Example:
+          cdf api extractors source-systems list
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = ExtractorsCommand()
+        cmd.run(lambda: cmd.list_source_systems(client))
+
+    @staticmethod
+    def retrieve(
+        external_ids: builtins.list[str] = typer.Argument(..., help="External IDs of the source systems to retrieve."),
+    ) -> None:
+        """Retrieve source systems by external ID
+
+        Prints the source systems as returned by CDF. The command fails if any of the source systems do not exist.
+
+        \b
+        Examples:
+          cdf api extractors source-systems retrieve my_source_system
+          cdf api extractors source-systems retrieve my_source_system another_source_system
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = ExtractorsCommand()
+        cmd.run(lambda: cmd.retrieve_source_systems(client, external_ids=external_ids))
+
+
+class ExtractorSchemaApp(typer.Typer):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.callback(invoke_without_command=True)(self.main)
+        self.command()(self.retrieve)
+
+    @staticmethod
+    def main(ctx: typer.Context) -> None:
+        """Commands to work with extractor configuration schemas
+
+        \b
+        Example:
+          cdf api extractors schema retrieve my_extractor 1.2.3
+        """
+        print_help_if_no_subcommand(ctx)
+
+    @staticmethod
+    def retrieve(
+        extractor: str = typer.Argument(..., help="External ID of the extractor."),
+        version: str = typer.Argument(..., help="Version of the extractor release, e.g. 1.2.3."),
+    ) -> None:
+        """Retrieve the configuration schema of an extractor release
+
+        Prints the configuration schema as a JSON Schema document.
+
+        \b
+        Example:
+          cdf api extractors schema retrieve my_extractor 1.2.3
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = ExtractorsCommand()
+        cmd.run(lambda: cmd.retrieve_schema(client, extractor=extractor, version=version))
 
 
 class FunctionsApp(typer.Typer):
