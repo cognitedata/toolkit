@@ -2,6 +2,7 @@ from enum import StrEnum
 from typing import Any
 
 import typer
+from click.core import ParameterSource
 
 from cognite_toolkit._cdf_tk.apps._helpers import print_help_if_no_subcommand
 from cognite_toolkit._cdf_tk.commands import FunctionsAPICommand, InstancesAPICommand, RawCommand
@@ -243,6 +244,11 @@ class RawDatabaseApp(typer.Typer):
         """
         if ctx.invoked_subcommand is None:
             RawDatabaseApp.list(limit=limit)
+        elif ctx.get_parameter_source("limit") is not ParameterSource.DEFAULT:
+            raise typer.BadParameter(
+                f"--limit must be given after the subcommand, e.g. `cdf api raw databases {ctx.invoked_subcommand} --limit {limit}`.",
+                param_hint="--limit",
+            )
 
     @staticmethod
     def list(limit: int = RAW_DATABASE_LIMIT_OPTION) -> None:
