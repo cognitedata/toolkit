@@ -6,6 +6,7 @@ from rich import print
 
 from cognite_toolkit._cdf_tk.cdf_toml import CDFToml
 from cognite_toolkit._cdf_tk.commands import (
+    AgentEvalCommand,
     RunFunctionAppCommand,
     RunFunctionCommand,
     RunTransformationV2Command,
@@ -35,6 +36,8 @@ class RunApp(typer.Typer):
         self.add_typer(RunFunctionApp(*args, **kwargs), name="function")
         if FeatureFlag.is_enabled(Flags.FUNCTION_APPS):
             self.command("function-app")(self.function_app)
+        if FeatureFlag.is_enabled(Flags.AGENT_EVALS):
+            self.command("agent-eval")(self.agent_eval)
 
     @staticmethod
     def _print_deprecation_warning() -> None:
@@ -47,6 +50,60 @@ class RunApp(typer.Typer):
         if ctx.parent is None or ctx.parent.info_name != "dev":
             RunApp._print_deprecation_warning()
         print_help_if_no_subcommand(ctx)
+
+    @staticmethod
+    def agent_eval(
+        external_id: Annotated[
+            str | None,
+            typer.Option(
+                "--external-id",
+                help="External ID of the deployed agent to evaluate. If not given, you select one from the project.",
+            ),
+        ] = None,
+        directory: Annotated[
+            Path | None,
+            typer.Argument(
+                help="Agent directory, with eval/eval.yaml. Defaults to the current directory.",
+                exists=True,
+                file_okay=False,
+                dir_okay=True,
+            ),
+        ] = None,
+        fail_on_tool_confirmation: Annotated[
+            bool,
+            typer.Option(
+                "--fail-on-tool-confirmation",
+                help="Fail a case when the agent asks to confirm a tool call. By default, tool calls are approved.",
+            ),
+        ] = False,
+    ) -> None:
+        """Run eval cases for an Atlas AI agent
+
+        Runs the cases in eval/eval.yaml against a deployed Atlas AI agent and scores the answers with an LLM
+        judge. The suite format and the scoring are the same as `cognite agents eval` in @cognite/cli. The
+        command approves the tool calls the agent asks to confirm, and creates a session when the agent asks
+        for one. It exits with code 1 if any case does not meet expectations.
+
+        \b
+        Examples:
+          Run the eval suite in the current directory against a deployed agent:
+          cdf dev run agent-eval --external-id my_agent
+
+          Select the agent from a list of the agents in the project:
+          cdf dev run agent-eval
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = AgentEvalCommand()
+        result = cmd.run(
+            lambda: cmd.eval(
+                client,
+                external_id=external_id,
+                directory=directory,
+                fail_on_tool_confirmation=fail_on_tool_confirmation,
+            )
+        )
+        if result.has_failures:
+            raise typer.Exit(code=1)
 
     @staticmethod
     def run_transformation(

@@ -6,6 +6,7 @@ from ._compression import (
     GzipCompression,
     Uncompressed,
 )
+from ._filename import create_part_filename, find_data_files, is_data_file, parse_part_number, part_sort_key
 from ._readers import (
     FILE_READ_CLS_BY_FORMAT,
     TABLE_READ_CLS_BY_FORMAT,
@@ -63,4 +64,9 @@ __all__ = [
     "YAMLWriter",
     "YMLReader",
     "YMLWriter",
+    "create_part_filename",
+    "find_data_files",
+    "is_data_file",
+    "parse_part_number",
+    "part_sort_key",
 ]
