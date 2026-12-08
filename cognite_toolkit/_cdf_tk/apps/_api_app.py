@@ -203,6 +203,7 @@ class RawApp(typer.Typer):
         super().__init__(*args, **kwargs)
         self.callback(invoke_without_command=True)(self.main)
         self.add_typer(RawDatabaseApp(*args, **kwargs), name="databases")
+        self.add_typer(RawTablesApp(*args, **kwargs), name="tables")
 
     @staticmethod
     def main(ctx: typer.Context) -> None:
@@ -211,6 +212,7 @@ class RawApp(typer.Typer):
         \b
         Examples:
           cdf api raw databases list
+          cdf api raw tables list my_database
         """
         print_help_if_no_subcommand(ctx)
 
@@ -268,3 +270,49 @@ class RawDatabaseApp(typer.Typer):
         client = EnvironmentVariables.create_from_environment().get_client()
         cmd = RawCommand()
         cmd.run(lambda: cmd.list_databases(client, limit=limit))
+
+
+class RawTablesApp(typer.Typer):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.callback(invoke_without_command=True)(self.main)
+        self.command()(self.list)
+
+    @staticmethod
+    def main(ctx: typer.Context) -> None:
+        """Commands to work with RAW tables
+
+        \b
+        Examples:
+          cdf api raw tables list my_database
+        """
+        print_help_if_no_subcommand(ctx)
+
+    @staticmethod
+    def list(
+        db_name: str = typer.Argument(..., help="Name of the database to list tables from."),
+        limit: int = typer.Option(
+            DEFAULT_LIST_LIMIT,
+            "--limit",
+            "-l",
+            help="Maximum number of tables to return.",
+            min=1,
+            max=1000,
+        ),
+    ) -> None:
+        """List the tables in a RAW database
+
+        Prints the tables in the database as returned by CDF.
+
+        \b
+        Examples:
+          List the first 25 tables in a database:
+          cdf api raw tables list my_database
+
+        \b
+          List up to 1000 tables:
+          cdf api raw tables list my_database --limit 1000
+        """
+        client = EnvironmentVariables.create_from_environment().get_client()
+        cmd = RawCommand()
+        cmd.run(lambda: cmd.list_tables(client, db_name=db_name, limit=limit))
