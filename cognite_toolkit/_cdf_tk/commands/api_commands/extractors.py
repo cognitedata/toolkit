@@ -145,7 +145,7 @@ class ExtractorsCommand(ToolkitCommand):
         except ToolkitAPIError as e:
             if e.response:
                 client.console.print(JSON.from_data(e.response.model_dump()))
-            raise SystemExit(e)
+            raise e.as_user_error()
 
         client.console.print(JSON.from_data(schema))
         return schema
@@ -168,7 +168,7 @@ class ExtractorsCommand(ToolkitCommand):
         except ToolkitAPIError as e:
             if e.response:
                 client.console.print(JSON.from_data(e.response.model_dump()))
-            raise SystemExit(e)
+            raise e.as_user_error()
         found = {item.as_id() for item in items}
         if missing := [id_ for id_ in ids if id_ not in found]:
             raise ToolkitMissingResourceError(

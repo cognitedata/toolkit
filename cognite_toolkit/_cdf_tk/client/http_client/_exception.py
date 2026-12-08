@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import JsonValue
 
+from cognite_toolkit._cdf_tk.exceptions import ToolkitUserAPIError
+
 if TYPE_CHECKING:
     from cognite_toolkit._cdf_tk.client.http_client._data_classes import FailedResponse, RequestMessage
 
@@ -61,3 +63,11 @@ class ToolkitAPIError(Exception):
             debug_info["duplicated"] = self.duplicated
 
         return debug_info
+
+    def as_user_error(self) -> ToolkitUserAPIError:
+        """This will create a ToolkitUserAPIError which unlike this error will be handled
+        by the Toolkit CLI.
+
+        If the ToolkitAPIError is uncaught it will be treated as a bug in Toolkit by the CLI.
+        """
+        return ToolkitUserAPIError(str(self))
