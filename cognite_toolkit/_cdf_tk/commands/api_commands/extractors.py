@@ -5,7 +5,6 @@ from pydantic import JsonValue
 from rich.json import JSON
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
-from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId, ExtractorReleaseId
 from cognite_toolkit._cdf_tk.client.resource_classes.extractor import (
     ExtractorReleaseResponse,
@@ -13,8 +12,9 @@ from cognite_toolkit._cdf_tk.client.resource_classes.extractor import (
     ExtractorSolutionResponse,
     ExtractorSourceSystemResponse,
 )
-from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 from cognite_toolkit._cdf_tk.exceptions import ToolkitMissingResourceError
+
+from ._base import APICommand
 
 T_Response = TypeVar(
     "T_Response",
@@ -26,7 +26,7 @@ T_Response = TypeVar(
 T_Id = TypeVar("T_Id", ExternalId, ExtractorReleaseId)
 
 
-class ExtractorsCommand(ToolkitCommand):
+class ExtractorsCommand(APICommand):
     """Commands for working with the CDF extractor catalog directly."""
 
     def list_extractors(self, client: ToolkitClient) -> list[ExtractorResponse]:
@@ -140,13 +140,7 @@ class ExtractorsCommand(ToolkitCommand):
         Returns:
             The configuration schema as a JSON Schema document.
         """
-        try:
-            schema = client.extractors.schema(extractor, version)
-        except ToolkitAPIError as e:
-            if e.response:
-                client.console.print(JSON.from_data(e.response.model_dump()))
-            raise e.as_user_error()
-
+        schema = client.extractors.schema(extractor, version)
         client.console.print(JSON.from_data(schema))
         return schema
 
@@ -163,12 +157,7 @@ class ExtractorsCommand(ToolkitCommand):
         retrieve: Callable[..., list[T_Response]],
         display_name: str,
     ) -> list[T_Response]:
-        try:
-            items = retrieve(ids, ignore_unknown_ids=True)
-        except ToolkitAPIError as e:
-            if e.response:
-                client.console.print(JSON.from_data(e.response.model_dump()))
-            raise e.as_user_error()
+        items = retrieve(ids, ignore_unknown_ids=True)
         found = {item.as_id() for item in items}
         if missing := [id_ for id_ in ids if id_ not in found]:
             raise ToolkitMissingResourceError(
