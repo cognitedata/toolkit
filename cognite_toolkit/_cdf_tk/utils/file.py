@@ -737,6 +737,8 @@ def ensure_ignored(to_ignore: Path, ignore_files: Sequence[str] = (".gitignore",
     root = root.resolve()
     to_ignore = to_ignore.resolve()
     cwd = Path.cwd().resolve()
+    if to_ignore in (root, cwd):
+        return
     for ignore_file in ignore_files:
         for candidate in (cwd / ignore_file, root / ignore_file):
             if candidate.is_file() and to_ignore.is_relative_to(candidate.parent):
