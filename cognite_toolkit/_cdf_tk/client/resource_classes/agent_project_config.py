@@ -20,21 +20,23 @@ SystemAgentExtensionType = Literal["draft", "published"]
 class SystemAgentExtensionContent(BaseModelObject):
     """Shared fields for a single system agent extension slot (draft or published)."""
 
-    type: SystemAgentExtensionType
-    additional_instructions: str = ""
-    additional_skills: list[str] = Field(default_factory=list)
-    additional_subagents: list[str] = Field(default_factory=list)
+    type: SystemAgentExtensionType | str
 
 
 class SystemAgentExtensionContentRequest(SystemAgentExtensionContent):
     """Write model for a single system agent extension entry."""
 
-    additional_instructions: str = Field(default="", max_length=ADDITIONAL_INSTRUCTIONS_MAX_LENGTH)
+    additional_instructions: str | None = Field(default=None, max_length=ADDITIONAL_INSTRUCTIONS_MAX_LENGTH)
+    additional_skills: list[str] | None = None
+    additional_subagents: list[str] | None = None
 
 
 class SystemAgentExtensionContentResponse(SystemAgentExtensionContent):
     """Read model for a single system agent extension entry."""
 
+    additional_instructions: str
+    additional_skills: list[str]
+    additional_subagents: list[str]
     last_updated_owner: str | None = None
     last_updated_time: int | None = None
 
