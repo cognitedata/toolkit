@@ -1,6 +1,5 @@
 """`cdf dev run agent-eval`: run an eval suite against an Atlas AI agent, the same way as `cognite agents eval`."""
 
-import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,7 +15,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentResponse
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 
 from ._errors import AgentEvalError
-from ._judge import JUDGE_MODEL_ENV, CdfJudge, resolve_judge_model_id
+from ._judge import CdfJudge, configured_judge_model, resolve_judge_model_id
 from ._models import EvalTool
 from ._runner import (
     CaseResult,
@@ -55,9 +54,9 @@ class AgentEvalCommand(ToolkitCommand):
     ) -> AgentEvalResult:
         """Run the eval cases of an agent project directory against a deployed agent.
 
-        The deployed agent's model is the judge model, and its tools are used by the tool scorers when the suite
-        declares none. Without an external ID the command is interactive: the user selects the agent, and, unless
-        they are given with flags, the cases to run and the judge model.
+        The judge model defaults to the deployed agent's model, and the agent's tools are used by the tool scorers
+        when the suite declares none. Without an external ID the command is interactive: the user selects the agent,
+        and, unless they are given with flags or EVAL_JUDGE_MODEL, the cases to run and the judge model.
 
         Args:
             client: Toolkit client used to call CDF.
@@ -94,7 +93,7 @@ class AgentEvalCommand(ToolkitCommand):
 
         service = EvalService(client, agent_external_id)
         judge_model_id = resolve_judge_model_id(judge_model, agent.model)
-        if interactive and judge_model is None and not os.environ.get(JUDGE_MODEL_ENV):
+        if interactive and configured_judge_model(judge_model) is None:
             judge_model_id = self._select_judge_model(client, judge_model_id)
         runner = EvalRunner(
             service,

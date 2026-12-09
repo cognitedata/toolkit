@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ import respx
 from rich.console import Console
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
+from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
     AgentChatResponse,
     AgentChatToolConfirmationRequest,
@@ -202,7 +204,13 @@ class TestLoadEvalCases:
         write_suite(tmp_path, suite(case("a", turn("Hi", correctness("Greets")))))
 
         with pytest.raises(AgentEvalError, match=r"No eval cases matched the filter\."):
-            filter_eval_cases(load_eval_cases(tmp_path), ["missing"], None)
+            filter_eval_cases(load_eval_cases(tmp_path), None, ["missing"])
+
+    def test_filter_unknown_case_id(self, tmp_path: Path) -> None:
+        write_suite(tmp_path, suite(case("a", turn("Hi", correctness("Greets")))))
+
+        with pytest.raises(AgentEvalError, match=r"Unknown case id\(s\): typo"):
+            filter_eval_cases(load_eval_cases(tmp_path), ["a", "typo"], None)
 
 
 @pytest.mark.parametrize(
@@ -212,6 +220,7 @@ class TestLoadEvalCases:
         pytest.param(None, "env/model", "agent/model", "env/model", id="environment variable"),
         pytest.param(None, None, "agent/model", "agent/model", id="agent model"),
         pytest.param(None, None, None, DEFAULT_JUDGE_MODEL, id="default"),
+        pytest.param(" ", " ", "agent/model", "agent/model", id="blank flag and environment variable"),
     ],
 )
 def test_resolve_judge_model_id(
@@ -348,6 +357,59 @@ class TestAgentEvalCommand:
         assert [result.eval_case.id for result in result.summary.results] == ["a"]
         assert result.summary.skipped_cases == 2
         assert "Stopped early (--fail-fast): 2 case(s) not run." in output
+
+    @pytest.mark.parametrize(
+        "options, env, expected_prompts",
+        [
+            pytest.param({}, None, ["agent", "cases", "judge model"], id="no flags"),
+            pytest.param({"case_filter": ["a", "b"]}, None, ["agent", "judge model"], id="--case"),
+            pytest.param({"tag_filter": ["smoke"]}, None, ["agent", "judge model"], id="--tag"),
+            pytest.param({"judge_model": "flag/model"}, None, ["agent", "cases"], id="--judge-model"),
+            pytest.param({}, "env/model", ["agent", "cases"], id="EVAL_JUDGE_MODEL"),
+            pytest.param({"judge_model": " "}, " ", ["agent", "cases", "judge model"], id="blank judge model"),
+        ],
+    )
+    def test_interactive_prompts(
+        self,
+        tmp_path: Path,
+        toolkit_config: ToolkitClientConfig,
+        agent_chat: respx.Route,
+        judge: respx.Route,
+        monkeypatch: pytest.MonkeyPatch,
+        options: dict[str, Any],
+        env: str | None,
+        expected_prompts: list[str],
+    ) -> None:
+        if env is not None:
+            monkeypatch.setenv(JUDGE_MODEL_ENV, env)
+        prompts: list[str] = []
+
+        def prompt(name: str, answer: Callable[..., Any]) -> Any:
+            def ask(*args: Any) -> Any:
+                prompts.append(name)
+                return answer(*args)
+
+            return staticmethod(ask)
+
+        agent = AgentResponse.model_validate(DEPLOYED_AGENT)
+        monkeypatch.setattr(AgentEvalCommand, "_select_agent", prompt("agent", lambda client: agent))
+        monkeypatch.setattr(AgentEvalCommand, "_select_cases", prompt("cases", lambda cases: cases))
+        monkeypatch.setattr(
+            AgentEvalCommand, "_select_judge_model", prompt("judge model", lambda client, default: default)
+        )
+        agent_chat.side_effect = lambda request: agent_reply("Hello!")
+        judge.side_effect = lambda request: judge_reply("correct", "Greets")
+        scored = turn("Hi", correctness("Greets"))
+        write_suite(tmp_path, suite(case("a", scored, tags=["smoke"]), case("b", scored, tags=["smoke"])))
+
+        AgentEvalCommand(skip_tracking=True).eval(
+            ToolkitClient(toolkit_config, console=Console(file=StringIO())),
+            external_id=None,
+            directory=tmp_path,
+            **options,
+        )
+
+        assert prompts == expected_prompts
 
     def test_selects_cases(self, tmp_path: Path) -> None:
         scored = turn("Hi", correctness("Greets"))

@@ -24,12 +24,18 @@ JUDGE_MODEL_ENV = "EVAL_JUDGE_MODEL"
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 
 
+def _non_blank(value: str | None) -> str | None:
+    return value.strip() if value and value.strip() else None
+
+
+def configured_judge_model(judge_model: str | None = None) -> str | None:
+    """The judge model set by --judge-model, then EVAL_JUDGE_MODEL. None if neither is set to a non-blank value."""
+    return _non_blank(judge_model) or _non_blank(os.environ.get(JUDGE_MODEL_ENV))
+
+
 def resolve_judge_model_id(judge_model: str | None = None, agent_model: str | None = None) -> str:
     """The judge model: --judge-model, then EVAL_JUDGE_MODEL, then the agent's model, then azure/gpt-5."""
-    for candidate in (judge_model, os.environ.get(JUDGE_MODEL_ENV), agent_model):
-        if candidate and candidate.strip():
-            return candidate.strip()
-    return DEFAULT_JUDGE_MODEL
+    return configured_judge_model(judge_model) or _non_blank(agent_model) or DEFAULT_JUDGE_MODEL
 
 
 def render_template(template: str, variables: dict[str, str]) -> str:

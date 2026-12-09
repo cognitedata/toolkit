@@ -93,15 +93,23 @@ def filter_eval_cases(
     cases: Sequence[EvalCase], case_ids: Sequence[str] | None = None, tags: Sequence[str] | None = None
 ) -> list[EvalCase]:
     """The cases with one of the ids, and with at least one of the tags. An empty filter matches every case."""
-    selected = [case for case in cases if not case_ids or case.id in case_ids]
+    known_ids = {case.id for case in cases}
+    unknown_ids = [case_id for case_id in dict.fromkeys(case_ids or []) if case_id not in known_ids]
+    if unknown_ids:
+        raise AgentEvalError(
+            f"Unknown case id(s): {', '.join(unknown_ids)}",
+            hint="Check the --case flag values against the case ids in the loaded eval suite.",
+        )
+    selected = (case for case in cases if not case_ids or case.id in case_ids)
     if tags:
-        selected = [case for case in selected if set(case.tags or []) & set(tags)]
-    if not selected:
+        selected = (case for case in selected if set(case.tags or []) & set(tags))
+    selected_list = list(selected)
+    if not selected_list:
         raise AgentEvalError(
             "No eval cases matched the filter.",
             hint="Check the --case and --tag flag values against the loaded eval suite.",
         )
-    return selected
+    return selected_list
 
 
 def check_tool_scorers_have_tools(cases: Sequence[EvalCase], agent_tools: Sequence[EvalTool]) -> None:
