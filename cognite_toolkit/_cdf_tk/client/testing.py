@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 from rich.console import Console
 
 from cognite_toolkit._cdf_tk.client._toolkit_client import ToolkitClient
+from cognite_toolkit._cdf_tk.client.api.agent_project_config import AgentProjectConfigAPI
 from cognite_toolkit._cdf_tk.client.api.canvas import IndustrialCanvasAPI
 from cognite_toolkit._cdf_tk.client.api.charts import ChartsAPI
 from cognite_toolkit._cdf_tk.client.api.cognite_files import CogniteFilesAPI
@@ -27,7 +28,6 @@ from cognite_toolkit._cdf_tk.client.api.views import ViewsAPI
 from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI
 
 from . import ToolkitClientConfig
-from .api.agent_project_config import AgentProjectConfigAPI
 from .api.agents import AgentsAPI
 from .api.app_versions import AppVersionsAPI
 from .api.applications import ApplicationsAPI

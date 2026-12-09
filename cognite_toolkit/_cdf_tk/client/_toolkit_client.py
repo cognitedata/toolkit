@@ -1,10 +1,10 @@
 from rich.console import Console
 
+from cognite_toolkit._cdf_tk.client.api.agent_project_config import AgentProjectConfigAPI
 from cognite_toolkit._cdf_tk.client.api.charts import ChartsAPI
 from cognite_toolkit._cdf_tk.client.api.location_filters import LocationFiltersAPI
 from cognite_toolkit._cdf_tk.client.http_client import HTTPClient
 
-from .api.agent_project_config import AgentProjectConfigAPI
 from .api.agents import AgentsAPI
 from .api.alerts import AlertsAPI
 from .api.annotations import AnnotationsAPI
