@@ -213,7 +213,7 @@ class TestModulesCommand:
             "  selected:\n    - modules/\nvariables:\n  modules: {}\n"
         )
 
-        def select_package(choices) -> Package:
+        def select_package(choices: list[Choice]) -> Package:
             selected_package = next((c for c in choices if "complete organization" in c.title.lower()), None)
             assert selected_package is not None
             return selected_package.value
