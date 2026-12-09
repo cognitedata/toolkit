@@ -1,0 +1,8 @@
+defaultAgent: agent_external_files
+systemAgentExtensions:
+  - type: draft
+    additionalInstructions: Follow local operational terminology.
+    additionalSkills:
+      - my_skill
+    additionalSubagents:
+      - agent_external_files
