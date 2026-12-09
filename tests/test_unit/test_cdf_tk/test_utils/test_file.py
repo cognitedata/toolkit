@@ -214,3 +214,7 @@ class TestLoadYamlInjectVariables:
         loaded, _ = load_yaml_inject_variables(self.YAML, {"MQTT_CERT": escaped}, required_return_type="dict")
 
         assert loaded["authCertificate"]["certificate"] == escaped
+
+
+class TestEnsureIgnored:
+    def test_ensure_ignored(self): ...

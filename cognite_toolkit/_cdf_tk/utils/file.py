@@ -10,7 +10,7 @@ import time
 import typing
 from abc import abstractmethod
 from collections import UserDict, defaultdict
-from collections.abc import ItemsView, KeysView, ValuesView
+from collections.abc import ItemsView, KeysView, Sequence, ValuesView
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -27,6 +27,7 @@ from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitYAMLFormatError,
 )
 from cognite_toolkit._cdf_tk.tk_warnings import EnvironmentVariableMissingWarning, MediumSeverityWarning
+from cognite_toolkit._cdf_tk.utils.git_helpers import Git
 
 
 @overload
@@ -717,3 +718,31 @@ def relative_to_modules(path: Path) -> str:
         module_index = path.parts.index(MODULES)
         return "/".join(path.parts[module_index:])
     return path.as_posix()
+
+
+def ensure_ignored(to_ignore: Path, ignore_files: Sequence[str] = (".gitignore", ".cursorignore")) -> None:
+    """Ensure that the path is included in the ignore_files.
+
+    This is used when dumping data or other sensitive information that should not be checked into a git
+    history or be accessed by agents.
+
+    Args:
+        to_ignore: The path to ignore.
+        ignore_files: The type of files to write to
+
+    """
+    root = Git.get_root()
+    if not root:
+        return
+    for ignore_file in ignore_files:
+        for candidate in (root / ignore_file, Path.cwd() / ignore_file):
+            if candidate.is_file():
+                if to_ignore.is_relative_to(candidate.parent):
+                    ignore_line = to_ignore.relative_to(candidate.parent).as_posix()
+                    if ignore_line not in safe_read(candidate).splitlines():
+                        with candidate.open(mode="a+") as f:
+                            f.write(ignore_line)
+                break
+        else:
+            if to_ignore.is_relative_to(root):
+                (root / ignore_file).write_text(to_ignore.relative_to(root).as_posix(), encoding="utf-8")
