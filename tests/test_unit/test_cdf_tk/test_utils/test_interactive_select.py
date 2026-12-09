@@ -1213,7 +1213,7 @@ class TestThreeDInteractiveSelect:
         assert result[0].name == "Model 2"
 
     def test_select_both_published_and_unpublished(self) -> None:
-        def select_both(choices: list[Choice]) -> str:
+        def select_both(choices: list[Choice]) -> Any:
             return next(c for c in choices if c.title == "Both published and unpublished models").value
 
         answers = ["classic", select_both, lambda choices: [choices[0].value]]
