@@ -734,15 +734,20 @@ def ensure_ignored(to_ignore: Path, ignore_files: Sequence[str] = (".gitignore",
     root = Git.get_root()
     if not root:
         return
+    root = root.resolve()
+    to_ignore = to_ignore.resolve()
+    cwd = Path.cwd().resolve()
     for ignore_file in ignore_files:
-        for candidate in (root / ignore_file, Path.cwd() / ignore_file):
-            if candidate.is_file():
-                if to_ignore.is_relative_to(candidate.parent):
-                    ignore_line = to_ignore.relative_to(candidate.parent).as_posix()
-                    if ignore_line not in safe_read(candidate).splitlines():
-                        with candidate.open(mode="a+") as f:
-                            f.write(ignore_line)
+        for candidate in (cwd / ignore_file, root / ignore_file):
+            if candidate.is_file() and to_ignore.is_relative_to(candidate.parent):
+                ignore_line = to_ignore.relative_to(candidate.parent).as_posix()
+                content = safe_read(candidate)
+                existing = {line.strip().strip("/") for line in content.splitlines()}
+                if ignore_line not in existing:
+                    prefix = "" if not content or content.endswith("\n") else "\n"
+                    with candidate.open(mode="a", encoding="utf-8") as f:
+                        f.write(f"{prefix}{ignore_line}\n")
                 break
         else:
-            if to_ignore.is_relative_to(root):
-                (root / ignore_file).write_text(to_ignore.relative_to(root).as_posix(), encoding="utf-8")
+            if ignore_file == ".gitignore" and to_ignore.is_relative_to(root):
+                (root / ignore_file).write_text(f"{to_ignore.relative_to(root).as_posix()}\n", encoding="utf-8")
