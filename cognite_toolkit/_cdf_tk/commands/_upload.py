@@ -56,7 +56,7 @@ from cognite_toolkit._cdf_tk.resource_ios import ViewIO
 from cognite_toolkit._cdf_tk.tk_warnings import HighSeverityWarning, MediumSeverityWarning, ToolkitWarning
 from cognite_toolkit._cdf_tk.tracker import Tracker
 from cognite_toolkit._cdf_tk.utils import humanize_collection
-from cognite_toolkit._cdf_tk.utils.file import create_logfile_stem, safe_write, yaml_safe_dump
+from cognite_toolkit._cdf_tk.utils.file import create_logfile_stem, ensure_ignored, safe_write, yaml_safe_dump
 from cognite_toolkit._cdf_tk.utils.fileio import (
     CSVReader,
     MultiFileReader,
@@ -501,6 +501,7 @@ class UploadCommand(ToolkitCommand):
         action = "Would upload" if dry_run else "Uploading"
 
         input_dir.mkdir(parents=True, exist_ok=True)
+        ensure_ignored(input_dir)
         log_filestem = create_logfile_stem(input_dir, "upload")
         with (
             NDJsonWriter(
