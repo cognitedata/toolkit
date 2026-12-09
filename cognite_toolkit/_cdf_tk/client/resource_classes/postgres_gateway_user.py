@@ -39,6 +39,7 @@ class PostgresGatewayUserRequest(UpdatableRequestResource):
 class PostgresGatewayUserResponse(ResponseResource[PostgresGatewayUserRequest]):
     username: str
     created_time: int
+    password_valid_until: int
     last_updated_time: int | None = None
     session_id: int | None = None
 
@@ -55,3 +56,9 @@ class PostgresGatewayUserCreatedResponse(PostgresGatewayUserResponse):
 
     host: str
     password: str
+
+
+class PostgresGatewayUserUpdatedResponse(PostgresGatewayUserResponse):
+    """Returned by update. The password is only returned once, when it was reset."""
+
+    password: str | None = None

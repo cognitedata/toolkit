@@ -926,6 +926,7 @@ def get_example_minimum_responses(resource_cls: type[BaseModelObject]) -> dict[s
         PostgresGatewayUserResponse: {
             "username": "pg_user_001",
             "createdTime": 1622547800000,
+            "passwordValidUntil": 1638099800000,
         },
         RawRowsTableResponse: {
             "username": "pg_user_001",
