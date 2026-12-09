@@ -178,8 +178,8 @@ class AgentEvalCommand(ToolkitCommand):
             models.insert(0, default)
         return questionary.select("Select the judge model", choices=models, default=default).unsafe_ask()
 
-    @staticmethod
-    def _print_case_result(result: CaseResult, write: Callable[[str], None], verbose: bool) -> None:
+    @classmethod
+    def _print_case_result(cls, result: CaseResult, write: Callable[[str], None], verbose: bool) -> None:
         case = result.eval_case
         mark = "[green]✓[/]" if case_verdict_passed(result) else "[red]✗[/]"
         write(f"{mark} {escape(case.id)}")
@@ -204,7 +204,7 @@ class AgentEvalCommand(ToolkitCommand):
                 if verbose:
                     answer = truncate(turns[index].output, TOOL_TEXT_LIMIT)
                     write(_indent(f"[dim]answer: {escape(answer)}[/]", level))
-                AgentEvalCommand._print_tool_calls(turns[index].tool_calls, write, level, verbose)
+                cls._print_tool_calls(turns[index].tool_calls, write, level, verbose)
             for score in (score for score in result.scores if score.turn_index == index):
                 verdict = "[green]pass[/]" if score.passed else "[red]fail[/]"
                 write(_indent(f"{escape(score.scorer_type)}: {verdict}", level))

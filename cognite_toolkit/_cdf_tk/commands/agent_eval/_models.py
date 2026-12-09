@@ -60,7 +60,7 @@ class ToolCall:
         """The result on one line, cut at `max_chars`. None for a call recorded from a confirmation, which has none."""
         if self.synthesized:
             return None
-        return truncate(" ".join(_compact_json(self.result).split()), max_chars)
+        return truncate(_compact_json(self.result), max_chars)
 
 
 @dataclass
