@@ -1,7 +1,8 @@
+import json
 from collections.abc import Callable
 from typing import Any
 
-from rich.console import Console
+from rich import print
 from rich.json import JSON
 
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
@@ -15,6 +16,14 @@ class APICommand(ToolkitCommand):
             return super().run(execute, *args, **kwargs)
         except ToolkitAPIError as e:
             if e.response:
-                err_console = Console(stderr=True)
-                err_console.print(JSON.from_data(e.response.model_dump(exclude_unset=True)))
+                response = e.response.model_dump(exclude_unset=True)
+                body: dict[str, Any] | None = None
+                # The body is typically json, so we parse it for nicer user output.
+                try:
+                    body = json.loads(e.response.body)
+                except ValueError:
+                    ...
+                if body:
+                    response["body"] = body
+                print(JSON.from_data(response))
             raise ToolkitUserAPIError(str(e)) from e
