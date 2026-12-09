@@ -75,9 +75,13 @@ class EvalCase:
 
 
 def display_source(directory: Path, path: Path) -> str:
-    # Not Path.relative_to: an include can point outside the directory (../shared.yaml), and relpath also
-    # normalizes eval/../shared.yaml to shared.yaml.
-    return Path(os.path.relpath(path, directory)).as_posix()
+    """The path relative to the directory, or the full path for an include outside the directory."""
+    # Resolved first, so that an include such as ../shared.yaml is shown as shared.yaml, not eval/../shared.yaml.
+    resolved = path.resolve()
+    try:
+        return resolved.relative_to(directory.resolve()).as_posix()
+    except ValueError:
+        return resolved.as_posix()
 
 
 def resolve_eval_suite(directory: Path) -> tuple[Path, Path]:

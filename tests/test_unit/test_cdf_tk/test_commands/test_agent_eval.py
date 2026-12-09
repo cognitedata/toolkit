@@ -272,7 +272,7 @@ class TestLoadEvalCases:
 
         (loaded,) = load_eval_cases(tmp_path / "project")
 
-        assert loaded.source == "../shared.yaml"
+        assert loaded.source == (tmp_path / "shared.yaml").resolve().as_posix()
 
     def test_duplicate_case_ids(self, tmp_path: Path) -> None:
         scored = turn("Hi", correctness("Greets"))
