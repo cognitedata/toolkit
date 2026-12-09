@@ -30,9 +30,10 @@ class TestAPICommand:
         assert isinstance(exc_info.value, ToolkitError)
         assert exc_info.value.__cause__ is api_error
 
-        stderr = capsys.readouterr().err
-        assert '"status_code": 400' in stderr
-        assert '"message": "Invalid view"' in stderr
+        captured = capsys.readouterr()
+        assert '"statusCode": 400' in captured.out
+        assert '"message": "Invalid view"' in captured.out
+        assert captured.err == ""
 
     def test_run_converts_api_error_without_response(self, capsys: pytest.CaptureFixture[str]) -> None:
         def execute() -> None:
@@ -44,4 +45,6 @@ class TestAPICommand:
 
         assert isinstance(exc_info.value.__cause__, ToolkitAPIError)
 
-        assert capsys.readouterr().err == ""
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == ""
