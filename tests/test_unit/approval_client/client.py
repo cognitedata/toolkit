@@ -777,9 +777,11 @@ class ApprovalToolkitClient:
             created_resources[resource_cls.__name__].extend(items)
             return []
 
-        def upsert_agent_project_config(item: AgentProjectConfigRequest, *_, **__) -> AgentProjectConfigResponse:
-            created_resources[resource_cls.__name__].append(item)
-            return AgentProjectConfigResponse(external_id="pytest-project")
+        def upsert_agent_project_config(
+            items: Sequence[AgentProjectConfigRequest], *_, **__
+        ) -> list[AgentProjectConfigResponse]:
+            created_resources[resource_cls.__name__].extend(items)
+            return [AgentProjectConfigResponse(external_id="pytest-project") for _ in items]
 
         def create_hosted_extractor_source(items: Sequence, *_, **__) -> list:
             created_resources[SourceRequestDefinition.__name__].extend(items)

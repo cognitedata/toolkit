@@ -83,7 +83,7 @@ class AgentProjectConfigIO(
                     yield AgentIO, ExternalId(external_id=subagent_id)
 
     def create(self, items: Sequence[AgentProjectConfigRequest]) -> list[AgentProjectConfigResponse]:
-        return [self.client.agent_project_config.upsert(item) for item in items]
+        return self.client.agent_project_config.upsert(items)
 
     def retrieve(self, ids: Sequence[AgentProjectConfigId]) -> list[AgentProjectConfigResponse]:
         if not ids:
@@ -94,7 +94,7 @@ class AgentProjectConfigIO(
         return [config]
 
     def update(self, items: Sequence[AgentProjectConfigRequest]) -> list[AgentProjectConfigResponse]:
-        return [self.client.agent_project_config.upsert(item) for item in items]
+        return self.client.agent_project_config.upsert(items)
 
     def delete(self, ids: Sequence[AgentProjectConfigId]) -> list[AgentProjectConfigId]:
         raise NotImplementedError("Delete operation is not supported for agent project config")
