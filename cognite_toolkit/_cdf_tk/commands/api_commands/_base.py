@@ -16,7 +16,7 @@ class APICommand(ToolkitCommand):
             return super().run(execute, *args, **kwargs)
         except ToolkitAPIError as e:
             if e.response:
-                response = e.response.model_dump(exclude_unset=True)
+                response = e.response.model_dump(exclude_unset=True, by_alias=True)
                 body: dict[str, Any] | None = None
                 # The body is typically json, so we parse it for nicer user output.
                 try:
