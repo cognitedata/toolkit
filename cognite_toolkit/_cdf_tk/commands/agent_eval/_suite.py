@@ -24,6 +24,8 @@ from ._scorers import Scorer, ToolScorer
 EVAL_DIR = "eval"
 EVAL_CASES_FILE = "eval.yaml"
 _EVAL_SUITE_PATH = f"{EVAL_DIR}/{EVAL_CASES_FILE}"
+# Not searched for a nested eval.yaml, besides the hidden directories.
+_SKIPPED_DIRS = frozenset({"node_modules"})
 
 Tags = list[Annotated[str, Field(min_length=1)]]
 
@@ -73,6 +75,8 @@ class EvalCase:
 
 
 def display_source(directory: Path, path: Path) -> str:
+    # Not Path.relative_to: an include can point outside the directory (../shared.yaml), and relpath also
+    # normalizes eval/../shared.yaml to shared.yaml.
     return Path(os.path.relpath(path, directory)).as_posix()
 
 
@@ -114,12 +118,15 @@ def resolve_eval_suite(directory: Path) -> tuple[Path, Path]:
 
 
 def _find_eval_files_under(directory: Path) -> list[Path]:
-    """The eval.yaml files under the directory, outside hidden directories such as .venv and .git."""
-    return [
-        path
-        for path in directory.rglob(EVAL_CASES_FILE)
-        if not any(part.startswith(".") for part in path.relative_to(directory).parent.parts)
-    ]
+    """The eval.yaml files under the directory. Hidden directories, such as .venv and .git, and node_modules are
+    not searched."""
+    found: list[Path] = []
+    for root, dirnames, filenames in os.walk(directory):
+        # Pruned in place, so that os.walk does not descend into them.
+        dirnames[:] = [name for name in dirnames if not name.startswith(".") and name not in _SKIPPED_DIRS]
+        if EVAL_CASES_FILE in filenames:
+            found.append(Path(root) / EVAL_CASES_FILE)
+    return found
 
 
 def load_eval_cases(directory: Path) -> list[EvalCase]:
@@ -150,12 +157,16 @@ TModel = TypeVar("TModel", bound=BaseModel)
 
 
 def _validate(model: type[TModel], path: Path) -> TModel:
-    try:
-        content = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError):
-        # Any read failure, such as an include path that is a directory, as in the CLI.
+    # A path that is a directory is reported as not found, as in the CLI.
+    if not path.is_file():
         raise AgentEvalError(
             f"Eval file not found:\n  {path}", hint="Check the include paths, which are relative to the eval.yaml."
+        )
+    try:
+        content = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise AgentEvalError(
+            f"Could not read {path}: {error}", hint="Check that the file is readable and UTF-8 encoded."
         ) from None
     try:
         data: Any = read_yaml_content(content)

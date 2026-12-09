@@ -184,7 +184,11 @@ class TestLoadEvalCases:
         [
             pytest.param(["eval.yaml"], "eval.yaml", id="in the directory"),
             pytest.param(["eval/eval.yaml"], "eval/eval.yaml", id="in eval"),
-            pytest.param(["suites/smoke/eval.yaml", ".venv/x/eval.yaml"], "suites/smoke/eval.yaml", id="nested"),
+            pytest.param(
+                ["suites/smoke/eval.yaml", ".venv/x/eval.yaml", "node_modules/x/eval.yaml"],
+                "suites/smoke/eval.yaml",
+                id="nested",
+            ),
         ],
     )
     def test_finds_suite(self, tmp_path: Path, files: list[str], expected_source: str) -> None:
@@ -245,11 +249,30 @@ class TestLoadEvalCases:
         ]
         assert [[t.name for t in c.tools or []] for c in cases] == [["root_tool"], ["file_tool"], ["case_tool"]]
 
-    def test_missing_include(self, tmp_path: Path) -> None:
-        write_suite(tmp_path, {"include": ["missing.yaml"]})
+    @pytest.mark.parametrize(
+        "include, message",
+        [
+            pytest.param("missing.yaml", "Eval file not found", id="missing"),
+            pytest.param("cases", "Eval file not found", id="directory"),
+            pytest.param("latin1.yaml", "Could not read .*latin1.yaml: 'utf-8' codec can't decode", id="not UTF-8"),
+        ],
+    )
+    def test_unreadable_include(self, tmp_path: Path, include: str, message: str) -> None:
+        write_suite(tmp_path, {"include": [include]})
+        (tmp_path / "eval" / "cases").mkdir()
+        (tmp_path / "eval" / "latin1.yaml").write_bytes("cases: [{id: café}]".encode("latin-1"))
 
-        with pytest.raises(AgentEvalError, match="Eval file not found"):
+        with pytest.raises(AgentEvalError, match=message):
             load_eval_cases(tmp_path)
+
+    def test_include_outside_the_directory(self, tmp_path: Path) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        write_suite(tmp_path / "project", {"include": ["../../shared.yaml"]})
+        (tmp_path / "shared.yaml").write_text(yaml_safe_dump(suite(case("a", scored))))
+
+        (loaded,) = load_eval_cases(tmp_path / "project")
+
+        assert loaded.source == "../shared.yaml"
 
     def test_duplicate_case_ids(self, tmp_path: Path) -> None:
         scored = turn("Hi", correctness("Greets"))
