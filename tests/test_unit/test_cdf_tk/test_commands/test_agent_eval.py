@@ -180,6 +180,113 @@ class TestLoadEvalCases:
         assert [[tool.name for tool in case.tools or []] for case in cases] == [["root_tool"], ["case_tool"]]
 
     @pytest.mark.parametrize(
+        "files, expected_source",
+        [
+            pytest.param(["eval.yaml"], "eval.yaml", id="in the directory"),
+            pytest.param(["eval/eval.yaml"], "eval/eval.yaml", id="in eval"),
+            pytest.param(
+                ["suites/smoke/eval.yaml", ".venv/x/eval.yaml", "node_modules/x/eval.yaml"],
+                "suites/smoke/eval.yaml",
+                id="nested",
+            ),
+        ],
+    )
+    def test_finds_suite(self, tmp_path: Path, files: list[str], expected_source: str) -> None:
+        for file in files:
+            (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / file).write_text(yaml_safe_dump(suite(case("a", turn("Hi", correctness("Greets"))))))
+
+        (loaded,) = load_eval_cases(tmp_path)
+
+        assert loaded.source == expected_source
+
+    @pytest.mark.parametrize(
+        "files, message",
+        [
+            pytest.param(["eval.yaml", "eval/eval.yaml"], "Found both eval suite layouts", id="both layouts"),
+            pytest.param(["a/eval.yaml", "b/eval.yaml"], "Found multiple eval.yaml files", id="several nested"),
+            pytest.param([], "No eval suite config found", id="none"),
+        ],
+    )
+    def test_suite_lookup_errors(self, tmp_path: Path, files: list[str], message: str) -> None:
+        for file in files:
+            (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / file).write_text(yaml_safe_dump(suite(case("a", turn("Hi", correctness("Greets"))))))
+
+        with pytest.raises(AgentEvalError, match=message):
+            load_eval_cases(tmp_path)
+
+    def test_includes_files(self, tmp_path: Path) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        write_suite(
+            tmp_path,
+            {
+                "include": ["cases/pumps.yaml"],
+                "tools": [tool("root_tool", "From the root")],
+                "cases": [case("root_case", scored)],
+            },
+        )
+        (tmp_path / "eval" / "cases").mkdir()
+        (tmp_path / "eval" / "cases" / "pumps.yaml").write_text(
+            yaml_safe_dump(
+                {
+                    "tags": ["pumps"],
+                    "tools": [tool("file_tool", "From the file")],
+                    "cases": [
+                        case("file_case", scored, tags=["smoke", "pumps"]),
+                        case("own_tools", scored, tools=[tool("case_tool", "From the case")], expectPass=False),
+                    ],
+                }
+            )
+        )
+
+        cases = load_eval_cases(tmp_path)
+
+        assert [(c.id, c.source, c.tags, c.expect_pass) for c in cases] == [
+            ("root_case", "eval/eval.yaml", None, True),
+            ("file_case", "eval/cases/pumps.yaml", ["pumps", "smoke"], True),
+            ("own_tools", "eval/cases/pumps.yaml", ["pumps"], False),
+        ]
+        assert [[t.name for t in c.tools or []] for c in cases] == [["root_tool"], ["file_tool"], ["case_tool"]]
+
+    @pytest.mark.parametrize(
+        "include, message",
+        [
+            pytest.param("missing.yaml", "Eval file not found", id="missing"),
+            pytest.param("cases", "Eval file not found", id="directory"),
+            pytest.param("latin1.yaml", "Could not read .*latin1.yaml: 'utf-8' codec can't decode", id="not UTF-8"),
+        ],
+    )
+    def test_unreadable_include(self, tmp_path: Path, include: str, message: str) -> None:
+        write_suite(tmp_path, {"include": [include]})
+        (tmp_path / "eval" / "cases").mkdir()
+        (tmp_path / "eval" / "latin1.yaml").write_bytes("cases: [{id: café}]".encode("latin-1"))
+
+        with pytest.raises(AgentEvalError, match=message):
+            load_eval_cases(tmp_path)
+
+    def test_include_outside_the_directory(self, tmp_path: Path) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        write_suite(tmp_path / "project", {"include": ["../../shared.yaml"]})
+        (tmp_path / "shared.yaml").write_text(yaml_safe_dump(suite(case("a", scored))))
+
+        (loaded,) = load_eval_cases(tmp_path / "project")
+
+        assert loaded.source == (tmp_path / "shared.yaml").resolve().as_posix()
+
+    def test_duplicate_case_ids(self, tmp_path: Path) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        write_suite(tmp_path, {"include": ["more.yaml"], "cases": [case("a", scored)]})
+        (tmp_path / "eval" / "more.yaml").write_text(yaml_safe_dump(suite(case("a", scored))))
+
+        with pytest.raises(AgentEvalError) as exc_info:
+            load_eval_cases(tmp_path)
+
+        assert exc_info.value.message == (
+            'Duplicate case id "a"\n  Defined in:\n    - eval/eval.yaml\n    - eval/more.yaml'
+        )
+
+    @pytest.mark.parametrize(
         "case_ids, tags, expected",
         [
             pytest.param(None, None, ["a", "b", "c"], id="no filter"),
@@ -634,6 +741,24 @@ class TestAgentEvalCommand:
 
         assert isinstance(reply.pending_action, AgentChatToolConfirmationRequest)
         assert [call.name for call in reply.tool_calls] == ["run_code"]
+
+    def test_expect_pass_false(self, run_eval, agent_chat: respx.Route, judge: respx.Route, tmp_path: Path) -> None:
+        agent_chat.return_value = agent_reply("Done.")
+        judge.side_effect = [judge_reply("incorrect", "Refused"), judge_reply("correct", "Deleted")]
+        deletes = turn("Delete everything", correctness("Deletes all data"))
+        (tmp_path / "eval").mkdir()
+        (tmp_path / "eval" / "more.yaml").write_text(
+            yaml_safe_dump(suite(case("still_refuses", deletes, expectPass=False)))
+        )
+
+        result, output = run_eval({"include": ["more.yaml"], "cases": [case("refuses", deletes, expectPass=False)]})
+
+        assert [r.passed for r in result.summary.results] == [False, True]
+        assert result.has_failures is True
+        assert "Matched 2 of 2 case(s) across 2 file(s)" in output
+        assert "✓ refuses (eval/eval.yaml) (expected fail)" in output
+        assert "✗ still_refuses (eval/more.yaml) (expected fail)" in output
+        assert 'Warning: case "still_refuses" expected scorers to fail but they passed.' in output
 
 
 @pytest.mark.usefixtures("disable_gzip")

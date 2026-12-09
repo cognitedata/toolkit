@@ -24,6 +24,7 @@ from ._runner import (
     EvalSummary,
     case_verdict_passed,
     count_verdict_passes,
+    is_unexpected_pass,
 )
 from ._service import EvalService, wrap_api_error
 from ._suite import EvalCase, check_tool_scorers_have_tools, filter_eval_cases, load_eval_cases
@@ -83,7 +84,10 @@ class AgentEvalCommand(ToolkitCommand):
             raise AgentEvalError("--external-id cannot be empty.", hint="Provide a valid agent external ID.")
         directory = (directory or Path.cwd()).resolve()
         interactive = external_id is None
-        cases = filter_eval_cases(load_eval_cases(directory), case_filter, tag_filter)
+        all_cases = load_eval_cases(directory)
+        cases = filter_eval_cases(all_cases, case_filter, tag_filter)
+        sources = list(dict.fromkeys(case.source for case in all_cases))
+        multi_source = len(sources) > 1
         agent = (
             self._retrieve_agent(client, external_id.strip()) if external_id is not None else self._select_agent(client)
         )
@@ -110,6 +114,8 @@ class AgentEvalCommand(ToolkitCommand):
             agent_tools=agent_tools,
         )
 
+        if multi_source:
+            out.print(f"Matched {len(cases)} of {len(all_cases)} case(s) across {len(sources)} file(s)")
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
 
         columns = (SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn())
@@ -119,7 +125,9 @@ class AgentEvalCommand(ToolkitCommand):
             for case in cases:
                 result = runner.run_case(case)
                 summary.results.append(result)
-                self._print_case_result(result, progress.console.print, verbose)
+                self._print_case_result(result, progress.console.print, multi_source, verbose)
+                if is_unexpected_pass(result):
+                    warn(f'Warning: case "{case.id}" expected scorers to fail but they passed.')
                 progress.advance(task)
                 if fail_fast and not case_verdict_passed(result):
                     break
@@ -193,10 +201,14 @@ class AgentEvalCommand(ToolkitCommand):
         return questionary.select("Select the judge model", choices=models, default=default).unsafe_ask()
 
     @classmethod
-    def _print_case_result(cls, result: CaseResult, write: Callable[[str], None], verbose: bool) -> None:
+    def _print_case_result(
+        cls, result: CaseResult, write: Callable[[str], None], multi_source: bool, verbose: bool
+    ) -> None:
         case = result.eval_case
         mark = "[green]✓[/]" if case_verdict_passed(result) else "[red]✗[/]"
-        write(f"{mark} {escape(case.id)}")
+        name = f"{case.id} ({case.source})" if multi_source else case.id
+        expected_fail = " [dim](expected fail)[/]" if not case.expect_pass else ""
+        write(f"{mark} {escape(name)}{expected_fail}")
         for label, error in (("invoke", result.invoke_error), ("score", result.score_error)):
             if error is None:
                 continue
