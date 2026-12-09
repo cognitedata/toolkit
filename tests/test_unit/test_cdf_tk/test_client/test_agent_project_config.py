@@ -63,18 +63,18 @@ class TestAgentProjectConfigAPI:
                 )
             ],
         )
-        upserted = api.upsert(request)
+        upserted = api.upsert([request])
 
         assert {
             "retrieved": retrieved.dump(),
             "get_version": respx_mock.calls[0].request.headers["cdf-version"],
-            "upserted": upserted.dump(),
+            "upserted": [item.dump() for item in upserted],
             "post_version": respx_mock.calls[1].request.headers["cdf-version"],
             "post_body": json.loads(respx_mock.calls[1].request.content),
         } == {
             "retrieved": _PROJECT_CONFIG_RESPONSE,
             "get_version": "beta",
-            "upserted": _PROJECT_CONFIG_RESPONSE,
+            "upserted": [_PROJECT_CONFIG_RESPONSE],
             "post_version": "beta",
             "post_body": {
                 "items": [

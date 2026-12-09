@@ -8,6 +8,8 @@ system agent extensions) via:
 Note: This is an internal/beta API requiring ``cdf-version: beta`` and may change in future releases.
 """
 
+from collections.abc import Sequence
+
 from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI, Endpoint, PagedResponse
 from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, ItemsSuccessResponse, RequestMessage, SuccessResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_project_config import (
@@ -51,16 +53,16 @@ class AgentProjectConfigAPI(CDFResourceAPI[AgentProjectConfigResponse]):
         response = self._http_client.request_single_retries(request).get_success_or_raise(request)
         return self._validate_page_response(response).items[0]
 
-    def upsert(self, item: AgentProjectConfigRequest) -> AgentProjectConfigResponse:
+    def upsert(self, items: Sequence[AgentProjectConfigRequest]) -> list[AgentProjectConfigResponse]:
         """Create or update the Atlas AI project configuration for the authenticated CDF project.
 
         Requires ``agentsProjectConfigAcl:WRITE`` (all scope) or legacy ``agentsAcl:WRITE`` (all scope).
         Replaces the stored ``defaultAgent`` and ``systemAgentExtensions`` values.
 
         Args:
-            item: The project configuration to upsert.
+            items: The project configurations to upsert.
 
         Returns:
-            The updated AgentProjectConfigResponse.
+            The updated AgentProjectConfigResponse objects.
         """
-        return self._request_item_response([item], "upsert")[0]
+        return self._request_item_response(items, "upsert")

@@ -3938,7 +3938,7 @@ class TestCDFResourceAPI:
         )
         try:
             try:
-                upserted = client.agent_project_config.upsert(updated_request)
+                upserted = client.agent_project_config.upsert([updated_request])[0]
             except ToolkitAPIError as e:
                 if e.code in (400, 403):
                     pytest.skip(f"Agent project config upsert is not enabled or permitted on this project: {e!s}")
@@ -3951,6 +3951,6 @@ class TestCDFResourceAPI:
                 )
         finally:
             try:
-                client.agent_project_config.upsert(original.as_request_resource())
+                client.agent_project_config.upsert([original.as_request_resource()])
             except ToolkitAPIError:
                 pass
