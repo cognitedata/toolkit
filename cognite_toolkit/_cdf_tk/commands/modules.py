@@ -6,6 +6,7 @@ import sys
 import tempfile
 import zipfile
 from collections import Counter
+from collections.abc import Sequence
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from types import TracebackType
@@ -169,7 +170,7 @@ class ModulesCommand(ToolkitCommand):
         self,
         organization_dir: Path,
         selected_packages: Packages,
-        environments: builtins.list[EnvType],
+        environments: Sequence[str],
         modules_source_path: Path,
         mode: Literal["new", "clean", "update"] | None,
         download_data: bool = False,
@@ -1086,7 +1087,11 @@ class ModulesCommand(ToolkitCommand):
 
     def add(self, organization_dir: Path, deployment_pack: str | None = None) -> None:
         verify_module_directory(organization_dir, None)
-        environments = [env for env in EnvType.__args__ if (organization_dir / f"config.{env}.yaml").exists()]  # type: ignore[attr-defined]
+        environments = sorted(
+            path.name.removeprefix("config.").removesuffix(".yaml")
+            for path in organization_dir.glob("config.*.yaml")
+            if path.is_file()
+        )
         if environments:
             build_env = environments[0]
         else:
