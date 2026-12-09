@@ -12,6 +12,7 @@ import pytest
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client._resource_base import ResponseResource, T_ResponseResource
+from cognite_toolkit._cdf_tk.client.api.agent_project_config import AgentProjectConfigAPI
 from cognite_toolkit._cdf_tk.client.api.alert_channels import AlertChannelsAPI
 from cognite_toolkit._cdf_tk.client.api.annotations import AnnotationsAPI
 from cognite_toolkit._cdf_tk.client.api.applications import ApplicationsAPI
@@ -130,6 +131,10 @@ from cognite_toolkit._cdf_tk.client.request_classes.filters import (
     WorkflowFilterItem,
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_project_config import (
+    AgentProjectConfigRequest,
+    SystemAgentExtensionContentRequest,
+)
 from cognite_toolkit._cdf_tk.client.resource_classes.annotation import AnnotationRequest, AnnotationResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.apm_config_v1 import APMConfigRequest, APMConfigResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.app import AppRequest, AppResponse
@@ -487,6 +492,8 @@ NOT_GENERIC_TESTED: Set[type[CDFResourceAPI]] = frozenset(
         PostgresGatewayUsersAPI,
         # Tables require a postgres gateway user and a RAW table.
         PostgresGatewayTablesAPI,
+        # Singleton project-level config with no delete endpoint; systemAgentExtensions is feature-flagged.
+        AgentProjectConfigAPI,
     }
 )
 
@@ -3898,3 +3905,52 @@ class TestCDFResourceAPI:
             api.delete([result.as_id()], ignore_unknown_ids=True)
         except ToolkitAPIError:
             pass
+
+    def test_agent_project_config_retrieve_and_upsert(self, toolkit_client: ToolkitClient) -> None:
+        """Smoke-test the singleton Agent Project Config API (internal/beta)."""
+        client = toolkit_client
+        endpoints = client.agent_project_config._method_endpoint_map
+        try:
+            original = client.agent_project_config.retrieve()
+        except ToolkitAPIError as e:
+            if e.code in (403, 404):
+                pytest.skip(f"Agent project config API is not available on this project: {e!s}")
+            raise EndpointAssertionError(
+                endpoints["retrieve"].path, f"Retrieving agent project config failed: {e!s}"
+            ) from e
+
+        if original.external_id != client.config.project:
+            raise EndpointAssertionError(
+                endpoints["retrieve"].path,
+                f"Expected externalId {client.config.project!r}, got {original.external_id!r}",
+            )
+
+        updated_request = AgentProjectConfigRequest(
+            default_agent=original.default_agent,
+            system_agent_extensions=[
+                SystemAgentExtensionContentRequest(
+                    type="draft",
+                    additional_instructions="Smoke test draft extension.",
+                    additional_skills=[],
+                    additional_subagents=[],
+                )
+            ],
+        )
+        try:
+            try:
+                upserted = client.agent_project_config.upsert(updated_request)
+            except ToolkitAPIError as e:
+                if e.code in (400, 403):
+                    pytest.skip(f"Agent project config upsert is not enabled or permitted on this project: {e!s}")
+                raise EndpointAssertionError(
+                    endpoints["upsert"].path, f"Upserting agent project config failed: {e!s}"
+                ) from e
+            if not upserted.system_agent_extensions or upserted.system_agent_extensions[0].type != "draft":
+                raise EndpointAssertionError(
+                    endpoints["upsert"].path, f"Expected draft extension in response, got {upserted}"
+                )
+        finally:
+            try:
+                client.agent_project_config.upsert(original.as_request_resource())
+            except ToolkitAPIError:
+                pass

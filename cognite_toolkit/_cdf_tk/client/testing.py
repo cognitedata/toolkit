@@ -27,6 +27,7 @@ from cognite_toolkit._cdf_tk.client.api.views import ViewsAPI
 from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI
 
 from . import ToolkitClientConfig
+from .api.agent_project_config import AgentProjectConfigAPI
 from .api.agents import AgentsAPI
 from .api.app_versions import AppVersionsAPI
 from .api.applications import ApplicationsAPI
@@ -173,6 +174,7 @@ class ToolkitClientMock(ToolkitClient):
     applications: MagicMock
     sessions: MagicMock
     agents: MagicMock
+    agent_project_config: MagicMock
     skills: MagicMock
     apps: MagicMock
     datapoint_subscriptions: MagicMock
@@ -308,6 +310,7 @@ class ToolkitClientMock(ToolkitClient):
         self.sessions.create_single.side_effect = create_single
 
         self.agents = MagicMock(spec=AgentsAPI)
+        self.agent_project_config = MagicMock(spec_set=AgentProjectConfigAPI)
         self.skills = MagicMock(spec=SkillsAPI)
         self.apps = MagicMock(spec=AppsAPI)
         self.apps.versions = MagicMock(spec=AppVersionsAPI)

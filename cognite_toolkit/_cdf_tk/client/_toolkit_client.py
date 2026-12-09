@@ -4,6 +4,7 @@ from cognite_toolkit._cdf_tk.client.api.charts import ChartsAPI
 from cognite_toolkit._cdf_tk.client.api.location_filters import LocationFiltersAPI
 from cognite_toolkit._cdf_tk.client.http_client import HTTPClient
 
+from .api.agent_project_config import AgentProjectConfigAPI
 from .api.agents import AgentsAPI
 from .api.alerts import AlertsAPI
 from .api.annotations import AnnotationsAPI
@@ -80,6 +81,7 @@ class ToolkitClient:
         self.http_client = http_client
         self.console: Console = console or Console(markup=True)
         self.agents = AgentsAPI(http_client)
+        self.agent_project_config = AgentProjectConfigAPI(http_client)
         self.skills = SkillsAPI(http_client)
         self.apps = AppsAPI(http_client)
         self.annotations = AnnotationsAPI(http_client)
