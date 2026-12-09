@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
 
 from ._agent import AgentIO
+from ._agent_project_config import AgentProjectConfigIO
 from ._app import AppIO, AppVersionIO
 from ._auth import GroupAllScopedIO, GroupIO, SecurityCategoryIO
 from ._base_ios import BaseResourceIO, ResourceContainerIO, ResourceFileIO, ResourceIO, ResourceType
@@ -99,6 +100,8 @@ if not FeatureFlag.is_enabled(Flags.NEAT):
 if not FeatureFlag.is_enabled(Flags.POSTGRES_GATEWAY):
     _EXCLUDED_CRUDS.add(PostgresGatewayUserIO)
     _EXCLUDED_CRUDS.add(PostgresGatewayTableIO)
+if not FeatureFlag.is_enabled(Flags.AGENT_PROJECT_CONFIG):
+    _EXCLUDED_CRUDS.add(AgentProjectConfigIO)
 if FeatureFlag.is_enabled(Flags.v010):
     # Will be considered data and only be supported in data plugin.
     _EXCLUDED_CRUDS.add(SequenceRowIO)
@@ -205,6 +208,7 @@ __all__ = [
     "RESOURCE_IO_BY_FOLDER_NAME",
     "RESOURCE_IO_LIST",
     "AgentIO",
+    "AgentProjectConfigIO",
     "AppIO",
     "AppVersionIO",
     "AssetIO",

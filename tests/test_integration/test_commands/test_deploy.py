@@ -24,6 +24,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     SAPEndpointIO,
     SAPInstanceIO,
 )
+from cognite_toolkit._cdf_tk.resource_ios._agent_project_config import AgentProjectConfigIO
 from cognite_toolkit._cdf_tk.resource_ios._data_product import DataProductIO
 from cognite_toolkit._cdf_tk.resource_ios._data_product_version import DataProductVersionIO
 from cognite_toolkit._cdf_tk.resource_ios._postgres_gateway import PostgresGatewayTableIO, PostgresGatewayUserIO
@@ -42,6 +43,7 @@ SKIPPED_ALPHA_CRUDS = {
     SignalSubscriptionIO,
     PostgresGatewayUserIO,  # Postgres gateway users must exist before deploy, as CDF generates the username.
     PostgresGatewayTableIO,
+    AgentProjectConfigIO,  # Project-wide singleton config; systemAgentExtensions is feature-flagged on the test server.
 }
 
 

@@ -22,6 +22,15 @@ APMConfigResponse:
       type: view
       version: '1'
   space: APM_Config
+AgentProjectConfigResponse:
+- defaultAgent: agent_external_files
+  systemAgentExtensions:
+  - additionalInstructions: Follow local operational terminology.
+    additionalSkills:
+    - my_skill
+    additionalSubagents:
+    - agent_external_files
+    type: draft
 AgentResponse:
 - description: Agent with instructions and tools loaded from sidecar files
   externalId: agent_external_files
