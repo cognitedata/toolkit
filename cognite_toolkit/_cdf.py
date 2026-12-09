@@ -225,9 +225,8 @@ def app() -> NoReturn:
         if show_traceback:
             err_console.print(Panel(escape(traceback.format_exc()), title="Traceback", expand=False))
 
-        err_console.print(
-            f"  [bold red]ERROR ([/][red]{escape(type(err).__name__)}[/][bold red]):[/] {escape(str(err))}"
-        )
+        # Note Toolkit errors include Rich markup, so we do not escape them.
+        err_console.print(f"  [bold red]ERROR ([/][red]{type(err).__name__}[/][bold red]):[/] {err!s}")
         raise SystemExit(1)
     except Exception as err:
         # Anything that is not a ToolkitError is a bug in Toolkit. The traceback is always shown,
