@@ -9,10 +9,14 @@ from rich.markup import escape
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
+from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
+from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
+from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentResponse
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 
 from ._errors import AgentEvalError
-from ._judge import DEFAULT_JUDGE_MODEL, CdfJudge
+from ._judge import CdfJudge, resolve_judge_model_id
+from ._models import EvalTool
 from ._runner import (
     CaseResult,
     EvalRunner,
@@ -20,8 +24,8 @@ from ._runner import (
     case_verdict_passed,
     count_verdict_passes,
 )
-from ._service import EvalService
-from ._suite import load_eval_cases
+from ._service import EvalService, wrap_api_error
+from ._suite import check_tool_scorers_have_tools, load_eval_cases
 
 
 def _indent(text: str, level: int = 1) -> str:
@@ -44,7 +48,10 @@ class AgentEvalCommand(ToolkitCommand):
         directory: Path | None = None,
         fail_on_tool_confirmation: bool = False,
     ) -> AgentEvalResult:
-        """Run the eval cases of an agent project directory.
+        """Run the eval cases of an agent project directory against a deployed agent.
+
+        The deployed agent's model is the judge model, and its tools are used by the tool scorers when the suite
+        declares none.
 
         Args:
             client: Toolkit client used to call CDF.
@@ -60,7 +67,12 @@ class AgentEvalCommand(ToolkitCommand):
             raise AgentEvalError("--external-id cannot be empty.", hint="Provide a valid agent external ID.")
         directory = (directory or Path.cwd()).resolve()
         cases = load_eval_cases(directory)
-        agent_external_id = external_id.strip() if external_id is not None else self._select_agent(client)
+        agent = (
+            self._retrieve_agent(client, external_id.strip()) if external_id is not None else self._select_agent(client)
+        )
+        agent_external_id = agent.external_id
+        agent_tools = [EvalTool(name=tool.name, description=tool.description) for tool in agent.tools or []]
+        check_tool_scorers_have_tools(cases, agent_tools)
 
         def warn(message: str, hint: str | None) -> None:
             out.print(f"[yellow]{escape(message)}[/]")
@@ -68,12 +80,13 @@ class AgentEvalCommand(ToolkitCommand):
                 out.print(_indent(f"[yellow]💡 {escape(hint)}[/]"))
 
         service = EvalService(client, agent_external_id)
-        judge_model_id = DEFAULT_JUDGE_MODEL
+        judge_model_id = resolve_judge_model_id(agent.model)
         runner = EvalRunner(
             service,
             CdfJudge(judge_model_id, service),
             warn=warn,
             fail_on_tool_confirmation=fail_on_tool_confirmation,
+            agent_tools=agent_tools,
         )
 
         out.print(f"Judge model: [cyan]{escape(judge_model_id)}[/]")
@@ -95,15 +108,26 @@ class AgentEvalCommand(ToolkitCommand):
         return AgentEvalResult(summary=summary, has_failures=has_failures)
 
     @staticmethod
-    def _select_agent(client: ToolkitClient) -> str:
+    def _retrieve_agent(client: ToolkitClient, external_id: str) -> AgentResponse:
+        try:
+            agents = client.agents.retrieve([ExternalId(external_id=external_id)], ignore_unknown_ids=True)
+        except ToolkitAPIError as error:
+            raise wrap_api_error(error, f'Retrieving agent "{external_id}"') from error
+        if not agents:
+            raise AgentEvalError(
+                f'Agent "{external_id}" not found in project {client.config.project}.',
+                hint="Deploy the agent with cdf deploy, or omit --external-id to select one of the deployed agents.",
+            )
+        return agents[0]
+
+    @staticmethod
+    def _select_agent(client: ToolkitClient) -> AgentResponse:
         agents = sorted(client.agents.list(limit=None), key=lambda agent: agent.name.casefold())
         if not agents:
             raise AgentEvalError(
                 f"No agents found in project {client.config.project}.", hint="Deploy an agent before running evals."
             )
-        choices = [
-            questionary.Choice(title=f"{agent.name} ({agent.external_id})", value=agent.external_id) for agent in agents
-        ]
+        choices = [questionary.Choice(title=f"{agent.name} ({agent.external_id})", value=agent) for agent in agents]
         return questionary.select("Select the agent to evaluate", choices=choices).unsafe_ask()
 
     @staticmethod

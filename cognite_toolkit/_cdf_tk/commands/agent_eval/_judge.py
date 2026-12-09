@@ -22,6 +22,13 @@ DEFAULT_JUDGE_MODEL = "azure/gpt-5"
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 
 
+def resolve_judge_model_id(agent_model: str | None = None) -> str:
+    """The judge model: the agent's model, then azure/gpt-5."""
+    if agent_model and agent_model.strip():
+        return agent_model.strip()
+    return DEFAULT_JUDGE_MODEL
+
+
 def render_template(template: str, variables: dict[str, str]) -> str:
     return _PLACEHOLDER.sub(lambda match: variables.get(match.group(1), ""), template)
 
