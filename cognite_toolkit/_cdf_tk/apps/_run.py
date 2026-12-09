@@ -104,6 +104,15 @@ class RunApp(typer.Typer):
                 help="Turn on to get more verbose output when running the command",
             ),
         ] = False,
+        report_dir: Annotated[
+            Path | None,
+            typer.Option(
+                "--report-dir",
+                help="Write the results to report.json in this directory, for example eval-report.",
+                file_okay=False,
+                dir_okay=True,
+            ),
+        ] = None,
     ) -> None:
         """Run eval cases for an Atlas AI agent
 
@@ -115,8 +124,8 @@ class RunApp(typer.Typer):
 
         \b
         Examples:
-          Run the eval suite in the current directory against a deployed agent:
-          cdf dev run agent-eval --external-id my_agent
+          Run the eval suite in the current directory against a deployed agent, and write a report:
+          cdf dev run agent-eval --external-id my_agent --report-dir eval-report
 
           Run only the cases tagged smoke, and stop at the first failure:
           cdf dev run agent-eval --external-id my_agent --tag smoke --fail-fast
@@ -137,6 +146,7 @@ class RunApp(typer.Typer):
                 fail_fast=fail_fast,
                 fail_on_tool_confirmation=fail_on_tool_confirmation,
                 verbose=verbose,
+                report_dir=report_dir,
             )
         )
         if result.has_failures:

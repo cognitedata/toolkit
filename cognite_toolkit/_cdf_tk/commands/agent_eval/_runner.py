@@ -4,6 +4,7 @@ The chat loop, the parsing of agent responses and the pass/fail rules match `cog
 in @cognite/cli.
 """
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TypeAlias
@@ -62,6 +63,17 @@ class CaseResult:
     run: CaseRun | None = None
     invoke_error: Exception | None = None
     score_error: Exception | None = None
+    # Time spent chatting with the agent (all turns), and scoring. The judge time is None if scoring was not tried.
+    chat_duration_ms: int = 0
+    judge_duration_ms: int | None = None
+
+    @property
+    def duration_ms(self) -> int:
+        return self.chat_duration_ms + (self.judge_duration_ms or 0)
+
+
+def _elapsed_ms(start: float) -> int:
+    return round((time.perf_counter() - start) * 1000)
 
 
 @dataclass
@@ -173,18 +185,26 @@ class EvalRunner:
 
     def run_case(self, case: EvalCase) -> CaseResult:
         """Chat through the case's turns, then score them. Failures are recorded on the result, not raised."""
+        chat_start = time.perf_counter()
         try:
             run = self._run_conversation(case)
         except AgentEvalError as error:
-            return CaseResult(case, [], False, invoke_error=error)
+            return CaseResult(case, [], False, invoke_error=error, chat_duration_ms=_elapsed_ms(chat_start))
         finally:
             self._revoke_sessions(case)
+        chat_ms = _elapsed_ms(chat_start)
+        judge_start = time.perf_counter()
         try:
             scores = self._score_case(case, run)
         except Exception as error:
-            return CaseResult(case, [], False, run=run, score_error=error)
+            judge_ms = _elapsed_ms(judge_start)
+            return CaseResult(
+                case, [], False, run, score_error=error, chat_duration_ms=chat_ms, judge_duration_ms=judge_ms
+            )
         passed = bool(scores) and all(score.passed for score in scores)
-        return CaseResult(case, scores, passed, run=run)
+        return CaseResult(
+            case, scores, passed, run, chat_duration_ms=chat_ms, judge_duration_ms=_elapsed_ms(judge_start)
+        )
 
     def _run_conversation(self, case: EvalCase) -> CaseRun:
         """Chat through the turns of a case, each one continuing the conversation at the previous answer's cursor."""

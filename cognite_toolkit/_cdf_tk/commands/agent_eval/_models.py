@@ -62,6 +62,13 @@ class ToolCall:
             return None
         return truncate(_compact_json(self.result), max_chars)
 
+    def dump(self) -> dict[str, JsonValue]:
+        """The call as it is in report.json. A call recorded from a confirmation has no result."""
+        output: dict[str, JsonValue] = {"name": self.name, "input": self.input}
+        if not self.synthesized:
+            output["result"] = self.result
+        return output
+
 
 @dataclass
 class TurnRun:
