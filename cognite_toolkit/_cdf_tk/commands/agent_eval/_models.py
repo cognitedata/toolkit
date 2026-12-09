@@ -25,8 +25,20 @@ class EvalTool(EvalModel):
 ToolList = Annotated[list[EvalTool], Field(min_length=1)]
 
 
+# Tool inputs and results are cut at this length in the command output.
+TOOL_TEXT_LIMIT = 500
+
+
 def _compact_json(value: JsonValue) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def truncate(text: str, max_chars: float) -> str:
+    """Cut the text at `max_chars`, and say how many characters were left out."""
+    if len(text) <= max_chars:
+        return text
+    cut = int(max_chars)
+    return f"{text[:cut]}… ({len(text) - cut} more chars)"
 
 
 @dataclass
@@ -39,10 +51,16 @@ class ToolCall:
     # Recorded from a tool confirmation the agent asked for, because the call was not in the reasoning data.
     synthesized: bool = False
 
-    def format_invocation(self) -> str:
-        """The call as `name(key=<compact JSON>, ...)`."""
+    def format_invocation(self, max_chars: float = float("inf")) -> str:
+        """The call as `name(key=<compact JSON>, ...)`, with the arguments cut at `max_chars`."""
         arguments = ", ".join(f"{key}={_compact_json(value)}" for key, value in self.input.items())
-        return f"{self.name}({arguments})"
+        return f"{self.name}({truncate(arguments, max_chars)})"
+
+    def format_result(self, max_chars: float = TOOL_TEXT_LIMIT) -> str | None:
+        """The result on one line, cut at `max_chars`. None for a call recorded from a confirmation, which has none."""
+        if self.synthesized:
+            return None
+        return truncate(_compact_json(self.result), max_chars)
 
 
 @dataclass
