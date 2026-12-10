@@ -271,15 +271,17 @@ class CDFToml:
             return
         cdf_toml_content = (RESOURCES_PATH / CDFToml.file_name).read_text(encoding="utf-8")
         cdf_toml_content = cdf_toml_content.replace("0.0.0", version)
+        config_yaml_path = f"config.{env}.yaml"
         if organization_dir != Path.cwd():
             cdf_toml_content = cdf_toml_content.replace(
                 "#<PLACEHOLDER>",
                 f'''
 default_organization_dir = "{organization_dir.name}"''',
             )
+            config_yaml_path = f"{organization_dir.name}/{config_yaml_path}"
         else:
             cdf_toml_content = cdf_toml_content.replace("#<PLACEHOLDER>", "")
-        cdf_toml_content = cdf_toml_content.replace("<DEFAULT_ENV_PLACEHOLDER>", env)
+        cdf_toml_content = cdf_toml_content.replace("<DEFAULT_CONFIG_YAML_PLACEHOLDER>", config_yaml_path)
         destination.write_text(cdf_toml_content, encoding="utf-8")
 
     @classmethod
