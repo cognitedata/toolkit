@@ -124,3 +124,13 @@ class TestInitCommand:
 
         assert mock_prompt.call_count == 1
         assert mock_modules_init.called
+
+
+class TestCDFTomlWrite:
+    def test_write_default_config_yaml(self, tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        CDFToml.write(tmp_path / "my_org", "dev")
+
+        loaded = CDFToml.load(tmp_path, use_singleton=False)
+        assert loaded.cdf.default_env is None
+        assert loaded.cdf.default_config_yaml == "my_org/config.dev.yaml"
