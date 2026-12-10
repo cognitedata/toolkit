@@ -48,7 +48,8 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             },
             api_version="beta",
         )
-        self._chat_path = "/ai/agents/chat"
+        # The internal route serves Cognite's system agents (cdf_*). It is not part of the public API.
+        self._chat_paths = {"public": "/ai/agents/chat", "internal": "/ai/internal/agents/chat"}
 
     def _validate_page_response(self, response: SuccessResponse | ItemsSuccessResponse) -> PagedResponse[AgentResponse]:
         return PagedResponse[AgentResponse].model_validate_json(response.body)
@@ -133,6 +134,7 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
         tool_confirmation_mode: Literal["default", "dangerouslyAllowAll"] | None = None,
         context_information: AgentChatContextInformation | None = None,
         content_type: str = "application/json",
+        route: Literal["public", "internal"] = "public",
     ) -> AgentChatResponse:
         """Send messages to an agent and wait for the reply.
 
@@ -145,6 +147,8 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             tool_confirmation_mode: Whether tools that require confirmation run without asking.
             context_information: Context for this request, such as data models and extra instructions.
             content_type: The content-type header of the request.
+            route: The chat endpoint. Cognite's system agents (cdf_*) are served on the internal one, which is not
+                part of the public API.
 
         Returns:
             The agent's reply.
@@ -153,7 +157,7 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             agent_external_id, messages, cursor, actions, retention_policy, tool_confirmation_mode, context_information
         )
         request = RequestMessage(
-            endpoint_url=self._make_url(self._chat_path),
+            endpoint_url=self._make_url(self._chat_paths[route]),
             method="POST",
             body_content=body.dump(),
             content_type=content_type,
@@ -173,6 +177,7 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
         stream_options: AgentChatStreamOptions | None = None,
         context_information: AgentChatContextInformation | None = None,
         content_type: str = "application/json",
+        route: Literal["public", "internal"] = "public",
     ) -> Iterator[AgentChatResponse]:
         """Send messages to an agent and yield the events of its reply as they arrive.
 
@@ -190,6 +195,8 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             stream_options: Options for the stream.
             context_information: Context for this request, such as data models and extra instructions.
             content_type: The content-type header of the request.
+            route: The chat endpoint. Cognite's system agents (cdf_*) are served on the internal one, which is not
+                part of the public API.
 
         Yields:
             The events of the agent's reply: progress, response chunks, the cursor if requested, and lastly the result.
@@ -201,7 +208,7 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
         if stream_options is not None:
             body.stream_options = stream_options
         request = RequestMessage(
-            endpoint_url=self._make_url(self._chat_path),
+            endpoint_url=self._make_url(self._chat_paths[route]),
             method="POST",
             body_content=body.dump(),
             content_type=content_type,
