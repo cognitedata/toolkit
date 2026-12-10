@@ -32,7 +32,12 @@ class TestPostgresGatewayUsersAPI:
     @pytest.mark.usefixtures("disable_gzip")
     def test_crudl(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> None:
         api = PostgresGatewayUsersAPI(HTTPClient(toolkit_config))
-        user = {"username": "pg_user_001", "createdTime": 1730204346000, "sessionId": 123}
+        user = {
+            "username": "pg_user_001",
+            "createdTime": 1730204346000,
+            "passwordValidUntil": 1745756346000,
+            "sessionId": 123,
+        }
         created_user = {**user, "host": "fdw.bluefield.cogniteapp.com", "password": "generated-password"}
         respx_mock.post(api._make_url("/postgresgateway")).mock(
             return_value=httpx2.Response(status_code=200, json={"items": [created_user]})
@@ -84,6 +89,24 @@ class TestPostgresGatewayUsersAPI:
                 },
                 {"items": [{"username": "pg_user_001"}], "ignoreUnknownIds": True},
             ],
+        }
+
+    @pytest.mark.usefixtures("disable_gzip")
+    def test_reset_password(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> None:
+        api = PostgresGatewayUsersAPI(HTTPClient(toolkit_config))
+        user = {"username": "pg_user_001", "createdTime": 1, "passwordValidUntil": 2, "password": "new-password"}
+        route = respx_mock.post(api._make_url("/postgresgateway/update")).mock(
+            return_value=httpx2.Response(status_code=200, json={"items": [user]})
+        )
+
+        updated = api.reset_password([PostgresGatewayUserId(username="pg_user_001")])
+
+        assert {
+            "updated": [item.dump() for item in updated],
+            "request": json.loads(route.calls.last.request.content),
+        } == {
+            "updated": [user],
+            "request": {"items": [{"username": "pg_user_001", "update": {"password": {"reset": True}}}]},
         }
 
 

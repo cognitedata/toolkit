@@ -4,6 +4,7 @@ The chat loop, the parsing of agent responses and the pass/fail rules match `cog
 in @cognite/cli.
 """
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TypeAlias
@@ -23,7 +24,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
 
 from ._errors import AgentEvalError
 from ._judge import CdfJudge
-from ._models import CaseRun, ScoreResult, ToolCall, TurnRun
+from ._models import CaseRun, EvalTool, ScoreResult, ToolCall, TurnRun
 from ._scorers import ScoringContext
 from ._service import EvalService
 from ._suite import EvalCase
@@ -62,18 +63,41 @@ class CaseResult:
     run: CaseRun | None = None
     invoke_error: Exception | None = None
     score_error: Exception | None = None
+    # Time spent chatting with the agent (all turns), and scoring. The judge time is None if scoring was not tried.
+    chat_duration_ms: int = 0
+    judge_duration_ms: int | None = None
+
+    @property
+    def duration_ms(self) -> int:
+        return self.chat_duration_ms + (self.judge_duration_ms or 0)
+
+
+def _elapsed_ms(start: float) -> int:
+    return round((time.perf_counter() - start) * 1000)
 
 
 @dataclass
 class EvalSummary:
     results: list[CaseResult] = field(default_factory=list)
+    # Cases not run because --fail-fast stopped the run.
+    skipped_cases: int = 0
 
 
 def case_verdict_passed(result: CaseResult) -> bool:
-    """Whether a case met expectations."""
+    """Whether a case met expectations. With `expectPass: false`, the scorers are expected to fail."""
     if result.invoke_error is not None or result.score_error is not None:
         return False
-    return result.passed
+    return result.passed if result.eval_case.expect_pass else not result.passed
+
+
+def is_unexpected_pass(result: CaseResult) -> bool:
+    """Whether a case with `expectPass: false` ran and its scorers passed."""
+    return (
+        not result.eval_case.expect_pass
+        and result.invoke_error is None
+        and result.score_error is None
+        and result.passed
+    )
 
 
 def count_verdict_passes(results: Sequence[CaseResult]) -> int:
@@ -153,26 +177,44 @@ class EvalRunner:
         judge: CdfJudge,
         warn: WarnFn | None = None,
         fail_on_tool_confirmation: bool = False,
+        agent_tools: Sequence[EvalTool] | None = None,
     ) -> None:
+        """
+        Args:
+            service: The CDF calls of the eval.
+            judge: Scores the agent's answers.
+            warn: Prints a warning and an optional hint.
+            fail_on_tool_confirmation: Fail a case when the agent asks to confirm a tool, instead of approving it.
+            agent_tools: The deployed agent's tools, for the tool scorers when the suite declares none.
+        """
         self._service = service
         self._judge = judge
         self._warn = warn
         self._fail_on_tool_confirmation = fail_on_tool_confirmation
+        self._agent_tools = agent_tools
 
     def run_case(self, case: EvalCase) -> CaseResult:
         """Chat through the case's turns, then score them. Failures are recorded on the result, not raised."""
+        chat_start = time.perf_counter()
         try:
             run = self._run_conversation(case)
         except AgentEvalError as error:
-            return CaseResult(case, [], False, invoke_error=error)
+            return CaseResult(case, [], False, invoke_error=error, chat_duration_ms=_elapsed_ms(chat_start))
         finally:
             self._revoke_sessions(case)
+        chat_ms = _elapsed_ms(chat_start)
+        judge_start = time.perf_counter()
         try:
             scores = self._score_case(case, run)
         except Exception as error:
-            return CaseResult(case, [], False, run=run, score_error=error)
+            judge_ms = _elapsed_ms(judge_start)
+            return CaseResult(
+                case, [], False, run, score_error=error, chat_duration_ms=chat_ms, judge_duration_ms=judge_ms
+            )
         passed = bool(scores) and all(score.passed for score in scores)
-        return CaseResult(case, scores, passed, run=run)
+        return CaseResult(
+            case, scores, passed, run, chat_duration_ms=chat_ms, judge_duration_ms=_elapsed_ms(judge_start)
+        )
 
     def _run_conversation(self, case: EvalCase) -> CaseRun:
         """Chat through the turns of a case, each one continuing the conversation at the previous answer's cursor."""
@@ -240,7 +282,8 @@ class EvalRunner:
     def _score_case(self, case: EvalCase, run: CaseRun) -> list[ScoreResult]:
         results: list[ScoreResult] = []
         for turn_index, (turn, turn_run) in enumerate(zip(case.turns, run.turns, strict=True)):
-            context = ScoringContext(case.id, turn_index, turn_run, run.turns[:turn_index], case.tools)
+            tools = case.tools or self._agent_tools
+            context = ScoringContext(case.id, turn_index, turn_run, run.turns[:turn_index], tools)
             for scorer in turn.scorers or []:
                 result = self._judge.evaluate(scorer, context)
                 if result is not None:
@@ -248,7 +291,7 @@ class EvalRunner:
                 elif self._warn is not None:
                     self._warn(
                         f'Warning: Skipping {scorer.type} scorer on case "{case.id}": no tools available.',
-                        "Add a tools field to the scorer, case, or eval.yaml root.",
+                        "Add a tools field to the scorer, case, or eval.yaml root, or add tools to the agent.",
                     )
         return results
 

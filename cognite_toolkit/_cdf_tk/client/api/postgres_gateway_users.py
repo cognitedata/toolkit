@@ -5,6 +5,7 @@ Based on https://api-docs.cognite.com/20230101/tag/Postgres-Gateway-Users
 
 import builtins
 from collections.abc import Iterable, Sequence
+from functools import partial
 from typing import Any, Literal
 
 from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI, Endpoint, PagedResponse
@@ -14,6 +15,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.postgres_gateway_user impor
     PostgresGatewayUserCreatedResponse,
     PostgresGatewayUserRequest,
     PostgresGatewayUserResponse,
+    PostgresGatewayUserUpdatedResponse,
 )
 
 _ITEM_LIMIT = 100
@@ -74,7 +76,7 @@ class PostgresGatewayUsersAPI(CDFResourceAPI[PostgresGatewayUserResponse]):
 
     def update(
         self, items: Sequence[PostgresGatewayUserRequest], mode: Literal["patch", "replace"] = "replace"
-    ) -> builtins.list[PostgresGatewayUserResponse]:
+    ) -> builtins.list[PostgresGatewayUserUpdatedResponse]:
         """Update the session credentials of postgres gateway users.
 
         Args:
@@ -83,7 +85,32 @@ class PostgresGatewayUsersAPI(CDFResourceAPI[PostgresGatewayUserResponse]):
         Returns:
             The updated users.
         """
-        return self._update(items, mode=mode)
+        return self._parse_updated(self._chunk_requests(items, "update", partial(self._serialize_updates, mode=mode)))
+
+    def reset_password(
+        self, items: Sequence[PostgresGatewayUserId]
+    ) -> builtins.list[PostgresGatewayUserUpdatedResponse]:
+        """Reset the passwords of postgres gateway users.
+
+        The old password stops working immediately. Passwords expire 180 days after they are created or reset.
+
+        Args:
+            items: Usernames to reset the password of.
+        Returns:
+            The updated users, including the new password. The password is only returned here.
+        """
+        return self._parse_updated(self._chunk_requests(items, "update", self._serialize_reset_password))
+
+    @staticmethod
+    def _serialize_reset_password(items: Sequence[PostgresGatewayUserId]) -> builtins.list[dict[str, Any]]:
+        return [{**item.dump(), "update": {"password": {"reset": True}}} for item in items]
+
+    @staticmethod
+    def _parse_updated(responses: Iterable[SuccessResponse]) -> builtins.list[PostgresGatewayUserUpdatedResponse]:
+        updated: builtins.list[PostgresGatewayUserUpdatedResponse] = []
+        for response in responses:
+            updated.extend(PagedResponse[PostgresGatewayUserUpdatedResponse].model_validate_json(response.body).items)
+        return updated
 
     def delete(self, items: Sequence[PostgresGatewayUserId], ignore_unknown_ids: bool = False) -> None:
         """Delete postgres gateway users by username.

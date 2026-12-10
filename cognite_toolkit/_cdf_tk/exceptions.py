@@ -273,3 +273,9 @@ class ToolkitRepeatedUploadFailureError(ToolkitRuntimeError):
     processing."""
 
     ...
+
+
+class ToolkitUserAPIError(ToolkitRuntimeError):
+    """Raised when the user caused an API error."""
+
+    ...

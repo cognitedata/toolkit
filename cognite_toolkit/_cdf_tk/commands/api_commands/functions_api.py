@@ -6,11 +6,12 @@ from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.client.request_classes.filters import FunctionFilter
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionResponse, FunctionsActivation
-from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 from cognite_toolkit._cdf_tk.exceptions import ToolkitMissingResourceError
 
+from ._base import APICommand
 
-class FunctionsAPICommand(ToolkitCommand):
+
+class FunctionsAPICommand(APICommand):
     """Commands for working with the Cognite Functions API directly."""
 
     def retrieve(self, client: ToolkitClient, external_id: str) -> FunctionResponse:

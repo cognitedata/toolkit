@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 from rich.console import Console
 
 from cognite_toolkit._cdf_tk.client._toolkit_client import ToolkitClient
+from cognite_toolkit._cdf_tk.client.api.agent_project_config import AgentProjectConfigAPI
 from cognite_toolkit._cdf_tk.client.api.canvas import IndustrialCanvasAPI
 from cognite_toolkit._cdf_tk.client.api.charts import ChartsAPI
 from cognite_toolkit._cdf_tk.client.api.cognite_files import CogniteFilesAPI
@@ -173,6 +174,7 @@ class ToolkitClientMock(ToolkitClient):
     applications: MagicMock
     sessions: MagicMock
     agents: MagicMock
+    agent_project_config: MagicMock
     skills: MagicMock
     apps: MagicMock
     datapoint_subscriptions: MagicMock
@@ -308,6 +310,7 @@ class ToolkitClientMock(ToolkitClient):
         self.sessions.create_single.side_effect = create_single
 
         self.agents = MagicMock(spec=AgentsAPI)
+        self.agent_project_config = MagicMock(spec_set=AgentProjectConfigAPI)
         self.skills = MagicMock(spec=SkillsAPI)
         self.apps = MagicMock(spec=AppsAPI)
         self.apps.versions = MagicMock(spec=AppVersionsAPI)

@@ -40,6 +40,10 @@ from cognite_toolkit._cdf_tk.client.api.views import ViewsAPI
 from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI
 from cognite_toolkit._cdf_tk.client.http_client import HTTPClient
 from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentRequest, AgentResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_project_config import (
+    AgentProjectConfigRequest,
+    AgentProjectConfigResponse,
+)
 from cognite_toolkit._cdf_tk.client.resource_classes.alert_channel import AlertChannelResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.annotation import AnnotationRequest, AnnotationResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.apm_config_v1 import APMConfigRequest, APMConfigResponse
@@ -284,6 +288,21 @@ def get_example_minimum_responses(resource_cls: type[BaseModelObject]) -> dict[s
             "runtimeVersion": "v1",
             "createdTime": 1622547800000,
             "lastUpdatedTime": 1622547800000,
+        },
+        AgentProjectConfigResponse: {
+            "externalId": "my-project",
+            "defaultAgent": "agent_001",
+            "systemAgentExtensions": [
+                {
+                    "type": "draft",
+                    "additionalInstructions": "Use local site terminology.",
+                    "additionalSkills": ["skill_001"],
+                    "additionalSubagents": ["agent_helper"],
+                    "lastUpdatedOwner": "user@example.com",
+                    "lastUpdatedTime": 1700000000000,
+                }
+            ],
+            "lastUpdatedTime": 1700000000000,
         },
         AnnotationResponse: {
             "id": 4096,
@@ -926,6 +945,7 @@ def get_example_minimum_responses(resource_cls: type[BaseModelObject]) -> dict[s
         PostgresGatewayUserResponse: {
             "username": "pg_user_001",
             "createdTime": 1622547800000,
+            "passwordValidUntil": 1638099800000,
         },
         RawRowsTableResponse: {
             "username": "pg_user_001",
@@ -986,6 +1006,15 @@ def iterate_cdf_resources() -> Iterable[tuple]:
             api_class=AgentsAPI,
         ),
         id="Agent",
+    )
+    yield pytest.param(
+        CDFResource(
+            response_cls=AgentProjectConfigResponse,
+            request_cls=AgentProjectConfigRequest,
+            example_data=get_example_minimum_responses(AgentProjectConfigResponse),
+            # AgentProjectConfigAPI is a singleton API (retrieve() takes no IDs), tested in test_agent_project_config.py.
+        ),
+        id="AgentProjectConfig",
     )
     yield pytest.param(
         CDFResource(
