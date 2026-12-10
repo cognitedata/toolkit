@@ -75,9 +75,10 @@ class TestRepoTemplateWorkflows:
     def test_cdf_command_is_valid_and_not_deprecated(
         self, args: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # 'cdf deploy' requires the default ./build directory to exist.
+        # 'cdf deploy' requires ./build and 'cdf build' requires the config YAML to exist.
         monkeypatch.chdir(tmp_path)
         (tmp_path / "build").mkdir()
+        (tmp_path / "config.dev.yaml").touch()
         group = typer.main.get_command(CoreApp())
         assert isinstance(group, click.Group)
         command = group.get_command(click.Context(group), args[0])
@@ -92,6 +93,11 @@ class TestRepoTemplateWorkflows:
             and "deprecated" in (param.help or "").casefold()
         ]
         assert not deprecated, f"Template uses deprecated option(s): {deprecated}"
+        if args[0] == "build":
+            # Without an explicit config YAML, cdf build prompts interactively, which hangs in CI.
+            assert ctx.get_parameter_source("config_yaml") == click.core.ParameterSource.COMMANDLINE, (
+                "cdf build in CI templates must specify --config-yaml"
+            )
 
     @pytest.mark.parametrize("workflow, env_var", list(_iter_template_env_vars()))
     def test_env_var_is_known(self, workflow: str, env_var: str) -> None:
