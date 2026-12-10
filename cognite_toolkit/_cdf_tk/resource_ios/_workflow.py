@@ -40,9 +40,14 @@ from cognite_toolkit._cdf_tk.client.resource_classes.workflow_trigger import (
     WorkflowTriggerResponse,
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_version import (
+    IcebergSyncTaskParameters,
+    SubworkflowRef,
     SubworkflowTaskParameters,
     WorkflowVersionRequest,
     WorkflowVersionResponse,
+)
+from cognite_toolkit._cdf_tk.client.resource_classes.workflow_version import (
+    Task as ClientTask,
 )
 from cognite_toolkit._cdf_tk.exceptions import (
     ResourceCreationError,
@@ -68,6 +73,7 @@ from cognite_toolkit._cdf_tk.yaml_classes import WorkflowTriggerYAML, WorkflowVe
 from cognite_toolkit._cdf_tk.yaml_classes.workflow_version import (
     FunctionAppTask,
     FunctionTask,
+    IcebergSyncTask,
     SimulationTask,
     SubworkflowInlineTasks,
     SubworkflowTask,
@@ -76,6 +82,7 @@ from cognite_toolkit._cdf_tk.yaml_classes.workflow_version import (
 )
 
 from ._data_organization import DataSetsIO
+from ._data_product import DataProductIO
 from ._function import FunctionIO
 from ._simulators import SimulatorRoutineIO
 from ._streams import StreamIO
@@ -190,7 +197,7 @@ class WorkflowVersionIO(
     resource_cls = WorkflowVersionResponse
     resource_write_cls = WorkflowVersionRequest
     kind = "WorkflowVersion"
-    dependencies = frozenset({WorkflowIO, FunctionIO, TransformationIO, SimulatorRoutineIO})
+    dependencies = frozenset({WorkflowIO, FunctionIO, TransformationIO, SimulatorRoutineIO, DataProductIO})
     parent_resource = frozenset({WorkflowIO})
     yaml_cls = WorkflowVersionYAML
 
@@ -269,6 +276,20 @@ class WorkflowVersionIO(
             if "parameters" in replaced_task and "parameters" in original_task:
                 replaced_task["parameters"] = original_task["parameters"]
 
+    def _populate_iceberg_sync_project(self, tasks: Sequence[ClientTask]) -> None:
+        for task in tasks:
+            if isinstance(task.parameters, IcebergSyncTaskParameters) and task.parameters.iceberg_sync.project is None:
+                task.parameters.iceberg_sync.project = self.client.config.project
+            elif isinstance(task.parameters, SubworkflowTaskParameters) and isinstance(
+                task.parameters.subworkflow, SubworkflowRef
+            ):
+                self._populate_iceberg_sync_project(task.parameters.subworkflow.tasks)
+
+    def load_resource(self, resource: dict[str, Any], is_dry_run: bool = False) -> WorkflowVersionRequest:
+        loaded = WorkflowVersionRequest._load(resource)
+        self._populate_iceberg_sync_project(loaded.workflow_definition.tasks)
+        return loaded
+
     def dump_resource(self, resource: WorkflowVersionResponse, local: dict[str, Any] | None = None) -> dict[str, Any]:
         dumped = resource.as_request_resource().dump()
         if not FeatureFlag.is_enabled(Flags.DATA_PRODUCTS):
@@ -336,6 +357,14 @@ class WorkflowVersionIO(
                             and cdf_parameters["transformation"].get(key) == default_transformation_value
                         ):
                             del cdf_parameters["transformation"][key]
+            elif local_task["type"] == "icebergSync" and cdf_task["type"] == "icebergSync":
+                cdf_parameters = cdf_task["parameters"]
+                local_parameters = local_task["parameters"]
+                if "icebergSync" in cdf_parameters and "icebergSync" in local_parameters:
+                    cdf_iceberg = cdf_parameters["icebergSync"]
+                    local_iceberg = local_parameters["icebergSync"]
+                    if "project" not in local_iceberg and cdf_iceberg.get("project") == self.client.config.project:
+                        del cdf_iceberg["project"]
         return dumped
 
     def diff_list(
@@ -376,6 +405,12 @@ class WorkflowVersionIO(
                 routine_external_id = task.parameters.simulation.routine_external_id
                 if not _is_workflow_runtime_reference(routine_external_id):
                     yield SimulatorRoutineIO, ExternalId(external_id=routine_external_id)
+            elif isinstance(task, IcebergSyncTask):
+                data_product_external_id = task.parameters.iceberg_sync.data_product_external_id
+                if FeatureFlag.is_enabled(Flags.DATA_PRODUCTS) and not _is_workflow_runtime_reference(
+                    data_product_external_id
+                ):
+                    yield DataProductIO, ExternalId(external_id=data_product_external_id)
             elif isinstance(task, SubworkflowTask):
                 subworkflow = task.parameters.subworkflow
                 # Subworkflows can be either inline tasks or a reference to a workflow version.
