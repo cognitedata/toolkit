@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from dataclasses import fields
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import click
 import pytest
@@ -45,7 +46,7 @@ class TestRepoCommand:
         assert gitignore_path.read_text(encoding="utf-8") == template_gitignore
 
 
-def _iter_template_jobs() -> Iterator[tuple[str, dict]]:
+def _iter_template_jobs() -> Iterator[tuple[str, dict[str, Any]]]:
     """Yields (workflow file name, job) for all GitHub and Azure DevOps template workflows."""
     repo_files = Path(str(resources.files(cognite_toolkit.__name__))) / REPO_FILES_DIR
     for workflow in sorted([*repo_files.rglob("*.yml"), *repo_files.rglob("*.yaml")]):
