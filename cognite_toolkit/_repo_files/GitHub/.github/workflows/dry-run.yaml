@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the modules
-        run: cdf build --env dev | tee build-output.txt
+        run: cdf build | tee build-output.txt
       - name: Dry Run the modules deployment
         run: cdf deploy --dry-run | tee dryrun-output.txt
       - name: Comment PR

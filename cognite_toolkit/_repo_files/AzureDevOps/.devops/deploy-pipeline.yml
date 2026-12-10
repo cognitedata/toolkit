@@ -10,7 +10,7 @@ variables:
 
 jobs:
   - job: build_modules
-    displayName: 'Deploy Dry Run'
+    displayName: 'Deploy'
     pool:
       vmImage: 'ubuntu-latest'
     container: 
