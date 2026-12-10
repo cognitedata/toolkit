@@ -16,6 +16,7 @@ from yaml import YAMLError
 
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import AgentChatContextInformation, AgentChatDataModel
 from cognite_toolkit._cdf_tk.utils.file import read_yaml_content
+from cognite_toolkit._cdf_tk.validation import humanize_validation_error
 
 from ._errors import AgentEvalError
 from ._models import EvalModel
@@ -155,23 +156,29 @@ class ExtensionReader:
             "Check includeExtension.path in your eval YAML (paths are relative to the directory that "
             f"contains the root eval.yaml: {self.eval_dir})."
         )
+        if not path.is_file():
+            raise AgentEvalError(f"Extension file not found:\n  {path}", hint=hint)
         try:
             content = path.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeDecodeError):
-            raise AgentEvalError(f"Extension file not found:\n  {path}", hint=hint) from None
+        except (OSError, UnicodeDecodeError) as error:
+            raise AgentEvalError(
+                f"Could not read {path}: {error}", hint="Check that the file is readable and UTF-8 encoded."
+            ) from None
         try:
             data: Any = read_yaml_content(content)
-        except YAMLError:
-            raise AgentEvalError(f"Invalid YAML in {path}.", hint="Fix the YAML syntax and try again.") from None
-        try:
-            document = ProjectConfigFile.model_validate(data)
-        except ValidationError:
+        except YAMLError as error:
             raise AgentEvalError(
-                f"{path} must be API-shaped project-config (defaultAgent + systemAgentExtensions).",
-                hint="Mirror GET …/ai/project-config items[0] (defaultAgent, systemAgentExtensions with type, "
-                "additionalInstructions, additionalSkills, additionalSubagents).",
+                f"Failed to parse {path}: {error}", hint="Check the YAML syntax of the file."
             ) from None
-        return document
+        try:
+            return ProjectConfigFile.model_validate(data)
+        except ValidationError as error:
+            issues = "\n".join(f"  - {issue}" for issue in humanize_validation_error(error, ProjectConfigFile))
+            raise AgentEvalError(
+                f"Invalid extension file {path}:\n{issues}",
+                hint="The file has the same shape as the agent project config: a systemAgentExtensions list, "
+                "and optionally defaultAgent.",
+            ) from None
 
 
 def cascade(root: LevelContext, file: LevelContext | None, case: LevelContext) -> LevelContext:

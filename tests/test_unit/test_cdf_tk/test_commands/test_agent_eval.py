@@ -955,6 +955,32 @@ class TestSessionContext:
 
         assert message in str(exc_info.value)
 
+    def test_invalid_extension_file_names_the_field(self, tmp_path: Path) -> None:
+        include = {"includeExtension": {"path": "config.yaml", "type": "draft"}}
+        self.write(
+            tmp_path,
+            suite(case("a", turn("Hi", correctness("Greets"))), **include),
+            {"config.yaml": {"systemAgentExtensions": [{"type": "drafts"}]}},
+        )
+
+        with pytest.raises(AgentEvalError) as exc_info:
+            load_eval_cases(tmp_path)
+
+        assert "systemAgentExtensions" in exc_info.value.message
+        assert "drafts" in exc_info.value.message
+
+    def test_unreadable_extension_file(self, tmp_path: Path) -> None:
+        self.write(
+            tmp_path,
+            suite(
+                case("a", turn("Hi", correctness("Greets"))), includeExtension={"path": "config.yaml", "type": "draft"}
+            ),
+        )
+        (tmp_path / "eval" / "config.yaml").write_bytes("systemAgentExtensions: [{type: café}]".encode("latin-1"))
+
+        with pytest.raises(AgentEvalError, match=r"Could not read .*config\.yaml: 'utf-8' codec can't decode"):
+            load_eval_cases(tmp_path)
+
 
 @pytest.mark.usefixtures("disable_gzip")
 class TestSessionContextRun:
