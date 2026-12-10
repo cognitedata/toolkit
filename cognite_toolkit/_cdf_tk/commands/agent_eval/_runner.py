@@ -240,7 +240,11 @@ class EvalRunner:
         # The cursor of this turn's last action. The cursor passed in belongs to the previous turn.
         action_cursor: str | None = None
         for _ in range(MAX_ROUND_TRIPS):
-            reply = self._as_reply(self._service.post_agent_chat(messages, cursor=cursor))
+            # The agent does not keep the context between requests, so it is sent with the answers to actions too.
+            response = self._service.post_agent_chat(
+                messages, cursor=cursor, context_information=case.context_information
+            )
+            reply = self._as_reply(response)
             _merge_tool_calls(tool_calls, reply.tool_calls)
             # An action message can have no text, so keep the last text the agent gave in this turn.
             output = reply.output or output
