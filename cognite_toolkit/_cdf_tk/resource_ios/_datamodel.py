@@ -1319,15 +1319,15 @@ class GraphQLIO(
             # Add hash to description
             description = item.get("description", "")
             hash_ = calculate_hash(graphql_content)[:8]
-            suffix = f"{self._hash_name}{hash_}"
+            suffix = f" {self._hash_name}{hash_}"
             if len(description) + len(suffix) > 1024:
                 self._warn(
                     _EXCEEDED_DESCRIPTION_LIMIT,
                     f"Description is above limit for {model_id}. Truncating...",
                     source_file=filepath,
                 )
-                description = description[: 1024 - len(suffix) + 1 - 3] + "..."
-            description += f" {suffix}"
+                description = description[: 1024 - len(suffix) - 3] + "..."
+            description += suffix
             item["description"] = description
             item["graphqlFile"] = hash_
         return raw_list
@@ -1422,7 +1422,7 @@ class GraphQLIO(
             return [to_sort[item_id] for item_id in TopologicalSorter(dependencies).static_order()]
         except CycleError as e:
             raise ToolkitCycleError(
-                f"Cannot create GraphQL schemas. Cycle detected between models {e.args} using the @import directive.",
+                f"Cannot create GraphQL schemas. Cycle detected between models {e.args[1]} using the @import directive.",
                 *e.args[1:],
             )
 
