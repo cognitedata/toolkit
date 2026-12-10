@@ -2,9 +2,7 @@
 
 The context can be set on the root suite file, an included file and a case, and the most specific level wins
 for each field. `includeExtension` takes the extra instructions, skills and subagents from the draft or published
-system agent extension in a project-config file, the same file as `cognite agents project-config` uses. The
-rules match `cognite agents eval` in @cognite/cli. The published JSON schema of eval suites does not list
-`additionalInstructions`, `additionalSkills`, `additionalSubagents` and `includeExtension`.
+system agent extension in a project-config file.
 """
 
 from dataclasses import dataclass, field

@@ -118,10 +118,9 @@ class RunApp(typer.Typer):
         """Run eval cases for an Atlas AI agent
 
         Runs the cases in eval/eval.yaml, and the files it includes, against a deployed Atlas AI agent and scores
-        the answers with an LLM judge. The suite format and the scoring are the same as `cognite agents eval` in
-        @cognite/cli. Without --external-id, you select the agent, the cases to run and the judge model. The
-        command approves the tool calls the agent asks to confirm, and creates a session when the agent asks for
-        one. It exits with code 1 if any case does not meet expectations.
+        the answers with an LLM judge. Without --external-id, you select the agent, the cases to run and the judge
+        model. The command approves the tool calls the agent asks to confirm, and creates a session when the agent
+        asks for one. It exits with code 1 if any case does not meet expectations.
 
         \b
         Examples:

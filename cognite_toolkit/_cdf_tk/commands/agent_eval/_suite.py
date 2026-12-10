@@ -1,8 +1,7 @@
 """Eval suite files (`eval.yaml` and the files it includes) and how they are loaded into eval cases.
 
-The schema and the loading rules match `cognite agents eval` in @cognite/cli, so that the same suite can be run
-with either tool. The root file, an included file and a case can set `tools` and the session context (see
-`_context.py`), and the most specific level wins.
+The root file, an included file and a case can set `tools` and the session context (see `_context.py`), and
+the most specific level wins.
 """
 
 import os
@@ -172,7 +171,7 @@ TModel = TypeVar("TModel", bound=BaseModel)
 
 
 def _validate(model: type[TModel], path: Path) -> TModel:
-    # A path that is a directory is reported as not found, as in the CLI.
+    # A path that is a directory is reported as not found.
     if not path.is_file():
         raise AgentEvalError(
             f"Eval file not found:\n  {path}", hint="Check the include paths, which are relative to the eval.yaml."

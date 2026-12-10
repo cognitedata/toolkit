@@ -1,4 +1,4 @@
-"""The eval report, `report.json`, in the format of `cognite agents eval --report-dir`."""
+"""The eval report, `report.json`, written to the directory given with `--report-dir`."""
 
 import json
 from pathlib import Path
