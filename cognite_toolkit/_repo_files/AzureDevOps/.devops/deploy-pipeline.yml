@@ -23,7 +23,7 @@ jobs:
         IDP_TENANT_ID: $(IDP_TENANT_ID)
     steps:
       - checkout: self
-      - script: cdf build
+      - script: cdf build --config-yaml config.dev.yaml
         displayName: 'Build the modules'
       - script: cdf deploy
         displayName: 'Deploy the modules'

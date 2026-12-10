@@ -22,6 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the modules
-        run: cdf build
+        run: cdf build --config-yaml config.dev.yaml
       - name: Deploy the modules
         run: cdf deploy
