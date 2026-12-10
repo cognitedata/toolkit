@@ -93,6 +93,7 @@ from cognite_toolkit._cdf_tk.ui import (
     hanging_indent,
 )
 from cognite_toolkit._cdf_tk.utils import humanize_collection, sanitize_filename, to_diff
+from cognite_toolkit._cdf_tk.utils.file import ensure_ignored
 from cognite_toolkit._cdf_tk.utils.git_helpers import Git
 from cognite_toolkit._version import __version__
 
@@ -1395,6 +1396,7 @@ class DeployV2Command(ToolkitCommand):
         suffix = ""
         if deploy_dir:
             deploy_dir.mkdir(parents=True, exist_ok=True)
+            ensure_ignored(deploy_dir)
             filepath = deploy_dir / f"{sanitize_filename(datetime.now(UTC).isoformat())}.json"
             suffix = (
                 f"\nThe request body and response has been written to {filepath.as_posix()} for debugging purposes."
@@ -1503,6 +1505,7 @@ class DeployV2Command(ToolkitCommand):
         suffix = ""
         if deploy_dir:
             deploy_dir.mkdir(parents=True, exist_ok=True)
+            ensure_ignored(deploy_dir)
             filepath = deploy_dir / f"{sanitize_filename(datetime.now(UTC).isoformat())}.json"
             suffix = f"\nThe error details has been written to {filepath.as_posix()} for debugging purposes."
             json_str = json.dumps(list(error.errors()), indent=2, sort_keys=False)

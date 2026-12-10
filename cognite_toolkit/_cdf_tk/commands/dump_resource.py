@@ -99,6 +99,7 @@ from cognite_toolkit._cdf_tk.tk_warnings import FileExistsWarning, HighSeverityW
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 from cognite_toolkit._cdf_tk.utils.cdf import get_ext_onelake_source_ids
 from cognite_toolkit._cdf_tk.utils.file import (
+    ensure_ignored,
     safe_rmtree,
     safe_write,
     sanitize_filename,
@@ -1101,6 +1102,7 @@ class DumpResourceCommand(ToolkitCommand):
             self.warn(MediumSeverityWarning("Output directory is not empty. Use --clean to remove existing files."))
         elif not output_dir.exists():
             output_dir.mkdir(exist_ok=True)
+        ensure_ignored(output_dir)
 
         dumped_ids: list[Hashable] = []
         for identifiers, resources, loader, subfolder in finder:

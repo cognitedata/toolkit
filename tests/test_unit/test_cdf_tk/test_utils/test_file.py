@@ -9,6 +9,7 @@ from cognite_toolkit._cdf_tk.utils.file import (
     YamlPosition,
     create_logfile_stem,
     create_temporary_zip,
+    ensure_ignored,
     find_first_match_position,
     load_yaml_inject_variables,
     read_yaml_content,
@@ -16,6 +17,7 @@ from cognite_toolkit._cdf_tk.utils.file import (
     yaml_find_position,
     yaml_positions,
 )
+from cognite_toolkit._cdf_tk.utils.git_helpers import Git
 
 
 class TestCreateTemporaryZip:
@@ -214,3 +216,71 @@ class TestLoadYamlInjectVariables:
         loaded, _ = load_yaml_inject_variables(self.YAML, {"MQTT_CERT": escaped}, required_return_type="dict")
 
         assert loaded["authCertificate"]["certificate"] == escaped
+
+
+class TestEnsureIgnored:
+    @pytest.fixture
+    def repo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.setattr(Git, "get_root", classmethod(lambda cls: tmp_path))
+        monkeypatch.chdir(tmp_path)
+        return tmp_path.resolve()
+
+    def test_no_git_repo_does_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(Git, "get_root", classmethod(lambda cls: None))
+        monkeypatch.chdir(tmp_path)
+
+        ensure_ignored(tmp_path / "dump")
+
+        assert list(tmp_path.iterdir()) == []
+
+    def test_creates_only_gitignore(self, repo: Path) -> None:
+        ensure_ignored(repo / "dump" / "data")
+
+        assert (repo / ".gitignore").read_text(encoding="utf-8").splitlines() == ["dump/data"]
+        assert not (repo / ".cursorignore").exists()
+
+    def test_appends_to_existing_cursorignore(self, repo: Path) -> None:
+        (repo / ".cursorignore").write_text("secrets\n", encoding="utf-8")
+
+        ensure_ignored(repo / "dump")
+
+        assert (repo / ".cursorignore").read_text(encoding="utf-8").splitlines() == ["secrets", "dump"]
+
+    def test_prefers_closest_ignore_file(self, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        sub = repo / "sub"
+        sub.mkdir()
+        (repo / ".gitignore").write_text("", encoding="utf-8")
+        (sub / ".gitignore").write_text("", encoding="utf-8")
+        monkeypatch.chdir(sub)
+
+        ensure_ignored(Path("dump"), ignore_files=(".gitignore",))
+
+        assert (sub / ".gitignore").read_text(encoding="utf-8") == "dump\n"
+        assert (repo / ".gitignore").read_text(encoding="utf-8") == ""
+
+    def test_existing_entry_with_slashes_is_not_duplicated(self, repo: Path) -> None:
+        (repo / ".gitignore").write_text("/dump/\n", encoding="utf-8")
+
+        ensure_ignored(repo / "dump", ignore_files=(".gitignore",))
+
+        assert (repo / ".gitignore").read_text(encoding="utf-8") == "/dump/\n"
+
+    def test_appends_to_existing_ignore_file(self, repo: Path) -> None:
+        (repo / ".gitignore").write_text("*.pyc", encoding="utf-8")
+
+        ensure_ignored(repo / "dump", ignore_files=(".gitignore",))
+
+        assert (repo / ".gitignore").read_text(encoding="utf-8").splitlines() == ["*.pyc", "dump"]
+
+    def test_is_idempotent(self, repo: Path) -> None:
+        ensure_ignored(repo / "dump", ignore_files=(".gitignore",))
+        ensure_ignored(repo / "dump", ignore_files=(".gitignore",))
+
+        assert (repo / ".gitignore").read_text(encoding="utf-8").splitlines() == ["dump"]
+
+    def test_path_outside_repo_is_not_added(self, repo: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+        outside = tmp_path_factory.mktemp("outside")
+
+        ensure_ignored(outside / "dump", ignore_files=(".gitignore",))
+
+        assert not (repo / ".gitignore").exists()
