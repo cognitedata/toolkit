@@ -1157,13 +1157,283 @@ class ViewIO(ResourceIO[ViewId, ViewRequest, ViewResponse, ViewYAML]):
         return sorted_views, cyclic_views
 
 
+class GraphQLIO(
+    ResourceContainerIO[DataModelId, GraphQLDataModelRequest, GraphQLDataModelResponse, GraphQLDataModelYAML]
+):
+    folder_name = "data_modeling"
+    resource_cls = GraphQLDataModelResponse
+    resource_write_cls = GraphQLDataModelRequest
+    kind = "GraphQLSchema"
+    dependencies = frozenset({SpaceIO, ContainerIO})
+    item_name = "views"
+    yaml_cls = GraphQLDataModelYAML
+    _doc_url = "Data-models/operation/createDataModels"
+    _hash_name = "CDFToolkitHash:"
+
+    def __init__(self, client: ToolkitClient, on_warning: WarningHandler | None = None) -> None:
+        super().__init__(client, on_warning=on_warning)
+        self._graphql_filepath_cache: dict[DataModelId, Path] = {}
+        self._datamodels_by_view_id: dict[ViewId, set[DataModelId]] = defaultdict(set)
+        self._dependencies_by_datamodel_id: dict[DataModelId, set[ViewId | DataModelId]] = {}
+
+    @property
+    def display_name(self) -> str:
+        return "graph QL schemas"
+
+    @classmethod
+    def get_id(cls, item: GraphQLDataModelRequest | GraphQLDataModelResponse | DataModelId | dict) -> DataModelId:
+        if isinstance(item, DataModelId):
+            return item
+        if isinstance(item, dict):
+            if missing := tuple(k for k in ("space", "externalId", "version") if k not in item):
+                # We need to raise a KeyError with all missing keys to get the correct error message.
+                raise KeyError(*missing)
+            return DataModelId(space=item["space"], external_id=item["externalId"], version=str(item["version"]))
+        return item.as_id()
+
+    @classmethod
+    def dump_id(cls, id: DataModelId) -> dict[str, Any]:
+        return id.dump()
+
+    @classmethod
+    def get_minimum_scope(cls, items: Sequence[GraphQLDataModelRequest]) -> ScopeDefinition:
+        return space_scoped_resource(items)
+
+    @classmethod
+    def create_acl(cls, actions: set[Literal["READ", "WRITE"]], scope: ScopeDefinition) -> Iterable[AclType]:
+        if isinstance(scope, AllScope | SpaceIDScope):
+            yield DataModelsAcl(actions=sorted(actions), scope=scope)
+
+    @classmethod
+    def get_dependencies(cls, resource: GraphQLDataModelYAML) -> Iterable[tuple[type[ResourceIO], Identifier]]:
+        """Get all external dependencies for a GraphQL DataModel resource.
+
+        This includes:
+        - Space dependency
+        """
+        yield SpaceIO, SpaceId(space=resource.space)
+
+    @classmethod
+    def get_extra_files(cls, filepath: Path, identifier: DataModelId, item: dict[str, Any]) -> Iterable[ReadExtra]:
+        """Get extra files for a GraphQL DataModel resource.
+
+        This includes a required .graphql file with the schema.
+        """
+        graphql_file = cls._get_graphql_file(filepath, dml=item.get("dml"))
+
+        if not graphql_file.is_file():
+            yield FailedReadExtra(
+                rule=_MISSING_GRAPHQL_FILE,
+                error=f"Cannot find GraphQL file for data model {identifier}. Expected {graphql_file.name} adjacent to {filepath.as_posix()}.",
+                source_path=graphql_file,
+            )
+            return
+
+        content = safe_read(graphql_file, encoding=BUILD_FOLDER_ENCODING)
+        source_hash = calculate_hash(content, shorten=True)
+        yield SuccessExtra(
+            source_path=graphql_file,
+            source_hash=source_hash,
+            suffix=".graphql",
+            content=content,
+            description="GraphQL schema",
+            resource_field="graphQlDml",
+            remove_fields=["graphqlFile"],
+        )
+
+    @classmethod
+    def _get_graphql_file(cls, filepath: Path, dml: str | None = None) -> Path:
+        if dml is not None:
+            return filepath.parent / str(dml)
+
+        filestem = filepath.stem
+        if filestem.lower().endswith(cls.kind.lower()):
+            filestem = filestem[: -len(cls.kind)].removesuffix(".").rstrip()
+
+        graphql_file = filepath.parent / f"{filestem}.graphql"
+        if not graphql_file.is_file() and filepath.with_suffix(".graphql").exists():
+            # Fallback
+            graphql_file = filepath.with_suffix(".graphql")
+
+        return graphql_file
+
+    @classmethod
+    def safe_read(cls, filepath: Path | str) -> str:
+        # The version is a string, but the user often writes it as an int.
+        # YAML will then parse it as an int, for example, `3_0_2` will be parsed as `302`.
+        # This is technically a user mistake, as you should quote the version in the YAML file.
+        # However, we do not want to put this burden on the user (knowing the intricate workings of YAML),
+        # so we fix it here.
+        return quote_int_value_by_key_in_yaml(safe_read(filepath, encoding=BUILD_FOLDER_ENCODING), key="version")
+
+    def load_resource_file(
+        self, filepath: Path, environment_variables: dict[str, str | None] | None = None
+    ) -> list[dict[str, Any]]:
+        raw_yaml, warning = load_yaml_inject_variables(
+            self.safe_read(filepath),
+            environment_variables or {},
+            original_filepath=filepath,
+        )
+        if warning:
+            self._warn_missing_environment_variables(warning, filepath)
+        raw_list = raw_yaml if isinstance(raw_yaml, list) else [raw_yaml]
+
+        for item in raw_list:
+            model_id = self.get_id(item)
+            graphql_content = item.get("graphQlDml")
+            if isinstance(graphql_content, str):
+                # The GraphQL DML is already inlined, so we don't need to read the file.
+                graphql_source = "inlined"
+            else:
+                # Find the GraphQL files adjacent to the DML files.
+                # The 'dml' key in the YAML may point to a custom graphql file name.
+                graphql_file = self._get_graphql_file(filepath, dml=item.get("dml"))
+                if not graphql_file.is_file():
+                    raise ToolkitFileNotFoundError(
+                        f"Failed to find GraphQL file. Expected {graphql_file.name} adjacent to {filepath.as_posix()}"
+                    )
+
+                self._graphql_filepath_cache[model_id] = graphql_file
+                graphql_content = safe_read(graphql_file, encoding=BUILD_FOLDER_ENCODING)
+                graphql_source = graphql_file.as_posix()
+
+            sdk_model_id = dm.DataModelId(
+                space=model_id.space, external_id=model_id.external_id, version=model_id.version
+            )
+            parser = GraphQLParser(graphql_content, sdk_model_id)
+            try:
+                for view in parser.get_views():
+                    view_ref = ViewId(space=view.space, external_id=view.external_id, version=str(view.version or ""))
+                    self._datamodels_by_view_id[view_ref].add(model_id)
+                deps: set[ViewId | DataModelId] = set()
+                for dep in parser.get_dependencies():
+                    if isinstance(dep, dm.DataModelId):
+                        deps.add(DataModelId(space=dep.space, external_id=dep.external_id, version=str(dep.version)))
+                    elif isinstance(dep, dm.ViewId):
+                        deps.add(ViewId(space=dep.space, external_id=dep.external_id, version=str(dep.version or "")))
+                self._dependencies_by_datamodel_id[model_id] = deps
+            except Exception as e:
+                # We catch a broad exception here to give a more user-friendly error message.
+                raise GraphQLParseError(f"Failed to parse GraphQL file {graphql_source}: {e}") from e
+
+            # Add hash to description
+            description = item.get("description", "")
+            hash_ = calculate_hash(graphql_content)[:8]
+            suffix = f" {self._hash_name}{hash_}"
+            if len(description) + len(suffix) > 1024:
+                self._warn(
+                    _EXCEEDED_DESCRIPTION_LIMIT,
+                    f"Description is above limit for {model_id}. Truncating...",
+                    source_file=filepath,
+                )
+                description = description[: 1024 - len(suffix) - 3] + "..."
+            description += suffix
+            item["description"] = description
+            item["graphqlFile"] = hash_
+        return raw_list
+
+    def dump_resource(self, resource: GraphQLDataModelResponse, local: dict[str, Any] | None = None) -> dict[str, Any]:
+        dumped = resource.as_request_resource().dump()
+        local = local or {}
+        for key in ["dml", "preserveDml"]:
+            # Local values that are not returned from the API
+            if key in local:
+                dumped[key] = local[key]
+
+        description = resource.description or ""
+        if match := re.match(rf"(.|\n)*( {self._hash_name}([a-f0-9]{{8}}))$", description):
+            dumped["graphqlFile"] = match.group(3)
+            if "graphQlDml" in local:
+                dumped["graphQlDml"] = local["graphQlDml"]
+        return dumped
+
+    def create(self, items: Sequence[GraphQLDataModelRequest]) -> list[GraphQLDataModelResponse]:
+        creation_order = self._topological_sort(items)
+
+        created_list: list[GraphQLDataModelResponse] = []
+        for item in creation_order:
+            item_id = item.as_id()
+            if item.graph_ql_dml is None:
+                graphql_file_content = self._get_graphql_content(item_id)
+                if "--verbose" in sys.argv:
+                    print(f"Deploying GraphQL schema {item_id}")
+
+                item_with_dml = item.model_copy(update={"graph_ql_dml": graphql_file_content})
+            else:
+                item_with_dml = item
+            created = self.client.graphql_data_models.create([item_with_dml])
+            created_list.extend(created)
+        return created_list
+
+    def _get_graphql_content(self, data_model_id: DataModelId) -> str:
+        filepath = self._graphql_filepath_cache.get(data_model_id)
+        if filepath is None:
+            raise ToolkitFileNotFoundError(f"Could not find the GraphQL file for {data_model_id}")
+        return safe_read(filepath)
+
+    def retrieve(self, ids: Sequence[DataModelId]) -> list[GraphQLDataModelResponse]:
+        return self.client.graphql_data_models.retrieve(list(ids), inline_views=False)
+
+    def update(self, items: Sequence[GraphQLDataModelRequest]) -> list[GraphQLDataModelResponse]:
+        return self.create(items)
+
+    def delete(self, ids: Sequence[DataModelId]) -> list[DataModelId]:
+        retrieved = self.retrieve(ids)
+        views = {view for dml in retrieved for view in dml.views or []}
+        id_list = list(ids)
+        self.client.graphql_data_models.delete(id_list)
+        if views:
+            self.client.views.delete(list(views))
+        return id_list
+
+    def _iterate(
+        self,
+        data_set_external_id: str | None = None,
+        space: str | None = None,
+        parent_ids: Sequence[Hashable] | None = None,
+    ) -> Iterable[GraphQLDataModelResponse]:
+        filter_ = DataModelFilter(space=space) if space else None
+        for batch in self.client.graphql_data_models.iterate(filter=filter_, limit=None):
+            yield from batch
+
+    def count(self, ids: Sequence[DataModelId]) -> int:
+        retrieved = self.retrieve(ids)
+        return sum(len(d.views or []) for d in retrieved)
+
+    def drop_data(self, ids: Sequence[DataModelId]) -> int:
+        retrieved = self.retrieve(ids)
+        view_count = len({view for dml in retrieved for view in dml.views or []})
+        return len(self.delete(ids)) + view_count
+
+    def _topological_sort(self, items: Sequence[GraphQLDataModelRequest]) -> list[GraphQLDataModelRequest]:
+        to_sort = {item.as_id(): item for item in items}
+        dependencies: dict[DataModelId, set[DataModelId]] = {}
+        for item in items:
+            item_id = item.as_id()
+            dependencies[item_id] = set()
+            for dependency in self._dependencies_by_datamodel_id.get(item_id, []):
+                if isinstance(dependency, DataModelId) and dependency in to_sort:
+                    dependencies[item_id].add(dependency)
+                elif isinstance(dependency, ViewId):
+                    for model_id in self._datamodels_by_view_id.get(dependency, set()):
+                        if model_id in to_sort:
+                            dependencies[item_id].add(model_id)
+        try:
+            return [to_sort[item_id] for item_id in TopologicalSorter(dependencies).static_order()]
+        except CycleError as e:
+            raise ToolkitCycleError(
+                f"Cannot create GraphQL schemas. Cycle detected between models {e.args[1]} using the @import directive.",
+                *e.args[1:],
+            )
+
+
 @final
 class DataModelIO(ResourceIO[DataModelId, DataModelRequest, DataModelResponse, DataModelYAML]):
     folder_name = "data_modeling"
     resource_cls = DataModelResponse
     resource_write_cls = DataModelRequest
     kind = "DataModel"
-    dependencies = frozenset({SpaceIO, ViewIO})
+    dependencies = frozenset({SpaceIO, ViewIO, GraphQLIO})
     yaml_cls = DataModelYAML
     _doc_url = "Data-models/operation/createDataModels"
 
@@ -1541,276 +1811,6 @@ class NodeIO(ResourceContainerIO[NodeId, NodeRequest, NodeResponse, NodeYAML]):
     def drop_data(self, ids: Sequence[NodeId]) -> int:
         # Nodes will be deleted in .delete call.
         return 0
-
-
-class GraphQLIO(
-    ResourceContainerIO[DataModelId, GraphQLDataModelRequest, GraphQLDataModelResponse, GraphQLDataModelYAML]
-):
-    folder_name = "data_modeling"
-    resource_cls = GraphQLDataModelResponse
-    resource_write_cls = GraphQLDataModelRequest
-    kind = "GraphQLSchema"
-    dependencies = frozenset({SpaceIO, ContainerIO})
-    item_name = "views"
-    yaml_cls = GraphQLDataModelYAML
-    _doc_url = "Data-models/operation/createDataModels"
-    _hash_name = "CDFToolkitHash:"
-
-    def __init__(self, client: ToolkitClient, on_warning: WarningHandler | None = None) -> None:
-        super().__init__(client, on_warning=on_warning)
-        self._graphql_filepath_cache: dict[DataModelId, Path] = {}
-        self._datamodels_by_view_id: dict[ViewId, set[DataModelId]] = defaultdict(set)
-        self._dependencies_by_datamodel_id: dict[DataModelId, set[ViewId | DataModelId]] = {}
-
-    @property
-    def display_name(self) -> str:
-        return "graph QL schemas"
-
-    @classmethod
-    def get_id(cls, item: GraphQLDataModelRequest | GraphQLDataModelResponse | DataModelId | dict) -> DataModelId:
-        if isinstance(item, DataModelId):
-            return item
-        if isinstance(item, dict):
-            if missing := tuple(k for k in ("space", "externalId", "version") if k not in item):
-                # We need to raise a KeyError with all missing keys to get the correct error message.
-                raise KeyError(*missing)
-            return DataModelId(space=item["space"], external_id=item["externalId"], version=str(item["version"]))
-        return item.as_id()
-
-    @classmethod
-    def dump_id(cls, id: DataModelId) -> dict[str, Any]:
-        return id.dump()
-
-    @classmethod
-    def get_minimum_scope(cls, items: Sequence[GraphQLDataModelRequest]) -> ScopeDefinition:
-        return space_scoped_resource(items)
-
-    @classmethod
-    def create_acl(cls, actions: set[Literal["READ", "WRITE"]], scope: ScopeDefinition) -> Iterable[AclType]:
-        if isinstance(scope, AllScope | SpaceIDScope):
-            yield DataModelsAcl(actions=sorted(actions), scope=scope)
-
-    @classmethod
-    def get_dependencies(cls, resource: GraphQLDataModelYAML) -> Iterable[tuple[type[ResourceIO], Identifier]]:
-        """Get all external dependencies for a GraphQL DataModel resource.
-
-        This includes:
-        - Space dependency
-        """
-        yield SpaceIO, SpaceId(space=resource.space)
-
-    @classmethod
-    def get_extra_files(cls, filepath: Path, identifier: DataModelId, item: dict[str, Any]) -> Iterable[ReadExtra]:
-        """Get extra files for a GraphQL DataModel resource.
-
-        This includes a required .graphql file with the schema.
-        """
-        graphql_file = cls._get_graphql_file(filepath, dml=item.get("dml"))
-
-        if not graphql_file.is_file():
-            yield FailedReadExtra(
-                rule=_MISSING_GRAPHQL_FILE,
-                error=f"Cannot find GraphQL file for data model {identifier}. Expected {graphql_file.name} adjacent to {filepath.as_posix()}.",
-                source_path=graphql_file,
-            )
-            return
-
-        content = safe_read(graphql_file, encoding=BUILD_FOLDER_ENCODING)
-        source_hash = calculate_hash(content, shorten=True)
-        yield SuccessExtra(
-            source_path=graphql_file,
-            source_hash=source_hash,
-            suffix=".graphql",
-            content=content,
-            description="GraphQL schema",
-            resource_field="graphQlDml",
-            remove_fields=["graphqlFile"],
-        )
-
-    @classmethod
-    def _get_graphql_file(cls, filepath: Path, dml: str | None = None) -> Path:
-        if dml is not None:
-            return filepath.parent / str(dml)
-
-        filestem = filepath.stem
-        if filestem.lower().endswith(cls.kind.lower()):
-            filestem = filestem[: -len(cls.kind)].removesuffix(".").rstrip()
-
-        graphql_file = filepath.parent / f"{filestem}.graphql"
-        if not graphql_file.is_file() and filepath.with_suffix(".graphql").exists():
-            # Fallback
-            graphql_file = filepath.with_suffix(".graphql")
-
-        return graphql_file
-
-    @classmethod
-    def safe_read(cls, filepath: Path | str) -> str:
-        # The version is a string, but the user often writes it as an int.
-        # YAML will then parse it as an int, for example, `3_0_2` will be parsed as `302`.
-        # This is technically a user mistake, as you should quote the version in the YAML file.
-        # However, we do not want to put this burden on the user (knowing the intricate workings of YAML),
-        # so we fix it here.
-        return quote_int_value_by_key_in_yaml(safe_read(filepath, encoding=BUILD_FOLDER_ENCODING), key="version")
-
-    def load_resource_file(
-        self, filepath: Path, environment_variables: dict[str, str | None] | None = None
-    ) -> list[dict[str, Any]]:
-        raw_yaml, warning = load_yaml_inject_variables(
-            self.safe_read(filepath),
-            environment_variables or {},
-            original_filepath=filepath,
-        )
-        if warning:
-            self._warn_missing_environment_variables(warning, filepath)
-        raw_list = raw_yaml if isinstance(raw_yaml, list) else [raw_yaml]
-
-        for item in raw_list:
-            model_id = self.get_id(item)
-            graphql_content = item.get("graphQlDml")
-            if isinstance(graphql_content, str):
-                # The GraphQL DML is already inlined, so we don't need to read the file.
-                graphql_source = "inlined"
-            else:
-                # Find the GraphQL files adjacent to the DML files.
-                # The 'dml' key in the YAML may point to a custom graphql file name.
-                graphql_file = self._get_graphql_file(filepath, dml=item.get("dml"))
-                if not graphql_file.is_file():
-                    raise ToolkitFileNotFoundError(
-                        f"Failed to find GraphQL file. Expected {graphql_file.name} adjacent to {filepath.as_posix()}"
-                    )
-
-                self._graphql_filepath_cache[model_id] = graphql_file
-                graphql_content = safe_read(graphql_file, encoding=BUILD_FOLDER_ENCODING)
-                graphql_source = graphql_file.as_posix()
-
-            sdk_model_id = dm.DataModelId(
-                space=model_id.space, external_id=model_id.external_id, version=model_id.version
-            )
-            parser = GraphQLParser(graphql_content, sdk_model_id)
-            try:
-                for view in parser.get_views():
-                    view_ref = ViewId(space=view.space, external_id=view.external_id, version=str(view.version or ""))
-                    self._datamodels_by_view_id[view_ref].add(model_id)
-                deps: set[ViewId | DataModelId] = set()
-                for dep in parser.get_dependencies():
-                    if isinstance(dep, dm.DataModelId):
-                        deps.add(DataModelId(space=dep.space, external_id=dep.external_id, version=str(dep.version)))
-                    elif isinstance(dep, dm.ViewId):
-                        deps.add(ViewId(space=dep.space, external_id=dep.external_id, version=str(dep.version or "")))
-                self._dependencies_by_datamodel_id[model_id] = deps
-            except Exception as e:
-                # We catch a broad exception here to give a more user-friendly error message.
-                raise GraphQLParseError(f"Failed to parse GraphQL file {graphql_source}: {e}") from e
-
-            # Add hash to description
-            description = item.get("description", "")
-            hash_ = calculate_hash(graphql_content)[:8]
-            suffix = f"{self._hash_name}{hash_}"
-            if len(description) + len(suffix) > 1024:
-                self._warn(
-                    _EXCEEDED_DESCRIPTION_LIMIT,
-                    f"Description is above limit for {model_id}. Truncating...",
-                    source_file=filepath,
-                )
-                description = description[: 1024 - len(suffix) + 1 - 3] + "..."
-            description += f" {suffix}"
-            item["description"] = description
-            item["graphqlFile"] = hash_
-        return raw_list
-
-    def dump_resource(self, resource: GraphQLDataModelResponse, local: dict[str, Any] | None = None) -> dict[str, Any]:
-        dumped = resource.as_request_resource().dump()
-        local = local or {}
-        for key in ["dml", "preserveDml"]:
-            # Local values that are not returned from the API
-            if key in local:
-                dumped[key] = local[key]
-
-        description = resource.description or ""
-        if match := re.match(rf"(.|\n)*( {self._hash_name}([a-f0-9]{{8}}))$", description):
-            dumped["graphqlFile"] = match.group(3)
-            if "graphQlDml" in local:
-                dumped["graphQlDml"] = local["graphQlDml"]
-        return dumped
-
-    def create(self, items: Sequence[GraphQLDataModelRequest]) -> list[GraphQLDataModelResponse]:
-        creation_order = self._topological_sort(items)
-
-        created_list: list[GraphQLDataModelResponse] = []
-        for item in creation_order:
-            item_id = item.as_id()
-            if item.graph_ql_dml is None:
-                graphql_file_content = self._get_graphql_content(item_id)
-                if "--verbose" in sys.argv:
-                    print(f"Deploying GraphQL schema {item_id}")
-
-                item_with_dml = item.model_copy(update={"graph_ql_dml": graphql_file_content})
-            else:
-                item_with_dml = item
-            created = self.client.graphql_data_models.create([item_with_dml])
-            created_list.extend(created)
-        return created_list
-
-    def _get_graphql_content(self, data_model_id: DataModelId) -> str:
-        filepath = self._graphql_filepath_cache.get(data_model_id)
-        if filepath is None:
-            raise ToolkitFileNotFoundError(f"Could not find the GraphQL file for {data_model_id}")
-        return safe_read(filepath)
-
-    def retrieve(self, ids: Sequence[DataModelId]) -> list[GraphQLDataModelResponse]:
-        return self.client.graphql_data_models.retrieve(list(ids), inline_views=False)
-
-    def update(self, items: Sequence[GraphQLDataModelRequest]) -> list[GraphQLDataModelResponse]:
-        return self.create(items)
-
-    def delete(self, ids: Sequence[DataModelId]) -> list[DataModelId]:
-        retrieved = self.retrieve(ids)
-        views = {view for dml in retrieved for view in dml.views or []}
-        id_list = list(ids)
-        self.client.graphql_data_models.delete(id_list)
-        if views:
-            self.client.views.delete(list(views))
-        return id_list
-
-    def _iterate(
-        self,
-        data_set_external_id: str | None = None,
-        space: str | None = None,
-        parent_ids: Sequence[Hashable] | None = None,
-    ) -> Iterable[GraphQLDataModelResponse]:
-        filter_ = DataModelFilter(space=space) if space else None
-        for batch in self.client.graphql_data_models.iterate(filter=filter_, limit=None):
-            yield from batch
-
-    def count(self, ids: Sequence[DataModelId]) -> int:
-        retrieved = self.retrieve(ids)
-        return sum(len(d.views or []) for d in retrieved)
-
-    def drop_data(self, ids: Sequence[DataModelId]) -> int:
-        retrieved = self.retrieve(ids)
-        view_count = len({view for dml in retrieved for view in dml.views or []})
-        return len(self.delete(ids)) + view_count
-
-    def _topological_sort(self, items: Sequence[GraphQLDataModelRequest]) -> list[GraphQLDataModelRequest]:
-        to_sort = {item.as_id(): item for item in items}
-        dependencies: dict[DataModelId, set[DataModelId]] = {}
-        for item in items:
-            item_id = item.as_id()
-            dependencies[item_id] = set()
-            for dependency in self._dependencies_by_datamodel_id.get(item_id, []):
-                if isinstance(dependency, DataModelId) and dependency in to_sort:
-                    dependencies[item_id].add(dependency)
-                elif isinstance(dependency, ViewId):
-                    for model_id in self._datamodels_by_view_id.get(dependency, set()):
-                        if model_id in to_sort:
-                            dependencies[item_id].add(model_id)
-        try:
-            return [to_sort[item_id] for item_id in TopologicalSorter(dependencies).static_order()]
-        except CycleError as e:
-            raise ToolkitCycleError(
-                f"Cannot create GraphQL schemas. Cycle detected between models {e.args} using the @import directive.",
-                *e.args[1:],
-            )
 
 
 @final
