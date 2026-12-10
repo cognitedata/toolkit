@@ -49,20 +49,44 @@ class MigrationPrepareCommand(ToolkitCommand):
             containers.append(INSTANCE_SPACE_RELOCATION_SOURCE)
             views.append(INSTANCE_SPACE_RELOCATION_SOURCE_VIEW)
 
+        default_mappings = create_default_mappings()
         plan: list[DeploymentStep[Any]] = [
             DeploymentStep(SpaceIO, [], resource_requests=[SPACE]),
             DeploymentStep(ContainerIO, [], resource_requests=containers),
             DeploymentStep(ViewIO, [], resource_requests=views),
             DeploymentStep(DataModelIO, [], resource_requests=[COGNITE_MIGRATION_MODEL]),
-            DeploymentStep(ResourceViewMappingIO, [], resource_requests=create_default_mappings()),
         ]
+        mapping_io = ResourceViewMappingIO(client)
+        # In dry-run, the mapping view may not exist yet, so the mappings cannot be retrieved from CDF.
+        skip_mappings = dry_run and mapping_io.prerequisite_warning() is not None
+        if not skip_mappings:
+            plan.append(DeploymentStep(ResourceViewMappingIO, [], resource_requests=default_mappings))
 
         with Progress(console=client.console) as progress:
-            results = deploy_cmd.apply_plan(
-                client,
-                plan,
-                options=DeployOptions(operation="deploy", dry_run=dry_run, verbose=verbose),
-                progress=progress,
+            results = list(
+                deploy_cmd.apply_plan(
+                    client,
+                    plan,
+                    options=DeployOptions(operation="deploy", dry_run=dry_run, verbose=verbose),
+                    progress=progress,
+                )
+            )
+        if skip_mappings:
+            is_missing_read, is_missing_write, is_write_acl_unknown = deploy_cmd.validate_access(
+                mapping_io, default_mappings, is_dry_run=True
+            )
+            results.append(
+                DeploymentResult(
+                    resource_name=mapping_io.display_name,
+                    is_dry_run=True,
+                    created_ids=[mapping_io.get_id(mapping) for mapping in default_mappings],
+                    updated_ids=[],
+                    deleted_ids=[],
+                    unchanged_ids=[],
+                    is_missing_write_acl=is_missing_write,
+                    is_missing_read_acl=is_missing_read,
+                    is_write_acl_unknown=is_write_acl_unknown,
+                )
             )
         deploy_cmd._display_results(results, "deploy", console=client.console, verbose=verbose)
         return results
