@@ -6,6 +6,7 @@ import typer
 from pytest import MonkeyPatch
 
 from cognite_toolkit import _cdf
+from cognite_toolkit._cdf_tk.exceptions import ToolkitError
 from tests.test_unit.utils import MockQuestionary
 
 CDF_TOML_WITH_COMMENTS = """[cdf]
@@ -47,6 +48,27 @@ def _run_cli(monkeypatch: MonkeyPatch, *args: str) -> SystemExit:
     return exc_info.value
 
 
+class TestErrorOutput:
+    def test_toolkit_error_is_written_to_stderr(self, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+        app = typer.Typer(pretty_exceptions_enable=False)
+
+        @app.command("fail")
+        def fail() -> None:
+            raise ToolkitError("Something went wrong")
+
+        @app.command("other")
+        def other() -> None: ...
+
+        monkeypatch.setattr(_cdf, "_app", app)
+
+        exit_err = _run_cli(monkeypatch, "fail")
+
+        captured = capsys.readouterr()
+        assert exit_err.code == 1
+        assert "Something went wrong" in captured.err
+        assert "Something went wrong" not in captured.out
+
+
 class TestCommandNotFound:
     def test_unknown_command_not_plugin(
         self, minimal_app: typer.Typer, monkeypatch: MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -56,7 +78,7 @@ class TestCommandNotFound:
             exit_err = _run_cli(monkeypatch, "notacommand")
 
         assert exit_err.code != 0
-        assert "not enabled" not in capsys.readouterr().out
+        assert "not enabled" not in capsys.readouterr().err
 
     def test_plugin_command_user_declines(
         self, minimal_app: typer.Typer, monkeypatch: MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -71,7 +93,7 @@ class TestCommandNotFound:
 
         assert exit_err.code != 0
         assert remaining == [], "The user should have been asked to enable the plugin"
-        assert "The plugin data is not enabled" in capsys.readouterr().out
+        assert "The plugin data is not enabled" in capsys.readouterr().err
         assert cdf_toml.read_text(encoding="utf-8") == CDF_TOML_WITH_COMMENTS
 
     def test_plugin_command_user_accepts_updates_cdf_toml(

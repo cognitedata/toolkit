@@ -63,12 +63,33 @@ class RunApp(typer.Typer):
         directory: Annotated[
             Path | None,
             typer.Argument(
-                help="Agent directory, with eval/eval.yaml. Defaults to the current directory.",
+                help="Agent directory, with eval.yaml or eval/eval.yaml (or a single eval.yaml in a subdirectory). "
+                "Defaults to the current directory.",
                 exists=True,
                 file_okay=False,
                 dir_okay=True,
             ),
         ] = None,
+        case: Annotated[
+            list[str] | None,
+            typer.Option("--case", help="Run only the case with this id. Can be repeated."),
+        ] = None,
+        tag: Annotated[
+            list[str] | None,
+            typer.Option("--tag", help="Run only the cases with this tag. Can be repeated."),
+        ] = None,
+        judge_model: Annotated[
+            str | None,
+            typer.Option(
+                "--judge-model",
+                help="Language model that scores the answers, for example azure/gpt-5. Defaults to the "
+                "EVAL_JUDGE_MODEL environment variable, then the agent's model, then azure/gpt-5.",
+            ),
+        ] = None,
+        fail_fast: Annotated[
+            bool,
+            typer.Option("--fail-fast", help="Stop after the first case that fails, and skip the rest."),
+        ] = False,
         fail_on_tool_confirmation: Annotated[
             bool,
             typer.Option(
@@ -76,20 +97,41 @@ class RunApp(typer.Typer):
                 help="Fail a case when the agent asks to confirm a tool call. By default, tool calls are approved.",
             ),
         ] = False,
+        verbose: Annotated[
+            bool,
+            typer.Option(
+                "--verbose",
+                "-v",
+                help="Turn on to get more verbose output when running the command",
+            ),
+        ] = False,
+        report_dir: Annotated[
+            Path | None,
+            typer.Option(
+                "--report-dir",
+                help="Write the results to report.json in this directory, for example eval-report.",
+                file_okay=False,
+                dir_okay=True,
+            ),
+        ] = None,
     ) -> None:
         """Run eval cases for an Atlas AI agent
 
-        Runs the cases in eval/eval.yaml against a deployed Atlas AI agent and scores the answers with an LLM
-        judge. The suite format and the scoring are the same as `cognite agents eval` in @cognite/cli. The
-        command approves the tool calls the agent asks to confirm, and creates a session when the agent asks
-        for one. It exits with code 1 if any case does not meet expectations.
+        Runs the cases in eval/eval.yaml, and the files it includes, against a deployed Atlas AI agent and scores
+        the answers with an LLM judge. The suite format and the scoring are the same as `cognite agents eval` in
+        @cognite/cli. Without --external-id, you select the agent, the cases to run and the judge model. The
+        command approves the tool calls the agent asks to confirm, and creates a session when the agent asks for
+        one. It exits with code 1 if any case does not meet expectations.
 
         \b
         Examples:
-          Run the eval suite in the current directory against a deployed agent:
-          cdf dev run agent-eval --external-id my_agent
+          Run the eval suite in the current directory against a deployed agent, and write a report:
+          cdf dev run agent-eval --external-id my_agent --report-dir eval-report
 
-          Select the agent from a list of the agents in the project:
+          Run only the cases tagged smoke, and stop at the first failure:
+          cdf dev run agent-eval --external-id my_agent --tag smoke --fail-fast
+
+          Select the agent, the cases and the judge model:
           cdf dev run agent-eval
         """
         client = EnvironmentVariables.create_from_environment().get_client()
@@ -99,7 +141,13 @@ class RunApp(typer.Typer):
                 client,
                 external_id=external_id,
                 directory=directory,
+                case_filter=case,
+                tag_filter=tag,
+                judge_model=judge_model,
+                fail_fast=fail_fast,
                 fail_on_tool_confirmation=fail_on_tool_confirmation,
+                verbose=verbose,
+                report_dir=report_dir,
             )
         )
         if result.has_failures:

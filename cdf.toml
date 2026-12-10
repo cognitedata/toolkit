@@ -33,6 +33,7 @@ postgres-gateway = true
 check = true
 build-validate = true
 agent-evals = true
+agent-project-config = true
 
 [plugins]
 run = true
