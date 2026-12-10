@@ -222,9 +222,7 @@ class AssetCentricInteractiveSelect(ABC):
         if allow_empty:
             choices.append(questionary.Choice(title=f"All {what}", value=none_sentinel))
 
-        for choice, count in sorted(
-            (self._create_choice(item) for item in options), key=lambda x: (-x[1], x[0].title)
-        ):  # cont, choice.title
+        for choice, count in sorted((self._create_choice(item) for item in options), key=lambda x: str(x[0].title)):
             if count > 0:
                 choices.append(choice)
         if not choices and not allow_empty:
@@ -236,9 +234,13 @@ class AssetCentricInteractiveSelect(ABC):
                 message,
                 choices=choices,
                 validate=lambda choices: "You must select at least one." if not choices else True,
+                use_jk_keys=False,
+                use_search_filter=True,
             ).unsafe_ask()
         else:
-            selected = questionary.select(message, choices=choices).unsafe_ask()
+            selected = questionary.select(
+                message, choices=choices, use_jk_keys=False, use_search_filter=True
+            ).unsafe_ask()
         if selected is None:
             raise ToolkitValueError(f"No {what} selected. Aborting.")
         elif selected is none_sentinel or (isinstance(selected, list) and none_sentinel in selected):
@@ -273,19 +275,24 @@ class SequenceInteractiveSelect(AssetCentricInteractiveSelect):
     def select_sequences(self) -> list[str]:
         """Select a data set, and then the sequences in it, returning their external IDs."""
         data_set = self.select_data_set()
-        choices = [
-            Choice(title=f"{sequence.name} ({sequence.external_id})", value=sequence.external_id)
-            if sequence.name and sequence.name != sequence.external_id
-            else Choice(title=f"({sequence.external_id})", value=sequence.external_id)
-            for sequence in self.client.sequences.list(data_set_external_ids=[data_set], limit=None)
-            if sequence.external_id
-        ]
+        choices = sorted(
+            (
+                Choice(title=f"{sequence.name} ({sequence.external_id})", value=sequence.external_id)
+                if sequence.name and sequence.name != sequence.external_id
+                else Choice(title=f"({sequence.external_id})", value=sequence.external_id)
+                for sequence in self.client.sequences.list(data_set_external_ids=[data_set], limit=None)
+                if sequence.external_id
+            ),
+            key=lambda choice: str(choice.title),
+        )
         if not choices:
             raise ToolkitValueError(f"No sequences with an external ID found in data set {data_set!r}.")
         return questionary.checkbox(
             f"Select sequences to {self.operation} listed as 'name (external_id)'",
             choices=choices,
             validate=lambda selected: "You must select at least one." if not selected else True,
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
 
 
@@ -316,7 +323,9 @@ class RawTableInteractiveSelect:
         else:
             selected_database = questionary.select(
                 f"Select a Raw Database to {self.operation}",
-                choices=[questionary.Choice(title=db, value=db) for db in databases],
+                choices=[questionary.Choice(title=db, value=db) for db in sorted(databases)],
+                use_jk_keys=False,
+                use_search_filter=True,
             ).unsafe_ask()
         available_tables = self._available_tables(selected_database)
         if not available_tables:
@@ -324,8 +333,13 @@ class RawTableInteractiveSelect:
 
         selected_tables = questionary.checkbox(
             f"Select Raw Tables in {selected_database} to {self.operation}",
-            choices=[questionary.Choice(title=f"{table.name}", value=table) for table in available_tables],
+            choices=[
+                questionary.Choice(title=f"{table.name}", value=table)
+                for table in sorted(available_tables, key=lambda table: table.name)
+            ],
             validate=lambda choices: True if choices else "You must select at least one table.",
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
 
         return selected_tables
@@ -381,9 +395,11 @@ class InteractiveCanvasSelect:
                         title=f"{user.display_name} ({user.user_identifier})",
                         value=canvas_by_user[user.user_identifier],
                     )
-                    for user in users
+                    for user in sorted(users, key=lambda user: user.display_name or "")
                     if user.user_identifier in canvas_by_user
                 ],
+                use_jk_keys=False,
+                use_search_filter=True,
             ).unsafe_ask()
             available_canvases = user_response
 
@@ -400,9 +416,11 @@ class InteractiveCanvasSelect:
                     title=f"{canvas.name} (Created by {display_name_by_user_identifier[canvas.created_by]!r}, last updated {canvas.updated_at!r})",
                     value=canvas.external_id,
                 )
-                for canvas in available_canvases
+                for canvas in sorted(available_canvases, key=lambda canvas: canvas.name)
             ],
             validate=lambda selected: "You must select at least one Canvas." if not selected else True,
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
 
         return selected_canvases or []
@@ -469,9 +487,11 @@ class InteractiveChartSelect:
                     f"- {ms_to_datetime(chart.last_updated_time)}, visibility {chart.visibility})",
                     value=chart.external_id,
                 )
-                for chart in available_charts
+                for chart in sorted(available_charts, key=lambda chart: chart.data.name or "")
             ],
             validate=lambda selected: "You must select at least one Chart." if not selected else True,
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         return selected_charts or []
 
@@ -489,9 +509,11 @@ class InteractiveChartSelect:
                     title=f"{user.display_name} ({user.user_identifier})",
                     value=chart_by_user[user.user_identifier],
                 )
-                for user in users
+                for user in sorted(users, key=lambda user: user.display_name or "")
                 if user.user_identifier in chart_by_user
             ],
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         return list(user_response)
 
@@ -620,13 +642,16 @@ class DataModelingSelect:
         views = self._get_view_options(filter or ViewSelectFilter())
         question = message or f"Which view do you want to use to select instances to {self.operation}?"
         choices = [
-            Choice(title=f"{view.space}:{view.external_id}(version={view.version})", value=view) for view in views
+            Choice(title=f"{view.space}:{view.external_id}(version={view.version})", value=view)
+            for view in sorted(views, key=lambda view: (view.space, view.external_id, view.version))
         ]
         if multiselect:
             selected_views = questionary.checkbox(
                 question,
                 choices=choices,
                 validate=lambda choises: True if choises else "You must select at least one view.",
+                use_jk_keys=False,
+                use_search_filter=True,
             ).unsafe_ask()
             if not isinstance(selected_views, list) or not all(isinstance(v, ViewResponse) for v in selected_views):
                 raise ToolkitValueError(f"Selected views is not a valid list of View objects: {selected_views!r}")
@@ -740,8 +765,10 @@ class DataModelingSelect:
                     title=f"{dm.space}:{dm.external_id} (version={dm.version})",
                     value=dm,
                 )
-                for dm in datamodels
+                for dm in sorted(datamodels, key=lambda dm: (dm.space, dm.external_id, dm.version))
             ],
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if not isinstance(selected_datamodel, DataModelResponse | DataModelResponseWithViews):
             raise ToolkitValueError(
@@ -763,6 +790,8 @@ class DataModelingSelect:
         selected_space = questionary.select(
             message,
             [Choice(title=space.space, value=space) for space in sorted(spaces, key=lambda s: s.space)],
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if not isinstance(selected_space, SpaceResponse):
             raise ToolkitValueError(f"Selected space is not a valid Space object: {selected_space!r}")
@@ -870,16 +899,20 @@ class DataModelingSelect:
             message = f"In which Space{'(s)' if multiselect else ''} do you want to {self.operation} instances?"
         choices = [
             Choice(title=f"{space} ({count:,} instances)", value=space)
-            for space, count in sorted(count_by_space.items(), key=lambda item: item[1], reverse=True)
+            for space, count in sorted(count_by_space.items())
         ]
         if multiselect:
             selected_spaces = questionary.checkbox(
                 message,
                 choices=choices,
                 validate=lambda choices: True if choices else "You must select at least one space.",
+                use_jk_keys=False,
+                use_search_filter=True,
             ).unsafe_ask()
         else:
-            selected_spaces = questionary.select(message, choices=choices).unsafe_ask()
+            selected_spaces = questionary.select(
+                message, choices=choices, use_jk_keys=False, use_search_filter=True
+            ).unsafe_ask()
         if selected_spaces is None or (isinstance(selected_spaces, list) and len(selected_spaces) == 0):
             raise ToolkitValueError(
                 f"No instance space selected to {self.operation}. Use arrow keys to navigate and space key to select. Press enter to confirm."
@@ -908,9 +941,13 @@ class DataModelingSelect:
                 message,
                 choices=choices,
                 validate=lambda choises: True if choises else "You must select at least one space.",
+                use_jk_keys=False,
+                use_search_filter=True,
             ).unsafe_ask()
         else:
-            selected_spaces = questionary.select(message, choices=choices).unsafe_ask()
+            selected_spaces = questionary.select(
+                message, choices=choices, use_jk_keys=False, use_search_filter=True
+            ).unsafe_ask()
         if selected_spaces is None or (isinstance(selected_spaces, list) and len(selected_spaces) == 0):
             raise ToolkitValueError(f"No empty space selected to {self.operation}. Aborting.")
         return selected_spaces
@@ -978,11 +1015,13 @@ class ResourceViewMappingInteractiveSelect:
                 title=f"{mapping.external_id} ({mapping.view_id!r})",
                 value=mapping,
             )
-            for mapping in mappings
+            for mapping in sorted(mappings, key=lambda mapping: mapping.external_id)
         ]
         selected_mapping = questionary.select(
             f"Which Resource View Mapping do you want to use to {self.operation}? [identifier] (ingestion view)",
             choices=choices,
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if not isinstance(selected_mapping, ResourceViewMappingResponse):
             raise ToolkitValueError(
@@ -1027,11 +1066,16 @@ class ThreeDInteractiveSelect:
                 f"No 3D models found for type {model_type!r} with published={published!r}."
             )
 
-        choices = [Choice(title=f"{model.name} ({model.id})", value=model) for model in models]
+        choices = [
+            Choice(title=f"{model.name} ({model.id})", value=model)
+            for model in sorted(models, key=lambda model: model.name)
+        ]
         selected_models = questionary.checkbox(
             f"Select 3D models to {self.operation}:",
             choices=choices,
             validate=lambda choices: True if choices else "You must select at least one 3D model.",
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if selected_models is None or len(selected_models) == 0:
             raise ToolkitValueError("No 3D models selected.")
@@ -1068,12 +1112,14 @@ class Image360CollectionInteractiveSelect:
 
         choices = [
             Choice(title=self._collection_label(node), value=NodeId(space=node.space, external_id=node.external_id))
-            for node in collections
+            for node in sorted(collections, key=self._collection_label)
         ]
         selected = questionary.checkbox(
             f"Select 360 image collections to {self.operation}:",
             choices=choices,
             validate=lambda chosen: True if chosen else "You must select at least one collection.",
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if not selected:
             raise ToolkitValueError("No 360 image collections selected.")
@@ -1105,7 +1151,7 @@ class APMConfigInteractiveSelect:
                 title=f"{config.name} ({config.external_id})" if config.name else f"({config.external_id})",
                 value=config,
             )
-            for config in configs
+            for config in sorted(configs, key=lambda config: (config.name or "", config.external_id))
         ]
 
     def select_apm_configs(self) -> list[APMConfigResponse]:
@@ -1123,6 +1169,8 @@ class APMConfigInteractiveSelect:
             f"Select APM configs to {self.operation}:",
             choices=choices,
             validate=lambda choices: True if choices else "You must select at least one APM config.",
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if selected_configs is None or len(selected_configs) == 0:
             raise ToolkitValueError("No APM configs selected.")
@@ -1142,6 +1190,8 @@ class APMConfigInteractiveSelect:
         selected_config = questionary.select(
             f"Select an APM config to {self.operation}:",
             choices=choices,
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if selected_config is None:
             raise ToolkitValueError("No APM config selected.")
@@ -1160,7 +1210,12 @@ class RecordInteractiveSelect:
             raise ToolkitValueError("No streams found in the project.")
         selected_stream = questionary.select(
             "Select the stream to download records from:",
-            choices=[Choice(title=f"{s.external_id} ({s.type})", value=s) for s in available_streams],
+            choices=[
+                Choice(title=f"{s.external_id} ({s.type})", value=s)
+                for s in sorted(available_streams, key=lambda s: s.external_id)
+            ],
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if not isinstance(selected_stream, StreamResponse):
             raise ToolkitValueError(f"Selected stream is not a valid StreamResponse object: {selected_stream!r}")
@@ -1172,8 +1227,13 @@ class RecordInteractiveSelect:
             raise ToolkitValueError("No record containers found in the project.")
         selected_containers = questionary.checkbox(
             "Select containers to download record properties from:",
-            choices=[Choice(title=f"{c.space}:{c.external_id}", value=c) for c in record_containers],
+            choices=[
+                Choice(title=f"{c.space}:{c.external_id}", value=c)
+                for c in sorted(record_containers, key=lambda c: (c.space, c.external_id))
+            ],
             validate=lambda choices: True if choices else "You must select at least one container.",
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         return selected_containers
 
@@ -1189,8 +1249,13 @@ class RecordInteractiveSelect:
             raise ToolkitValueError("No spaces found in the project.")
         selected_spaces = questionary.checkbox(
             "Select spaces to filter records by:",
-            choices=[Choice(title=space.space, value=space.space) for space in available_spaces],
+            choices=[
+                Choice(title=space.space, value=space.space)
+                for space in sorted(available_spaces, key=lambda space: space.space)
+            ],
             validate=lambda choices: True if choices else "You must select at least one space.",
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         return selected_spaces
 
@@ -1332,6 +1397,8 @@ class DocumentsInteractiveSelect:
         filter_type = questionary.select(
             "Which property do you want to filter by?",
             choices=[Choice(title=" > ".join(map(str, option)), value=option) for option in sorted(available_options)],
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if filter_type is None:
             return
@@ -1345,9 +1412,12 @@ class DocumentsInteractiveSelect:
         selected_values = questionary.checkbox(
             f"Select values for {filter_type!r}:",
             choices=[
-                Choice(title=f"{bucket.value!s} (count {bucket.count})", value=bucket.value) for bucket in buckets
+                Choice(title=f"{bucket.value!s} (count {bucket.count})", value=bucket.value)
+                for bucket in sorted(buckets, key=lambda bucket: str(bucket.value))
             ],
             validate=lambda choices: True if choices else "You must select at least one value.",
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         if not selected_values:
             return
@@ -1363,12 +1433,18 @@ class DocumentsInteractiveSelect:
             self.client.console.print("No documents found for filtering on data set ID.", style="bold red")
             return
         external_ids = self.client.lookup.data_sets.external_id(list(internal_ids))
-        selected_data_set_id = questionary.select(
-            message="Select data set:",
-            choices=[
+        choices = sorted(
+            (
                 Choice(title=f"{external_id} ({count})", value=internal_id)
                 for (internal_id, count), external_id in zip(internal_ids.items(), external_ids)
-            ],
+            ),
+            key=lambda choice: str(choice.title),
+        )
+        selected_data_set_id = questionary.select(
+            message="Select data set:",
+            choices=choices,
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         self.status.data_set_id = selected_data_set_id
 
@@ -1408,11 +1484,14 @@ class DocumentsInteractiveSelect:
     def _select_by_name(self) -> SelectedDocuments:
         docs = self._documents_list_or_search(limit=self.max_selected)
         choices = [
-            Choice(title=f"{doc.source_file.name} ({doc.mime_type}, {doc.id!r})", value=doc) for doc in docs.documents
+            Choice(title=f"{doc.source_file.name} ({doc.mime_type}, {doc.id!r})", value=doc)
+            for doc in sorted(docs.documents, key=lambda doc: doc.source_file.name)
         ]
         documents = questionary.checkbox(
             "Select documents:",
             choices=choices,
             validate=lambda choices: True if choices else "You must select at least one document.",
+            use_jk_keys=False,
+            use_search_filter=True,
         ).unsafe_ask()
         return SelectedDocuments(documents, self.status)
