@@ -72,6 +72,9 @@ class MigrationPrepareCommand(ToolkitCommand):
                 )
             )
         if skip_mappings:
+            is_missing_read, is_missing_write, is_write_acl_unknown = deploy_cmd.validate_access(
+                mapping_io, default_mappings, is_dry_run=True
+            )
             results.append(
                 DeploymentResult(
                     resource_name=mapping_io.display_name,
@@ -80,7 +83,9 @@ class MigrationPrepareCommand(ToolkitCommand):
                     updated_ids=[],
                     deleted_ids=[],
                     unchanged_ids=[],
-                    is_missing_write_acl=False,
+                    is_missing_write_acl=is_missing_write,
+                    is_missing_read_acl=is_missing_read,
+                    is_write_acl_unknown=is_write_acl_unknown,
                 )
             )
         deploy_cmd._display_results(results, "deploy", console=client.console, verbose=verbose)
