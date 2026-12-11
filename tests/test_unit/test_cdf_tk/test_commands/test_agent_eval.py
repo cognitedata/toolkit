@@ -859,6 +859,13 @@ def test_writes_report(tmp_path: Path, toolkit_config: ToolkitClientConfig, resp
 
 
 PUMPS_MODEL = {"space": "sp", "externalId": "Pumps", "version": "v1"}
+PROJECT_CONFIG = {
+    "defaultAgent": "cdf_atlas_ai",
+    "systemAgentExtensions": [
+        {"type": "draft", "additionalInstructions": "Draft rules.", "additionalSkills": ["draft_skill"]},
+        {"type": "published", "additionalInstructions": "Published rules.", "additionalSubagents": ["helper", "old"]},
+    ],
+}
 
 
 class TestSessionContext:
@@ -882,13 +889,13 @@ class TestSessionContext:
             {
                 "more.yaml": {
                     "instanceSpaces": ["file_space"],
-                    "additionalInstructions": "Draft rules.",
-                    "additionalSkills": ["draft_skill"],
+                    "includeExtension": {"path": "config.yaml", "type": "draft"},
                     "cases": [
                         case("file", scored),
                         case("own", scored, appContext="Case context.", additionalSkills=[], additionalInstructions=""),
                     ],
                 },
+                "config.yaml": PROJECT_CONFIG,
             },
         )
 
@@ -918,7 +925,25 @@ class TestSessionContext:
                 {"dataModels": [PUMPS_MODEL]}, {}, 'Case "a" declares dataModels without instanceSpaces', id="pairing"
             ),
             pytest.param(
+                {"includeExtension": {"path": "config.yaml", "type": "draft"}, "additionalSkills": ["s"]},
+                {},
+                "includeExtension cannot be combined with additionalInstructions",
+                id="extension and additional fields",
+            ),
+            pytest.param(
                 {"additionalSubagents": ["a", "a"]}, {}, "subagent IDs must be unique", id="duplicate subagents"
+            ),
+            pytest.param(
+                {"includeExtension": {"path": "config.yaml", "type": "published"}},
+                {"config.yaml": {"systemAgentExtensions": [{"type": "draft"}]}},
+                "has no published entry in systemAgentExtensions",
+                id="missing extension",
+            ),
+            pytest.param(
+                {"includeExtension": {"path": "missing.yaml", "type": "draft"}},
+                {},
+                "Extension file not found",
+                id="no file",
             ),
         ],
     )
@@ -930,16 +955,50 @@ class TestSessionContext:
 
         assert message in str(exc_info.value)
 
+    def test_invalid_extension_file_names_the_field(self, tmp_path: Path) -> None:
+        include = {"includeExtension": {"path": "config.yaml", "type": "draft"}}
+        self.write(
+            tmp_path,
+            suite(case("a", turn("Hi", correctness("Greets"))), **include),
+            {"config.yaml": {"systemAgentExtensions": [{"type": "drafts"}]}},
+        )
+
+        with pytest.raises(AgentEvalError) as exc_info:
+            load_eval_cases(tmp_path)
+
+        assert "systemAgentExtensions" in exc_info.value.message
+        assert "drafts" in exc_info.value.message
+
+    def test_unreadable_extension_file(self, tmp_path: Path) -> None:
+        self.write(
+            tmp_path,
+            suite(
+                case("a", turn("Hi", correctness("Greets"))), includeExtension={"path": "config.yaml", "type": "draft"}
+            ),
+        )
+        (tmp_path / "eval" / "config.yaml").write_bytes("systemAgentExtensions: [{type: café}]".encode("latin-1"))
+
+        with pytest.raises(AgentEvalError, match=r"Could not read .*config\.yaml: 'utf-8' codec can't decode"):
+            load_eval_cases(tmp_path)
+
 
 @pytest.mark.usefixtures("disable_gzip")
 class TestSessionContextRun:
     @pytest.fixture
     def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter):
-        def run(content: dict, external_id: str = "my_agent") -> tuple[AgentEvalResult, str]:
-            respx_mock.post(toolkit_config.create_api_url("/ai/agents/byids")).mock(
-                return_value=httpx2.Response(200, json={"items": [{**DEPLOYED_AGENT, "externalId": external_id}]})
-            )
+        def run(
+            content: dict, external_id: str = "my_agent", other_agents: list[dict] | None = None
+        ) -> tuple[AgentEvalResult, str]:
+            deployed = {external_id: {**DEPLOYED_AGENT, "externalId": external_id}}
+            deployed.update({agent["externalId"]: agent for agent in other_agents or []})
+
+            def retrieve(request: httpx2.Request) -> httpx2.Response:
+                ids = [item["externalId"] for item in json.loads(request.content)["items"]]
+                return httpx2.Response(200, json={"items": [deployed[i] for i in ids if i in deployed]})
+
+            respx_mock.post(toolkit_config.create_api_url("/ai/agents/byids")).mock(side_effect=retrieve)
             write_suite(tmp_path, content)
+            (tmp_path / "eval" / "config.yaml").write_text(yaml_safe_dump(PROJECT_CONFIG), encoding="utf-8")
             stdout = StringIO()
             client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
             result = AgentEvalCommand(skip_tracking=True).eval(client, external_id=external_id, directory=tmp_path)
@@ -976,3 +1035,21 @@ class TestSessionContextRun:
     def test_runtime_subagents_need_system_agent(self, run_eval) -> None:
         with pytest.raises(AgentEvalError, match="Runtime subagents are only supported"):
             run_eval(suite(case("a", turn("Hi", correctness("Greets"))), additionalSubagents=["helper"]))
+
+    def test_drops_unpublished_subagents(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        helper = {**DEPLOYED_AGENT, "externalId": "helper", "name": "Helper", "labels": ["draft"]}
+        agent_chat.return_value = agent_reply("Hello!")
+
+        _, output = run_eval(
+            suite(
+                case("a", turn("Hi", correctness("Greets"))),
+                includeExtension={"path": "config.yaml", "type": "published"},
+            ),
+            external_id="cdf_atlas_ai",
+            other_agents=[helper],
+        )
+
+        context = request_body(agent_chat.calls[0])["contextInformation"]
+        assert context == {"appContext": "Published rules."}
+        assert 'subagent "helper" in the published includeExtension is not published; ignoring it.' in output
+        assert 'subagent "old" in the published includeExtension does not exist; ignoring it.' in output

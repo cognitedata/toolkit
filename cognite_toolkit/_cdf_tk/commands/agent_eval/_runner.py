@@ -1,8 +1,4 @@
-"""Runs eval cases against an agent: chats with the agent turn by turn and scores the answers.
-
-The chat loop, the parsing of agent responses and the pass/fail rules match `cognite agents eval`
-in @cognite/cli.
-"""
+"""Runs eval cases against an agent: chats with the agent turn by turn and scores the answers."""
 
 import time
 from collections.abc import Callable, Sequence
@@ -30,7 +26,7 @@ from ._service import EvalService
 from ._suite import EvalCase
 
 WarnFn: TypeAlias = Callable[[str, str | None], None]
-# The most chat requests for one turn: the user message plus the answers to the agent's actions, as in the CLI.
+# The most chat requests for one turn: the user message plus the answers to the agent's actions.
 MAX_ROUND_TRIPS = 8
 
 PendingAction: TypeAlias = AgentChatToolConfirmationRequest | AgentChatUserSessionRequest
@@ -152,7 +148,7 @@ def _merge_tool_calls(existing: list[ToolCall], new: Sequence[ToolCall]) -> None
 
 
 def _pick_action(actions: Sequence[object]) -> PendingAction | None:
-    """The action to answer next: a tool confirmation before a user session, as in the CLI."""
+    """The action to answer next: a tool confirmation before a user session."""
     for action_type in (AgentChatToolConfirmationRequest, AgentChatUserSessionRequest):
         for action in actions:
             if isinstance(action, action_type):
