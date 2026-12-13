@@ -202,7 +202,7 @@ class PullV2Command(ToolkitCommand):
             return
         lines = [
             (
-                f"  - {relative_to_if_possible(source).as_posix()}: "
+                f"  - [link={source.resolve().as_uri()}]{relative_to_if_possible(source).as_posix()}[/link]: "
                 f"{humanize_collection([f'{{{{ {var} }}}}' for var in variables])}"
             )
             for source, variables in sorted(unresolved_by_source.items())
