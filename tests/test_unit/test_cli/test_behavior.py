@@ -385,7 +385,7 @@ def test_pull_with_unresolved_variable_raises_before_calling_cdf(
 
     client = env_vars_with_client.get_client()
     with patch.object(client.data_models, "retrieve") as retrieve:
-        with pytest.raises(ToolkitValueError, match=r"my_model\.DataModel\.yaml: \{\{ space \}\}"):
+        with pytest.raises(ToolkitValueError, match=r"my_model\.DataModel\.yaml\[\/link\]: \{\{ space \}\}"):
             PullV2Command(skip_tracking=True, silent=True).pull(
                 user_selected_modules=["my-module"],
                 organization_dir=org_dir,
