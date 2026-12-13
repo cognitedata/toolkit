@@ -42,7 +42,7 @@ from cognite_toolkit._cdf_tk.utils import (
     read_yaml_content,
     safe_read,
 )
-from cognite_toolkit._cdf_tk.utils.file import safe_rmtree, yaml_safe_dump
+from cognite_toolkit._cdf_tk.utils.file import relative_to_if_possible, safe_rmtree, yaml_safe_dump
 
 from ._base import ToolkitCommand
 
@@ -138,6 +138,7 @@ class PullV2Command(ToolkitCommand):
         console: Console,
         verbose: bool,
     ) -> list[PullResult]:
+        self._validate_no_unresolved_variables(build_folder)
         resources_by_type: dict[ResourceType, list[BuiltResource]] = defaultdict(list)
         for module in build_folder.built_modules:
             for resource in module.resources:
@@ -189,6 +190,29 @@ class PullV2Command(ToolkitCommand):
         self._display_results(results, console, verbose)
 
         return results
+
+    @staticmethod
+    def _validate_no_unresolved_variables(build_folder: BuildFolder) -> None:
+        """Pulling with unresolved variables would send placeholders such as '{{space}}' to CDF,
+        and the local files cannot be safely updated, so we fail early with an actionable message."""
+        unresolved_by_source: dict[Path, list[str]] = {}
+        for module in build_folder.built_modules:
+            unresolved_by_source.update(module.unresolved_variables_by_source)
+        if not unresolved_by_source:
+            return
+        lines = [
+            (
+                f"  - {relative_to_if_possible(source).as_posix()}: "
+                f"{humanize_collection([f'{{{{ {var} }}}}' for var in variables])}"
+            )
+            for source, variables in sorted(unresolved_by_source.items())
+        ]
+        raise ToolkitValueError(
+            "Cannot pull. The following files have unresolved variables:\n"
+            + "\n".join(lines)
+            + f"\n{HINT_LEAD_TEXT}Define the variables in the variables section of your 'config.<env>.yaml' file, "
+            "matching the module path, and pass the file with --config-yaml."
+        )
 
     @classmethod
     def _display_results(cls, results: list[PullResult], console: Console, verbose: bool) -> None:
