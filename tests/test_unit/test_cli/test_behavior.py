@@ -370,6 +370,35 @@ def test_pull_group(
     assert reloaded.dump() == cdf_group.as_request_resource().dump()
 
 
+def test_pull_with_unresolved_variable_raises_before_calling_cdf(
+    default_config_dev_yaml: str,
+    env_vars_with_client: EnvironmentVariables,
+    toolkit_client_approval: ApprovalToolkitClient,
+    tmp_path: Path,
+) -> None:
+    org_dir = tmp_path / "my-org"
+    local_path = org_dir / "modules" / "my-module" / "data_modeling" / "my_model.DataModel.yaml"
+    local_path.parent.mkdir(parents=True)
+    # The variable 'space' is not defined in config.dev.yaml, so it stays unresolved after build.
+    local_path.write_text("space: '{{space}}'\nexternalId: MyModel\nversion: v1\n")
+    (org_dir / "config.dev.yaml").write_text(default_config_dev_yaml, encoding="utf-8")
+
+    client = env_vars_with_client.get_client()
+    with patch.object(client.data_models, "retrieve") as retrieve:
+        with pytest.raises(ToolkitValueError, match=r"my_model\.DataModel\.yaml: \{\{ space \}\}"):
+            PullV2Command(skip_tracking=True, silent=True).pull(
+                user_selected_modules=["my-module"],
+                organization_dir=org_dir,
+                config_yaml=org_dir / "config.dev.yaml",
+                dry_run=False,
+                verbose=False,
+                env_vars=env_vars_with_client,
+            )
+
+    # CDF rejects identifiers such as '{{space}}' with a 400 (Space must match regex), so pull must not send them.
+    retrieve.assert_not_called()
+
+
 @pytest.mark.skipif(not Flags.CATALOG_DATASET.is_enabled(), reason="CATALOG_DATA not enabled")
 def test_pull_catalog_data_set(
     default_config_dev_yaml: str,
