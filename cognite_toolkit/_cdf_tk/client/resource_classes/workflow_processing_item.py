@@ -40,9 +40,38 @@ class ProcessItemsResponse(BaseModelObject):
     items: list[ProcessingItem]
 
 
+class ProcessingItemCountResult(BaseModelObject):
+    count: int
+
+
+class ProcessingItemAvgResult(BaseModelObject):
+    avg: float
+
+
+class ProcessingItemMinResult(BaseModelObject):
+    min: float
+
+
+class ProcessingItemMaxResult(BaseModelObject):
+    max: float
+
+
+class ProcessingItemSumResult(BaseModelObject):
+    sum: float
+
+
+ProcessingItemAggregateResult: TypeAlias = (
+    ProcessingItemCountResult
+    | ProcessingItemAvgResult
+    | ProcessingItemMinResult
+    | ProcessingItemMaxResult
+    | ProcessingItemSumResult
+)
+
+
 class ProcessingItemAggregateResponse(BaseModelObject):
-    # Keyed by aggregate ID, each holding one entry named after the operator, e.g. {"count": 42}.
-    aggregates: dict[str, dict[str, float]]
+    # Keyed by the aggregate IDs from the request.
+    aggregates: dict[str, ProcessingItemAggregateResult]
 
 
 class ProcessingItemWrite(RequestItem):

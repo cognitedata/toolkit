@@ -7,6 +7,9 @@ import respx
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
 from cognite_toolkit._cdf_tk.client.identifiers import NodeId, WorkflowVersionId
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item import (
+    ProcessingItemAvgResult,
+    ProcessingItemCountResult,
+    ProcessingItemMinResult,
     ProcessingItemWrite,
     ProcessItemRequest,
 )
@@ -86,12 +89,25 @@ class TestWorkflowProcessingItemsAPI:
         self, toolkit_client: ToolkitClient, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter
     ) -> None:
         respx_mock.post(self._url(toolkit_config, "aggregate")).mock(
-            return_value=httpx2.Response(200, json={"aggregates": {"total": {"count": 42}}})
+            return_value=httpx2.Response(
+                200, json={"aggregates": {"total": {"count": 42}, "first": {"min": 1.5}, "avg_time": {"avg": 3.0}}}
+            )
         )
 
-        result = toolkit_client.workflows.processing_items.aggregate(WORKFLOW, {"total": {"count": {}}})
+        result = toolkit_client.workflows.processing_items.aggregate(
+            WORKFLOW,
+            {
+                "total": {"count": {}},
+                "first": {"min": {"property": "processingStartTime"}},
+                "avg_time": {"avg": {"property": "processingStartTime"}},
+            },
+        )
 
-        assert result == {"total": {"count": 42}}
+        assert result == {
+            "total": ProcessingItemCountResult(count=42),
+            "first": ProcessingItemMinResult(min=1.5),
+            "avg_time": ProcessingItemAvgResult(avg=3.0),
+        }
 
     def test_list_follows_cursor(
         self, toolkit_client: ToolkitClient, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter

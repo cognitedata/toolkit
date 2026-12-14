@@ -1,5 +1,6 @@
 import builtins
 from collections.abc import Iterable, Sequence
+from urllib.parse import quote
 
 from pydantic import JsonValue
 
@@ -10,6 +11,7 @@ from cognite_toolkit._cdf_tk.client.identifiers import NodeId, WorkflowVersionId
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item import (
     ProcessingItem,
     ProcessingItemAggregateResponse,
+    ProcessingItemAggregateResult,
     ProcessingItemWrite,
     ProcessingType,
     ProcessItemRequest,
@@ -40,7 +42,8 @@ class WorkflowProcessingItemsAPI(CDFResourceAPI[ProcessingItem]):
 
     def _path(self, method: APIMethod, workflow: WorkflowVersionId) -> str:
         return self._method_endpoint_map[method].path.format(
-            workflowExternalId=workflow.workflow_external_id, version=workflow.version
+            workflowExternalId=quote(workflow.workflow_external_id, safe=""),
+            version=quote(workflow.version, safe=""),
         )
 
     def _post(self, method: APIMethod, workflow: WorkflowVersionId, body: dict[str, JsonValue]) -> SuccessResponse:
@@ -99,7 +102,7 @@ class WorkflowProcessingItemsAPI(CDFResourceAPI[ProcessingItem]):
         workflow: WorkflowVersionId,
         aggregates: dict[str, JsonValue],
         filter: dict[str, JsonValue] | None = None,
-    ) -> dict[str, dict[str, float]]:
+    ) -> dict[str, ProcessingItemAggregateResult]:
         """`Compute metric aggregates over the processing items. <https://api-docs.cognite.com/20230101-internal/tag/Data-aware/operation/AggregateProcessingItems>`_
 
         Args:
@@ -110,7 +113,9 @@ class WorkflowProcessingItemsAPI(CDFResourceAPI[ProcessingItem]):
                 ``property`` given as a single field name such as ``processingStatus``.
 
         Returns:
-            The aggregate results keyed by aggregate ID, for example ``{"total": {"count": 42}}``.
+            The aggregate results keyed by aggregate ID, for example
+            ``{"total": ProcessingItemCountResult(count=42)}``. When no processing data exists yet, ``count``
+            aggregates return 0 and the other aggregates are omitted.
         """
         body: dict[str, JsonValue] = {"aggregates": aggregates}
         if filter is not None:
