@@ -180,22 +180,15 @@ class ResourcesCommand(ToolkitCommand):
         return variants if len(variants) == len(models) else None
 
     @classmethod
-    def _variants_comment(cls, field: FieldInfo, models: list[type[BaseModel]]) -> str:
-        """Describes which union variant is shown, using the YAML discriminator values when available."""
-        if variants := cls._union_variants(field, models):
-            key = variants[0][0]
-            values = [value for _, variant_values in variants for value in variant_values]
-            return f"Shown: {key}={values[0]}. Other {key} options: {', '.join(values[1:])}."
-        return f"Shown: {models[0].__name__}. One of: {', '.join(model.__name__ for model in models)}."
-
-    @classmethod
-    def _field_comment(cls, field: FieldInfo, include_required: bool = True) -> str:
+    def _field_comment(
+        cls, field: FieldInfo, include_required: bool = True, allowed_values: list[str] | None = None
+    ) -> str:
         parts: list[str] = []
         if include_required and field.is_required():
             parts.append("(Required)")
         if field.description:
             parts.append(" ".join(field.description.split()))
-        if allowed := cls._literal_values(field.annotation):
+        if allowed := allowed_values or cls._literal_values(field.annotation):
             parts.append(f"Allowed values: {', '.join(str(value) for value in allowed)}.")
         is_list = cls._container_kind(field.annotation) == "list"
         for constraint in field.metadata:
@@ -225,9 +218,13 @@ class ResourcesCommand(ToolkitCommand):
         if not models or len(path) > _MAX_TEMPLATE_DEPTH or models[0] in path:
             return None
         model = models[0]
-        if len(models) > 1:
-            comment = f"{comment or '#'} {cls._variants_comment(field, models)}"
-        body = cls._render_model_fields(model.model_fields, {}, (*path, model))
+        discriminator: tuple[str, list[str]] | None = None
+        if len(models) > 1 and (variants := cls._union_variants(field, models)):
+            discriminator = (variants[0][0], [value for _, values in variants for value in values])
+        elif len(models) > 1:
+            shown = f"Shown: {model.__name__}. One of: {', '.join(other.__name__ for other in models)}."
+            comment = f"{comment or '#'} {shown}"
+        body = cls._render_model_fields(model.model_fields, {}, (*path, model), discriminator)
 
         container = cls._container_kind(field.annotation)
         lines = [cls._with_comment(f"{name}:", comment)]
@@ -246,9 +243,14 @@ class ResourcesCommand(ToolkitCommand):
 
     @classmethod
     def _render_model_fields(
-        cls, fields: dict[str, FieldInfo], overrides: dict[str, Any], path: tuple[type[BaseModel], ...]
+        cls,
+        fields: dict[str, FieldInfo],
+        overrides: dict[str, Any],
+        path: tuple[type[BaseModel], ...],
+        discriminator: tuple[str, list[str]] | None = None,
     ) -> list[str]:
-        """Renders required fields, then fields with defaults, then commented-out optional fields."""
+        """Renders required fields, then fields with defaults, then commented-out optional fields.
+        The discriminator (YAML key and values of all union variants) lists every variant on its field."""
         required_lines: list[str] = []
         default_lines: list[str] = []
         optional_lines: list[str] = []
@@ -258,7 +260,8 @@ class ResourcesCommand(ToolkitCommand):
                 comment = cls._field_comment(field, include_required=False)
                 required_lines.extend(cls._yaml_lines(name, overrides[name], comment))
                 continue
-            comment = cls._field_comment(field)
+            allowed_values = discriminator[1] if discriminator and name == discriminator[0] else None
+            comment = cls._field_comment(field, allowed_values=allowed_values)
             nested_lines = cls._nested_block_lines(name, field, comment, path)
             if field.is_required():
                 required_lines.extend(nested_lines or cls._yaml_lines(name, f"<{name}>", comment))

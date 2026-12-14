@@ -192,7 +192,7 @@ class TestResourcesCreateCommand:
         content = cmd._get_resource_yaml_content(ViewIO)
 
         assert "#   - space: <space>" in content
-        assert "Shown: connectionType=primary_property. Other connectionType options: single_edge_connection" in content
+        assert "connectionType: primary_property  # Allowed values: primary_property, single_edge_connection" in content
         assert yaml.safe_load(content)["externalId"] == "<externalId>"
 
     def test_create_interactive_kind_selection_abort(self, tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
