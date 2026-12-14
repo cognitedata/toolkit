@@ -65,13 +65,13 @@ class TestWorkflowWorkersAPI:
             "pollCount": 1,
             "responseTimeoutSeconds": 120,
         }
-        poll = respx_mock.post(toolkit_config.create_api_url("/workflows/workers/tasks/poll")).mock(
+        poll = respx_mock.post(f"{toolkit_config.base_url}/api/v1/workflows/workers/tasks/poll").mock(
             return_value=httpx2.Response(200, json={"items": [task]})
         )
-        update = respx_mock.post(toolkit_config.create_api_url("/workflows/workers/tasks/update")).mock(
+        update = respx_mock.post(f"{toolkit_config.base_url}/api/v1/workflows/workers/tasks/update").mock(
             return_value=httpx2.Response(200, json={})
         )
-        lease = respx_mock.post(toolkit_config.create_api_url("/workflows/workers/tasks/extendlease")).mock(
+        lease = respx_mock.post(f"{toolkit_config.base_url}/api/v1/workflows/workers/tasks/extendlease").mock(
             return_value=httpx2.Response(200, json={"responseTimeoutSeconds": 120, "respondBefore": 1000})
         )
         workers = toolkit_client.workflows.workers

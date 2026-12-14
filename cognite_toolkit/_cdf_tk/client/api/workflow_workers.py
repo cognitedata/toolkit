@@ -17,8 +17,9 @@ class WorkflowWorkersAPI:
         self._http_client = http_client
 
     def _post(self, path: str, body: dict[str, JsonValue]) -> str:
+        # The worker endpoints are not scoped to a project, i.e., /api/v1/workflows/... not /api/v1/projects/...
         request = RequestMessage(
-            endpoint_url=self._http_client.config.create_api_url(path), method="POST", body_content=body
+            endpoint_url=f"{self._http_client.config.base_url}/api/v1{path}", method="POST", body_content=body
         )
         return self._http_client.request_single_retries(request).get_success_or_raise(request).body
 
