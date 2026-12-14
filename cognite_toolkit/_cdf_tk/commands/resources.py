@@ -248,7 +248,6 @@ class ResourcesCommand(ToolkitCommand):
         if not models or len(path) > _MAX_TEMPLATE_DEPTH or models[0] in path:
             return None
         model = models[0]
-<<<<<<< HEAD
         discriminator: tuple[str, list[str]] | None = None
         if len(models) > 1 and (variants := cls._union_variants(field, models)):
             discriminator = (variants[0][0], [value for _, values in variants for value in values])
