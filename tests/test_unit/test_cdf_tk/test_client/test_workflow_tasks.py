@@ -6,7 +6,10 @@ import respx
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
 from cognite_toolkit._cdf_tk.client.identifiers import NodeId, WorkflowVersionId
-from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item import ProcessingItemWrite
+from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item import (
+    ProcessingItemWrite,
+    ProcessItemRequest,
+)
 
 
 @pytest.mark.usefixtures("disable_gzip")
@@ -47,15 +50,37 @@ class TestWorkflowProcessingItemsAPI:
         )
 
         result = toolkit_client.workflows.processing_items.process(
-            WORKFLOW, [NodeId(space="my_space", external_id="node_1")], nonce="abc", processing_type="DRY_RUN"
+            [ProcessItemRequest(workflow_external_id="my_wf", version="v1", space="my_space", external_id="node_1")],
+            nonce="abc",
+            processing_type="DRY_RUN",
         )
 
-        assert result.workflow_execution_id == "exec-1"
+        assert [r.workflow_execution_id for r in result] == ["exec-1"]
         assert json.loads(route.calls[0].request.content) == {
             "items": [{"space": "my_space", "externalId": "node_1"}],
             "authentication": {"nonce": "abc"},
             "processingType": "DRY_RUN",
         }
+
+    def test_process_groups_by_workflow_version_and_chunks(
+        self, toolkit_client: ToolkitClient, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter
+    ) -> None:
+        response = httpx2.Response(200, json={"workflowExecutionId": "exec", "items": []})
+        v1 = respx_mock.post(self._url(toolkit_config, "process")).mock(return_value=response)
+        v2 = respx_mock.post(toolkit_config.create_api_url("/workflows/my_wf/versions/v2/items/process")).mock(
+            return_value=response
+        )
+        items = [
+            ProcessItemRequest(workflow_external_id="my_wf", version=version, space="my_space", external_id=f"n{i}")
+            for version, count in [("v1", 1001), ("v2", 1)]
+            for i in range(count)
+        ]
+
+        result = toolkit_client.workflows.processing_items.process(items, nonce="abc")
+
+        assert len(result) == 3
+        assert [len(json.loads(call.request.content)["items"]) for call in v1.calls] == [1000, 1]
+        assert v2.call_count == 1
 
     def test_aggregate(
         self, toolkit_client: ToolkitClient, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter

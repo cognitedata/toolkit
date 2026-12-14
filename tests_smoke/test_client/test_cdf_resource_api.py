@@ -319,7 +319,10 @@ from cognite_toolkit._cdf_tk.client.resource_classes.transformation_schedule imp
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow import WorkflowRequest, WorkflowResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_execution import WorkflowExecutionDetailedResponse
-from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item import ProcessingItemWrite
+from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item import (
+    ProcessingItemWrite,
+    ProcessItemRequest,
+)
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_trigger import (
     NonceCredentials,
     WorkflowTriggerRequest,
@@ -2213,7 +2216,15 @@ class TestCDFResourceAPI:
                 (
                     f"{base_path}/process",
                     lambda: api.process(
-                        version_id, [node], nonce=client.sessions.create_one_shot_token_exchange_session().nonce
+                        [
+                            ProcessItemRequest(
+                                workflow_external_id=version_id.workflow_external_id,
+                                version=version_id.version,
+                                space=node.space,
+                                external_id=node.external_id,
+                            )
+                        ],
+                        nonce=client.sessions.create_one_shot_token_exchange_session().nonce,
                     ),
                 ),
                 (

@@ -1,6 +1,6 @@
 from typing import Literal, TypeAlias
 
-from pydantic import JsonValue, model_validator
+from pydantic import Field, JsonValue, model_validator
 
 from cognite_toolkit._cdf_tk.client._resource_base import BaseModelObject, RequestItem
 
@@ -20,6 +20,19 @@ class ProcessingItem(BaseModelObject):
     item_external_id: str
     processing_type: ProcessingType | str
     properties: ProcessingItemProperties
+
+
+class ProcessItemRequest(RequestItem):
+    """A DMS item to process through a data-aware workflow version."""
+
+    # These are path parameters, so we exclude them from serialization.
+    workflow_external_id: str = Field(exclude=True)
+    version: str = Field(exclude=True)
+    space: str
+    external_id: str
+
+    def __str__(self) -> str:
+        return f"{self.workflow_external_id}/{self.version}:{self.space}:{self.external_id}"
 
 
 class ProcessItemsResponse(BaseModelObject):

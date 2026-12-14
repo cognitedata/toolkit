@@ -12,6 +12,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item im
     ProcessingItemAggregateResponse,
     ProcessingItemWrite,
     ProcessingType,
+    ProcessItemRequest,
     ProcessItemsResponse,
 )
 
@@ -54,36 +55,44 @@ class WorkflowProcessingItemsAPI(CDFResourceAPI[ProcessingItem]):
 
     def process(
         self,
-        workflow: WorkflowVersionId,
-        items: Sequence[NodeId],
+        items: Sequence[ProcessItemRequest],
         nonce: str,
         input: dict[str, JsonValue] | None = None,
         processing_type: ProcessingType | None = None,
-    ) -> ProcessItemsResponse:
+    ) -> builtins.list[ProcessItemsResponse]:
         """`Manually trigger processing of DMS items. <https://api-docs.cognite.com/20230101-internal/tag/Data-aware/operation/ProcessItems>`_
 
-        Creates a workflow execution for the specified items, bypassing the trigger-based flow.
+        Creates a workflow execution for the specified items, bypassing the trigger-based flow. Items are grouped
+        by workflow version and sent in chunks of at most 1000 items, each chunk creating one workflow execution.
 
         Args:
-            workflow: The data-aware workflow version to process the items with.
-            items: The DMS items to process, at most 1000.
+            items: The DMS items to process, including the data-aware workflow version to process them with.
             nonce: The nonce of a root session used to run the workflow.
             input: Input data to the workflow.
             processing_type: RUN (default) or DRY_RUN. DRY_RUN skips writing results to DMS.
 
         Returns:
-            The workflow execution ID and the processing items.
+            The workflow execution ID and the processing items, one response per request sent.
         """
-        item_limit = self._method_endpoint_map["create"].item_limit
-        if len(items) > item_limit:
-            raise ValueError(f"Cannot process more than {item_limit} items in one call, got {len(items)}.")
-        ids: builtins.list[JsonValue] = [*self._dump_ids(items)]
-        body: dict[str, JsonValue] = {"items": ids, "authentication": {"nonce": nonce}}
+        extra_body: dict[str, JsonValue] = {"authentication": {"nonce": nonce}}
         if input is not None:
-            body["input"] = input
+            extra_body["input"] = input
         if processing_type is not None:
-            body["processingType"] = processing_type
-        return ProcessItemsResponse.model_validate_json(self._post("create", workflow, body).body)
+            extra_body["processingType"] = processing_type
+        result: builtins.list[ProcessItemsResponse] = []
+        for (workflow_external_id, version), group in self._group_items_by_text_field(
+            items, "workflow_external_id", "version"
+        ).items():
+            workflow = WorkflowVersionId(workflow_external_id=workflow_external_id, version=version)
+            for response in self._chunk_requests(
+                group,
+                "create",
+                serialization=self._serialize_items,
+                extra_body=extra_body,
+                endpoint_path=self._path("create", workflow),
+            ):
+                result.append(ProcessItemsResponse.model_validate_json(response.body))
+        return result
 
     def aggregate(
         self,
