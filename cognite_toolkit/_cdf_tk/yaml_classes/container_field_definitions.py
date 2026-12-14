@@ -212,7 +212,7 @@ class ContainerPropertyDefinition(BaseModelResource):
     )
     nullable: bool | None = Field(
         default=None,
-        description="Does this property need to be set to a value, or not?",
+        description="Whether the property can be left empty (null). Set to false to require a value.",
     )
     auto_increment: bool | None = Field(
         default=None,

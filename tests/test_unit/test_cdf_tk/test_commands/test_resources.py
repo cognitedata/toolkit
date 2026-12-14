@@ -12,7 +12,7 @@ from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.commands import BuildV2Command, ResourcesCommand
 from cognite_toolkit._cdf_tk.constants import MODULES
 from cognite_toolkit._cdf_tk.exceptions import ToolkitValueError
-from cognite_toolkit._cdf_tk.resource_ios import SpaceIO
+from cognite_toolkit._cdf_tk.resource_ios import SpaceIO, ViewIO
 from cognite_toolkit._cdf_tk.yaml_classes import ToolkitResource
 from tests.test_unit.utils import MockQuestionary
 
@@ -185,6 +185,15 @@ class TestResourcesCreateCommand:
         commented_names = [line.lstrip("# ").split(":")[0] for line in commented_fields]
         assert "description" in commented_names
         assert "metadata" in commented_names
+
+    def test_yaml_content_expands_nested_models(self) -> None:
+        """Model fields become example blocks, and discriminated unions name their alternatives."""
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+        content = cmd._get_resource_yaml_content(ViewIO)
+
+        assert "#   - space: <space>" in content
+        assert "Shown: connectionType=primary_property. Other connectionType options: single_edge_connection" in content
+        assert yaml.safe_load(content)["externalId"] == "<externalId>"
 
     def test_create_interactive_kind_selection_abort(self, tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
         """Test interactive kind selection when kind is not provided and user aborts."""
