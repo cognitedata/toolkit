@@ -150,6 +150,7 @@ from .api.workflow_processing_items import WorkflowProcessingItemsAPI
 from .api.workflow_tasks import WorkflowTasksAPI
 from .api.workflow_triggers import WorkflowTriggersAPI
 from .api.workflow_versions import WorkflowVersionsAPI
+from .api.workflow_workers import WorkflowWorkersAPI
 from .api.workflows import WorkflowsAPI
 
 
@@ -394,6 +395,7 @@ class ToolkitClientMock(ToolkitClient):
         self.workflows.executions = MagicMock(spec_set=WorkflowExecutionsAPI)
         self.workflows.tasks = MagicMock(spec_set=WorkflowTasksAPI)
         self.workflows.processing_items = MagicMock(spec_set=WorkflowProcessingItemsAPI)
+        self.workflows.workers = MagicMock(spec_set=WorkflowWorkersAPI)
         self.data_products = MagicMock(spec=DataProductsAPI)
         self.data_products.versions = MagicMock(spec_set=DataProductVersionsAPI)
         self.data_products.roles = MagicMock(spec=DataProductRolesAPI)
