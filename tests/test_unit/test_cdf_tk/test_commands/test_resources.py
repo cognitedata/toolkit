@@ -21,6 +21,7 @@ class _StubResource(ToolkitResource):
     external_id: str = Field(description="The external ID.")
     name: str = Field(description="The name.")
     runtime: str = Field(default="py311", description="Runtime version.")
+    tags: list[str] = Field(default_factory=list, description="Tags.")
     metadata: dict[str, str] | None = Field(default=None, description="Metadata.")
     description: str | None = Field(default=None, description="Optional description.")
 
@@ -171,6 +172,7 @@ class TestResourcesCreateCommand:
             "externalId": "<externalId>",
             "name": "<name>",
             "runtime": "py311",
+            "tags": [],
         }
 
         # Every active field's first YAML line has an inline comment
