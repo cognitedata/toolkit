@@ -31,7 +31,13 @@ class WorkflowWorkersAPI(CDFResourceAPI[WorkerTask]):
         return PagedResponse[WorkerTask].model_validate_json(response.body)
 
     def _post(self, path: str, body: dict[str, JsonValue]) -> SuccessResponse:
-        request = RequestMessage(endpoint_url=self._make_url(path), method="POST", body_content=body)
+        request = RequestMessage(
+            endpoint_url=self._make_url(path),
+            method="POST",
+            body_content=body,
+            disable_gzip=self._disable_gzip,
+            api_version=self._api_version,
+        )
         return self._http_client.request_single_retries(request).get_success_or_raise(request)
 
     def poll(self, task_type: str, limit: int = 1) -> list[WorkerTask]:
