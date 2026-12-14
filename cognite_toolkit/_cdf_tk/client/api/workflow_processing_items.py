@@ -3,8 +3,9 @@ from collections.abc import Iterable, Sequence
 
 from pydantic import JsonValue
 
-from cognite_toolkit._cdf_tk.client.cdf_client import PagedResponse, ResponseItems
-from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, RequestMessage
+from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI, PagedResponse
+from cognite_toolkit._cdf_tk.client.cdf_client.api import APIMethod, Endpoint
+from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, ItemsSuccessResponse, RequestMessage, SuccessResponse
 from cognite_toolkit._cdf_tk.client.identifiers import NodeId, WorkflowVersionId
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item import (
     ProcessingItem,
@@ -13,26 +14,42 @@ from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item im
     ProcessingType,
     ProcessItemsResponse,
 )
-from cognite_toolkit._cdf_tk.utils.collection import chunker_sequence
 
 
-class WorkflowProcessingItemsAPI:
+class WorkflowProcessingItemsAPI(CDFResourceAPI[ProcessingItem]):
     """Data-aware endpoints for processing DMS items through a workflow version."""
 
-    _ITEM_LIMIT = 1000
-
     def __init__(self, http_client: HTTPClient) -> None:
-        self._http_client = http_client
-
-    def _post(self, workflow: WorkflowVersionId, action: str, body: dict[str, JsonValue]) -> str:
-        path = f"/workflows/{workflow.workflow_external_id}/versions/{workflow.version}/items/{action}"
-        request = RequestMessage(
-            endpoint_url=self._http_client.config.create_api_url(path), method="POST", body_content=body
+        items_path = "/workflows/{workflowExternalId}/versions/{version}/items"
+        super().__init__(
+            http_client=http_client,
+            method_endpoint_map={
+                "create": Endpoint(method="POST", path=f"{items_path}/process", item_limit=1000),
+                "aggregate": Endpoint(method="POST", path=f"{items_path}/aggregate", item_limit=1),
+                "list": Endpoint(method="POST", path=f"{items_path}/list", item_limit=1000),
+                "retrieve": Endpoint(method="POST", path=f"{items_path}/byids", item_limit=1000),
+                "update": Endpoint(method="POST", path=f"{items_path}/write", item_limit=1000),
+            },
         )
-        return self._http_client.request_single_retries(request).get_success_or_raise(request).body
+
+    def _validate_page_response(
+        self, response: SuccessResponse | ItemsSuccessResponse
+    ) -> PagedResponse[ProcessingItem]:
+        return PagedResponse[ProcessingItem].model_validate_json(response.body)
+
+    def _path(self, method: APIMethod, workflow: WorkflowVersionId) -> str:
+        return self._method_endpoint_map[method].path.format(
+            workflowExternalId=workflow.workflow_external_id, version=workflow.version
+        )
+
+    def _post(self, method: APIMethod, workflow: WorkflowVersionId, body: dict[str, JsonValue]) -> SuccessResponse:
+        request = RequestMessage(
+            endpoint_url=self._make_url(self._path(method, workflow)), method="POST", body_content=body
+        )
+        return self._http_client.request_single_retries(request).get_success_or_raise(request)
 
     @staticmethod
-    def _dump_ids(items: Sequence[NodeId]) -> builtins.list[JsonValue]:
+    def _dump_ids(items: Sequence[NodeId]) -> builtins.list[dict[str, JsonValue]]:
         return [{"space": item.space, "externalId": item.external_id} for item in items]
 
     def process(
@@ -57,14 +74,16 @@ class WorkflowProcessingItemsAPI:
         Returns:
             The workflow execution ID and the processing items.
         """
-        if len(items) > self._ITEM_LIMIT:
-            raise ValueError(f"Cannot process more than {self._ITEM_LIMIT} items in one call, got {len(items)}.")
-        body: dict[str, JsonValue] = {"items": self._dump_ids(items), "authentication": {"nonce": nonce}}
+        item_limit = self._method_endpoint_map["create"].item_limit
+        if len(items) > item_limit:
+            raise ValueError(f"Cannot process more than {item_limit} items in one call, got {len(items)}.")
+        ids: builtins.list[JsonValue] = [*self._dump_ids(items)]
+        body: dict[str, JsonValue] = {"items": ids, "authentication": {"nonce": nonce}}
         if input is not None:
             body["input"] = input
         if processing_type is not None:
             body["processingType"] = processing_type
-        return ProcessItemsResponse.model_validate_json(self._post(workflow, "process", body))
+        return ProcessItemsResponse.model_validate_json(self._post("create", workflow, body).body)
 
     def aggregate(
         self,
@@ -87,8 +106,8 @@ class WorkflowProcessingItemsAPI:
         body: dict[str, JsonValue] = {"aggregates": aggregates}
         if filter is not None:
             body["filter"] = filter
-        response = ProcessingItemAggregateResponse.model_validate_json(self._post(workflow, "aggregate", body))
-        return response.aggregates
+        response = self._post("aggregate", workflow, body)
+        return ProcessingItemAggregateResponse.model_validate_json(response.body).aggregates
 
     def paginate(
         self,
@@ -108,12 +127,9 @@ class WorkflowProcessingItemsAPI:
         Returns:
             A page of processing items.
         """
-        body: dict[str, JsonValue] = {"limit": limit}
-        if filter is not None:
-            body["filter"] = filter
-        if cursor is not None:
-            body["cursor"] = cursor
-        return PagedResponse[ProcessingItem].model_validate_json(self._post(workflow, "list", body))
+        return self._paginate(
+            limit=limit, cursor=cursor, body={"filter": filter}, endpoint_path=self._path("list", workflow)
+        )
 
     def iterate(
         self,
@@ -131,17 +147,7 @@ class WorkflowProcessingItemsAPI:
         Returns:
             Iterable of pages of processing items.
         """
-        cursor: str | None = None
-        remaining = limit
-        while remaining is None or remaining > 0:
-            page_limit = self._ITEM_LIMIT if remaining is None else min(remaining, self._ITEM_LIMIT)
-            page = self.paginate(workflow, filter=filter, limit=page_limit, cursor=cursor)
-            yield page.items
-            if remaining is not None:
-                remaining -= len(page.items)
-            cursor = page.next_cursor
-            if cursor is None:
-                break
+        return self._iterate(limit=limit, body={"filter": filter}, endpoint_path=self._path("list", workflow))
 
     def list(
         self,
@@ -159,7 +165,7 @@ class WorkflowProcessingItemsAPI:
         Returns:
             The processing items.
         """
-        return [item for page in self.iterate(workflow, filter=filter, limit=limit) for item in page]
+        return self._list(limit=limit, body={"filter": filter}, endpoint_path=self._path("list", workflow))
 
     def retrieve(
         self,
@@ -180,11 +186,14 @@ class WorkflowProcessingItemsAPI:
             The processing items.
         """
         result: builtins.list[ProcessingItem] = []
-        for chunk in chunker_sequence(items, self._ITEM_LIMIT):
-            body: dict[str, JsonValue] = {"items": self._dump_ids(chunk)}
-            if processing_type is not None:
-                body["processingType"] = processing_type
-            result.extend(ResponseItems[ProcessingItem].model_validate_json(self._post(workflow, "byids", body)).items)
+        for response in self._chunk_requests(
+            items,
+            "retrieve",
+            serialization=self._dump_ids,
+            extra_body=self._filter_out_none_values({"processingType": processing_type}),
+            endpoint_path=self._path("retrieve", workflow),
+        ):
+            result.extend(self._validate_page_response(response).items)
         return result
 
     def write(self, workflow: WorkflowVersionId, items: Sequence[ProcessingItemWrite]) -> builtins.list[ProcessingItem]:
@@ -200,8 +209,4 @@ class WorkflowProcessingItemsAPI:
         Returns:
             The updated processing items.
         """
-        result: builtins.list[ProcessingItem] = []
-        for chunk in chunker_sequence(items, self._ITEM_LIMIT):
-            body: dict[str, JsonValue] = {"items": [item.dump() for item in chunk]}
-            result.extend(ResponseItems[ProcessingItem].model_validate_json(self._post(workflow, "write", body)).items)
-        return result
+        return self._request_item_response(items, "update", endpoint=self._path("update", workflow))

@@ -1,7 +1,8 @@
 from pydantic import JsonValue
 
-from cognite_toolkit._cdf_tk.client.cdf_client import ResponseItems
-from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, RequestMessage
+from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI, PagedResponse
+from cognite_toolkit._cdf_tk.client.cdf_client.api import Endpoint
+from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, ItemsSuccessResponse, RequestMessage, SuccessResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_worker import (
     DataAwareItemCollection,
     WorkerTask,
@@ -10,18 +11,28 @@ from cognite_toolkit._cdf_tk.client.resource_classes.workflow_worker import (
 )
 
 
-class WorkflowWorkersAPI:
+class WorkflowWorkersAPI(CDFResourceAPI[WorkerTask]):
     """Endpoints used by external workers to poll for and execute workflow tasks."""
 
     def __init__(self, http_client: HTTPClient) -> None:
-        self._http_client = http_client
-
-    def _post(self, path: str, body: dict[str, JsonValue]) -> str:
-        # The worker endpoints are not scoped to a project, i.e., /api/v1/workflows/... not /api/v1/projects/...
-        request = RequestMessage(
-            endpoint_url=f"{self._http_client.config.base_url}/api/v1{path}", method="POST", body_content=body
+        super().__init__(
+            http_client=http_client,
+            method_endpoint_map={
+                "list": Endpoint(method="POST", path="/workflows/workers/tasks/poll", item_limit=100),
+                "update": Endpoint(method="POST", path="/workflows/workers/tasks/update", item_limit=1),
+            },
         )
-        return self._http_client.request_single_retries(request).get_success_or_raise(request).body
+
+    def _make_url(self, path: str = "") -> str:
+        # The worker endpoints are not scoped to a project, i.e., /api/v1/workflows/... not /api/v1/projects/...
+        return f"{self._http_client.config.base_url}/api/v1{path}"
+
+    def _validate_page_response(self, response: SuccessResponse | ItemsSuccessResponse) -> PagedResponse[WorkerTask]:
+        return PagedResponse[WorkerTask].model_validate_json(response.body)
+
+    def _post(self, path: str, body: dict[str, JsonValue]) -> SuccessResponse:
+        request = RequestMessage(endpoint_url=self._make_url(path), method="POST", body_content=body)
+        return self._http_client.request_single_retries(request).get_success_or_raise(request)
 
     def poll(self, task_type: str, limit: int = 1) -> list[WorkerTask]:
         """`Poll for tasks to be executed by a worker. <https://api-docs.cognite.com/20230101-internal/tag/Workers/operation/pollTasks>`_
@@ -33,8 +44,11 @@ class WorkflowWorkersAPI:
         Returns:
             The tasks acquired for processing.
         """
-        body = self._post("/workflows/workers/tasks/poll", {"taskType": task_type, "limit": limit})
-        return ResponseItems[WorkerTask].model_validate_json(body).items
+        endpoint = self._method_endpoint_map["list"]
+        if not 0 < limit <= endpoint.item_limit:
+            raise ValueError(f"Limit must be between 1 and {endpoint.item_limit}, got {limit}.")
+        response = self._post(endpoint.path, {"taskType": task_type, "limit": limit})
+        return self._validate_page_response(response).items
 
     def update(
         self,
@@ -62,7 +76,7 @@ class WorkflowWorkersAPI:
             body["callbackAfterSeconds"] = callback_after_seconds
         if reason_for_incompletion is not None:
             body["reasonForIncompletion"] = reason_for_incompletion
-        self._post("/workflows/workers/tasks/update", body)
+        self._post(self._method_endpoint_map["update"].path, body)
 
     def extend_lease(self, task_id: str) -> WorkerTaskLease:
         """`Extend the lease of a polled task. <https://api-docs.cognite.com/20230101-internal/tag/Workers/operation/extendTaskLease>`_
@@ -76,5 +90,5 @@ class WorkflowWorkersAPI:
         Returns:
             The new response deadline of the task.
         """
-        body = self._post("/workflows/workers/tasks/extendlease", {"taskId": task_id})
-        return WorkerTaskLease.model_validate_json(body)
+        response = self._post("/workflows/workers/tasks/extendlease", {"taskId": task_id})
+        return WorkerTaskLease.model_validate_json(response.body)

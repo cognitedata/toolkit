@@ -2,7 +2,7 @@ from typing import Literal, TypeAlias
 
 from pydantic import JsonValue, model_validator
 
-from cognite_toolkit._cdf_tk.client._resource_base import BaseModelObject
+from cognite_toolkit._cdf_tk.client._resource_base import BaseModelObject, RequestItem
 
 ProcessingType: TypeAlias = Literal["RUN", "DRY_RUN"]
 WriteAction: TypeAlias = Literal["ACCEPT", "REJECT", "OVERRIDE"]
@@ -32,7 +32,7 @@ class ProcessingItemAggregateResponse(BaseModelObject):
     aggregates: dict[str, dict[str, float]]
 
 
-class ProcessingItemWrite(BaseModelObject):
+class ProcessingItemWrite(RequestItem):
     """A manual action on a processing item in the PENDING_REVIEW write status."""
 
     space: str
@@ -40,6 +40,9 @@ class ProcessingItemWrite(BaseModelObject):
     action: WriteAction
     comment: str | None = None
     properties: ProcessingItemProperties | None = None
+
+    def __str__(self) -> str:
+        return f"{self.space}:{self.external_id}"
 
     @model_validator(mode="after")
     def _properties_required_for_override(self) -> "ProcessingItemWrite":
