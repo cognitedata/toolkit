@@ -17,11 +17,6 @@ from ._run import RunApp
 CDF_TOML = CDFToml.load_module_context(Path.cwd())
 
 
-def _split_kinds(ctx: typer.Context, param: typer.CallbackParam, value: list[str] | None) -> list[str]:
-    """Accept kinds both as separate arguments and comma-separated."""
-    return [kind.strip() for item in value or [] for kind in item.split(",") if kind.strip()]
-
-
 class DevApp(typer.Typer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -43,7 +38,9 @@ class DevApp(typer.Typer):
             list[str] | None,
             typer.Argument(
                 help="The kind of resource to create. eg. Space, Container, or data_modeling.View, functions.Schedule.",
-                callback=_split_kinds,
+                callback=lambda ctx, param, value: [
+                    s.strip() for item in value or [] for s in item.split(",") if s.strip()
+                ],
             ),
         ] = None,
         module: Annotated[
@@ -101,11 +98,10 @@ class DevApp(typer.Typer):
     @staticmethod
     def schema(
         kind: Annotated[
-            list[str] | None,
+            str | None,
             typer.Argument(
-                help="The kind(s) to print the commented YAML template for, e.g. View or data_modeling.View. "
+                help="The kind to print the commented YAML template for, e.g. View or data_modeling.View. "
                 "Lists the available kinds if omitted.",
-                callback=_split_kinds,
             ),
         ] = None,
         variant: Annotated[
@@ -118,6 +114,6 @@ class DevApp(typer.Typer):
             ),
         ] = None,
     ) -> None:
-        """Print the full commented YAML template of resource kinds. Never writes files."""
+        """Print the full commented YAML template of a resource kind. Never writes files."""
         cmd = ResourcesCommand()
         cmd.run(cmd.schema, kind, variant)

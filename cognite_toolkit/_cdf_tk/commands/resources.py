@@ -343,31 +343,28 @@ class ResourcesCommand(ToolkitCommand):
             resource_dir = resource_dir / resource_crud.sub_folder_name
         return resource_dir
 
-    def schema(self, kind: list[str] | None = None, variants: list[str] | None = None) -> None:
-        """Prints the full commented YAML template for each kind, or the available kinds if none are given.
+    def schema(self, kind: str | None = None, variants: list[str] | None = None) -> None:
+        """Prints the full commented YAML template for a kind, or the available kinds if none is given.
 
         Args:
-            kind: The kind(s) to print templates for.
+            kind: The kind to print the template for.
             variants: Discriminator values selecting which alternative to render for unions,
                 e.g. 'transformation' for a WorkflowVersion task. Unions without a match show their first variant.
         """
         if not kind:
             typer.echo("\n".join(self._qualified_name(crud) for crud in self._unique_cruds()))
             return
+        crud = self._resolve_kinds([kind])[0]
         options = TemplateOptions(variants=frozenset(variants or []))
-        templates = [
-            f"# File (relative to the module): "
-            f"{(self._resource_dir(crud, Path()) / f'<name>.{crud.kind}.yaml').as_posix()}\n"
-            f"{self._get_resource_yaml_content(crud, options=options)}"
-            for crud in self._resolve_kinds(kind)
-        ]
+        template = self._get_resource_yaml_content(crud, options=options)
         if unmatched := options.variants - options.used_variants:
             available = sorted(options.available_variants)
             raise ToolkitValueError(
-                f"Variant(s) {humanize_collection(sorted(unmatched))} did not match anything in "
-                f"{humanize_collection(kind)}. Available variants: {humanize_collection(available) or 'none'}"
+                f"Variant(s) {humanize_collection(sorted(unmatched))} did not match anything in {kind}. "
+                f"Available variants: {humanize_collection(available) or 'none'}"
             )
-        typer.echo("---\n".join(templates), nl=False)
+        file_path = (self._resource_dir(crud, Path()) / f"<name>.{crud.kind}.yaml").as_posix()
+        typer.echo(f"# File (relative to the module): {file_path}\n{template}", nl=False)
 
     def _create_resource_yaml_file(
         self,
