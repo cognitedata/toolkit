@@ -9,11 +9,17 @@ from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.commands import ResourcesCommand
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
+from cognite_toolkit._cdf_tk.utils import is_cognite_sandbox
 
 from ._helpers import print_help_if_no_subcommand
 from ._run import RunApp
 
 CDF_TOML = CDFToml.load_module_context(Path.cwd())
+
+
+def _split_kinds(ctx: typer.Context, param: typer.CallbackParam, value: list[str] | None) -> list[str]:
+    """Accept kinds both as separate arguments and comma-separated."""
+    return [kind.strip() for item in value or [] for kind in item.split(",") if kind.strip()]
 
 
 class DevApp(typer.Typer):
@@ -23,6 +29,8 @@ class DevApp(typer.Typer):
         self.add_typer(RunApp(*args, **kwargs), name="run")
         if FeatureFlag.is_enabled(Flags.CREATE):
             self.command("create")(self.create)
+        if FeatureFlag.is_enabled(Flags.SCHEMA) or is_cognite_sandbox():
+            self.command("schema")(self.schema)
 
     @staticmethod
     def main(ctx: typer.Context) -> None:
@@ -35,9 +43,7 @@ class DevApp(typer.Typer):
             list[str] | None,
             typer.Argument(
                 help="The kind of resource to create. eg. Space, Container, or data_modeling.View, functions.Schedule.",
-                callback=lambda ctx, param, value: [
-                    s.strip() for item in value or [] for s in item.split(",") if s.strip()
-                ],
+                callback=_split_kinds,
             ),
         ] = None,
         module: Annotated[
@@ -91,3 +97,27 @@ class DevApp(typer.Typer):
                 verbose=verbose,
             )
         )
+
+    @staticmethod
+    def schema(
+        kind: Annotated[
+            list[str] | None,
+            typer.Argument(
+                help="The kind(s) to print the commented YAML template for, e.g. View or data_modeling.View. "
+                "Lists the available kinds if omitted.",
+                callback=_split_kinds,
+            ),
+        ] = None,
+        variant: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--variant",
+                help="Select which alternative to show where a field has several, by its type value, e.g. "
+                "--variant transformation for a WorkflowVersion task or --variant nodes for a Transformation "
+                "destination. Can be repeated. The template comments list the available values.",
+            ),
+        ] = None,
+    ) -> None:
+        """Print the full commented YAML template of resource kinds. Never writes files."""
+        cmd = ResourcesCommand()
+        cmd.run(cmd.schema, kind, variant)

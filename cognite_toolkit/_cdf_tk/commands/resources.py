@@ -2,6 +2,8 @@ import difflib
 import subprocess
 import types
 import typing
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -16,6 +18,7 @@ from cognite_toolkit._cdf_tk.commands import BuildV2Command
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 from cognite_toolkit._cdf_tk.commands.functions import ScaffoldDef
 from cognite_toolkit._cdf_tk.commands.functions import get_scaffolds as _fn_scaffolds
+from cognite_toolkit._cdf_tk.exceptions import ToolkitValueError
 from cognite_toolkit._cdf_tk.resource_ios import RESOURCE_IO_LIST, ResourceIO
 from cognite_toolkit._cdf_tk.utils.collection import humanize_collection
 from cognite_toolkit._cdf_tk.utils.file import validate_safe_path, yaml_safe_dump
@@ -38,6 +41,15 @@ _CONSTRAINT_LABELS = (
     ("le", "Max"),
     ("lt", "Less than"),
 )
+
+
+@dataclass
+class TemplateOptions:
+    """Options for rendering resource YAML templates. The variant sets are filled in while rendering."""
+
+    variants: frozenset[str] = frozenset()
+    used_variants: set[str] = dataclass_field(default_factory=set)
+    available_variants: set[str] = dataclass_field(default_factory=set)
 
 
 class ResourcesCommand(ToolkitCommand):
@@ -92,7 +104,7 @@ class ResourcesCommand(ToolkitCommand):
                     f"[red]Ambiguous resource type '{kind}'. "
                     f"Did you mean: {humanize_collection(qualified_names)}?[/red]"
                 )
-                raise typer.Exit()
+                raise typer.Exit(code=1)
 
             all_names = list(by_qualified.keys()) + [k for k, v in by_kind.items() if len(v) == 1]
             close = difflib.get_close_matches(kind_lower, all_names)
@@ -106,7 +118,7 @@ class ResourcesCommand(ToolkitCommand):
             else:
                 available = sorted(self._qualified_name(c) for c in unique_cruds)
                 print(f"[red]Unknown resource type '{kind}'. Available types: {humanize_collection(available)}[/red]")
-            raise typer.Exit()
+            raise typer.Exit(code=1)
 
         return resolved_cruds
 
@@ -180,6 +192,22 @@ class ResourcesCommand(ToolkitCommand):
         return variants if len(variants) == len(models) else None
 
     @classmethod
+    def _select_variant(
+        cls, field: FieldInfo, models: list[type[BaseModel]], options: TemplateOptions
+    ) -> list[type[BaseModel]]:
+        """Moves the variant matching a requested discriminator value first, so it is the one rendered."""
+        variants = cls._union_variants(field, models)
+        if variants is None:
+            return models
+        for _, values in variants:
+            options.available_variants.update(values)
+        for model, (_, values) in zip(models, variants):
+            if matched := options.variants.intersection(values):
+                options.used_variants.update(matched)
+                return [model, *(other for other in models if other is not model)]
+        return models
+
+    @classmethod
     def _field_comment(
         cls, field: FieldInfo, include_required: bool = True, allowed_values: list[str] | None = None
     ) -> str:
@@ -211,20 +239,23 @@ class ResourcesCommand(ToolkitCommand):
 
     @classmethod
     def _nested_block_lines(
-        cls, name: str, field: FieldInfo, comment: str, path: tuple[type[BaseModel], ...]
+        cls, name: str, field: FieldInfo, comment: str, path: tuple[type[BaseModel], ...], options: TemplateOptions
     ) -> list[str] | None:
         """Renders a field whose type is a model (or list/dict of models) as an indented example block."""
         models = cls._models_in_annotation(field.annotation)
+        if len(models) > 1:
+            models = cls._select_variant(field, models, options)
         if not models or len(path) > _MAX_TEMPLATE_DEPTH or models[0] in path:
             return None
         model = models[0]
+<<<<<<< HEAD
         discriminator: tuple[str, list[str]] | None = None
         if len(models) > 1 and (variants := cls._union_variants(field, models)):
             discriminator = (variants[0][0], [value for _, values in variants for value in values])
         elif len(models) > 1:
             shown = f"Shown: {model.__name__}. One of: {', '.join(other.__name__ for other in models)}."
             comment = f"{comment or '#'} {shown}"
-        body = cls._render_model_fields(model.model_fields, {}, (*path, model), discriminator)
+        body = cls._render_model_fields(model.model_fields, {}, (*path, model), options, discriminator)
 
         container = cls._container_kind(field.annotation)
         lines = [cls._with_comment(f"{name}:", comment)]
@@ -247,6 +278,7 @@ class ResourcesCommand(ToolkitCommand):
         fields: dict[str, FieldInfo],
         overrides: dict[str, Any],
         path: tuple[type[BaseModel], ...],
+        options: TemplateOptions,
         discriminator: tuple[str, list[str]] | None = None,
     ) -> list[str]:
         """Renders required fields, then fields with defaults, then commented-out optional fields.
@@ -262,7 +294,7 @@ class ResourcesCommand(ToolkitCommand):
                 continue
             allowed_values = discriminator[1] if discriminator and name == discriminator[0] else None
             comment = cls._field_comment(field, allowed_values=allowed_values)
-            nested_lines = cls._nested_block_lines(name, field, comment, path)
+            nested_lines = cls._nested_block_lines(name, field, comment, path, options)
             if field.is_required():
                 required_lines.extend(nested_lines or cls._yaml_lines(name, f"<{name}>", comment))
             elif nested_lines:
@@ -277,6 +309,7 @@ class ResourcesCommand(ToolkitCommand):
         self,
         resource_crud: type[ResourceIO],
         overrides: dict[str, Any] | None = None,
+        options: TemplateOptions | None = None,
     ) -> str:
         """
         Creates a new resource in the specified module using the resource_crud.yaml_cls.
@@ -287,6 +320,7 @@ class ResourcesCommand(ToolkitCommand):
             resource_crud: The CRUD class whose yaml_cls defines the fields.
             overrides: Optional dict of field name → value to substitute into the
                 generated YAML instead of the placeholder/default.
+            options: Rendering options; defaults to the first variant of each union.
         """
         lines = [
             f"# API docs: {resource_crud.doc_url()}",
@@ -294,7 +328,7 @@ class ResourcesCommand(ToolkitCommand):
             "",
         ]
         model = self._models_in_annotation(resource_crud.yaml_cls)[0]
-        body = self._render_model_fields(model.model_fields, overrides or {}, (model,))
+        body = self._render_model_fields(model.model_fields, overrides or {}, (model,), options or TemplateOptions())
         first_optional = next((index for index, line in enumerate(body) if line.startswith("#")), len(body))
         lines.extend(body[:first_optional])
         if first_optional < len(body):
@@ -302,6 +336,39 @@ class ResourcesCommand(ToolkitCommand):
             lines.append("# Optional fields (uncomment to use):")
             lines.extend(body[first_optional:])
         return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _resource_dir(resource_crud: type[ResourceIO], module_path: Path) -> Path:
+        resource_dir = module_path / resource_crud.folder_name
+        if resource_crud.sub_folder_name:
+            resource_dir = resource_dir / resource_crud.sub_folder_name
+        return resource_dir
+
+    def schema(self, kind: list[str] | None = None, variants: list[str] | None = None) -> None:
+        """Prints the full commented YAML template for each kind, or the available kinds if none are given.
+
+        Args:
+            kind: The kind(s) to print templates for.
+            variants: Discriminator values selecting which alternative to render for unions,
+                e.g. 'transformation' for a WorkflowVersion task. Unions without a match show their first variant.
+        """
+        if not kind:
+            typer.echo("\n".join(self._qualified_name(crud) for crud in self._unique_cruds()))
+            return
+        options = TemplateOptions(variants=frozenset(variants or []))
+        templates = [
+            f"# File (relative to the module): "
+            f"{(self._resource_dir(crud, Path()) / f'<name>.{crud.kind}.yaml').as_posix()}\n"
+            f"{self._get_resource_yaml_content(crud, options=options)}"
+            for crud in self._resolve_kinds(kind)
+        ]
+        if unmatched := options.variants - options.used_variants:
+            available = sorted(options.available_variants)
+            raise ToolkitValueError(
+                f"Variant(s) {humanize_collection(sorted(unmatched))} did not match anything in "
+                f"{humanize_collection(kind)}. Available variants: {humanize_collection(available) or 'none'}"
+            )
+        typer.echo("---\n".join(templates), nl=False)
 
     def _create_resource_yaml_file(
         self,
@@ -315,9 +382,7 @@ class ResourcesCommand(ToolkitCommand):
         Creates a new resource YAML file in the specified module using the resource_crud.yaml_cls.
         Returns the prefix used (which doubles as the external_id for follow-up scaffold steps).
         """
-        resource_dir: Path = module_path / resource_crud.folder_name
-        if resource_crud.sub_folder_name:
-            resource_dir = resource_dir / resource_crud.sub_folder_name
+        resource_dir = self._resource_dir(resource_crud, module_path)
 
         if not resource_dir.exists():
             resource_dir.mkdir(parents=True, exist_ok=True)

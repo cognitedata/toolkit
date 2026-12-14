@@ -50,6 +50,10 @@ class Flags(Enum):
         visible=True,
         description="Enables support for the resources create command under dev plugin",
     )
+    SCHEMA = FlagMetadata(
+        visible=True,
+        description="Enables 'cdf dev schema' for printing commented YAML reference templates of resource kinds",
+    )
     DATA_PRODUCTS = FlagMetadata(
         visible=True,
         description="Enables support for data product and rule set resources and workflow task lineage annotations",

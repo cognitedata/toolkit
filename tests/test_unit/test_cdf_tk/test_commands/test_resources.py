@@ -213,6 +213,29 @@ class TestResourcesCreateCommand:
 
         assert yaml.safe_load(content)["items"] == [{}]
 
+    def test_schema_prints_template(self, capsys: pytest.CaptureFixture[str]) -> None:
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+
+        cmd.schema(["View"])
+
+        output = capsys.readouterr().out
+        assert output.startswith("# File (relative to the module): data_modeling/views/<name>.View.yaml")
+        assert yaml.safe_load(output)["externalId"] == "<externalId>"
+
+    def test_schema_variant_selection(self, capsys: pytest.CaptureFixture[str]) -> None:
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+
+        cmd.schema(["WorkflowVersion"], variants=["transformation"])
+
+        tasks = yaml.safe_load(capsys.readouterr().out)["workflowDefinition"]["tasks"]
+        assert tasks[0]["type"] == "transformation"
+
+    def test_schema_unknown_variant_raises(self) -> None:
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+
+        with pytest.raises(ToolkitValueError, match=r"Available variants:.*transformation"):
+            cmd.schema(["WorkflowVersion"], variants=["not_a_variant"])
+
     def test_create_interactive_kind_selection_abort(self, tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
         """Test interactive kind selection when kind is not provided and user aborts."""
         cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
