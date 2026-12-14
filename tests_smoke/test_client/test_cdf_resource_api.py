@@ -101,6 +101,7 @@ from cognite_toolkit._cdf_tk.client.api.transformations import TransformationsAP
 from cognite_toolkit._cdf_tk.client.api.units import UnitsAPI
 from cognite_toolkit._cdf_tk.client.api.user_profiles import UserProfilesAPI
 from cognite_toolkit._cdf_tk.client.api.workflow_executions import WorkflowExecutionsAPI
+from cognite_toolkit._cdf_tk.client.api.workflow_processing_items import WorkflowProcessingItemsAPI
 from cognite_toolkit._cdf_tk.client.api.workflow_tasks import WorkflowTasksAPI
 from cognite_toolkit._cdf_tk.client.api.workflow_triggers import WorkflowTriggersAPI
 from cognite_toolkit._cdf_tk.client.api.workflow_versions import WorkflowVersionsAPI
@@ -113,6 +114,7 @@ from cognite_toolkit._cdf_tk.client.identifiers import (
     ExtractionPipelineConfigId,
     InternalId,
     InternalUnwrappedId,
+    NodeId,
     PostgresGatewayTableId,
     PostgresGatewayUserId,
     RawDatabaseId,
@@ -317,6 +319,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.transformation_schedule imp
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow import WorkflowRequest, WorkflowResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_execution import WorkflowExecutionDetailedResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item import ProcessingItemWrite
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_trigger import (
     NonceCredentials,
     WorkflowTriggerRequest,
@@ -372,6 +375,8 @@ NOT_GENERIC_TESTED: Set[type[CDFResourceAPI]] = frozenset(
         WorkflowExecutionsAPI,
         # Tasks only exist inside a running workflow execution and only support update.
         WorkflowTasksAPI,
+        # Processing items need a data-aware workflow.
+        WorkflowProcessingItemsAPI,
         # The unit catalog is read-only and global, so it has no create, update, or delete.
         UnitsAPI,
         # 3D Models are expensive to create, and AssetMappings depend on existing models and assets/nodes.
@@ -2160,6 +2165,79 @@ class TestCDFResourceAPI:
             self.cancel_running_executions(client, workflow_version_id)
             client.workflows.versions.delete([workflow_version_id])
             retry_api_call(lambda: client.workflows.delete([workflow_id]), timeout_seconds=10.0)
+
+    def test_workflow_processing_items(self, toolkit_client: ToolkitClient, smoke_space: SpaceResponse) -> None:
+        """A data-aware pipeline requires source data and a data-aware task, so this runs the processing item
+        endpoints against a classic workflow version without processing data."""
+        client = toolkit_client
+        suffix = uuid4().hex[:8]
+        workflow_request = WorkflowRequest.model_validate(get_examples_minimum_requests(WorkflowResponse)[0])
+        workflow_request.external_id = f"smoke-test-processing-items-{suffix}"
+        version_request = WorkflowVersionRequest.model_validate(
+            get_examples_minimum_requests(WorkflowVersionResponse)[0]
+        )
+        version_request.workflow_external_id = workflow_request.external_id
+        version_id = version_request.as_id()
+        api = client.workflows.processing_items
+        base_path = f"/workflows/{version_id.workflow_external_id}/versions/{version_id.version}/items"
+        node = NodeId(space=smoke_space.space, external_id=f"smoke_processing_item_{suffix}")
+
+        try:
+            client.workflows.create([workflow_request])
+            client.workflows.versions.create([version_request])
+
+            try:
+                aggregates = api.aggregate(version_id, {"total": {"count": {}}})
+            except ToolkitAPIError as e:
+                if e.code == 400 and "not enabled" in e.message:
+                    pytest.skip("The data-aware workflows feature is not enabled for the smoke test project")
+                raise EndpointAssertionError(f"{base_path}/aggregate", f"aggregate failed with error: {e!s}") from e
+            if aggregates != {"total": {"count": 0}}:
+                raise EndpointAssertionError(f"{base_path}/aggregate", f"Expected a count of 0, got {aggregates}")
+
+            try:
+                listed = api.list(version_id, limit=10)
+            except ToolkitAPIError as e:
+                raise EndpointAssertionError(f"{base_path}/list", f"list method failed with error: {e!s}") from e
+            if listed:
+                raise EndpointAssertionError(f"{base_path}/list", f"Expected no processing items, got {len(listed)}")
+
+            try:
+                retrieved = api.retrieve(version_id, [node])
+            except ToolkitAPIError as e:
+                raise EndpointAssertionError(f"{base_path}/byids", f"retrieve failed with error: {e!s}") from e
+            if retrieved:
+                raise EndpointAssertionError(f"{base_path}/byids", "Expected an unprocessed item to be omitted")
+
+            rejected_calls: list[tuple[str, Callable[[], object]]] = [
+                (
+                    f"{base_path}/process",
+                    lambda: api.process(
+                        version_id, [node], nonce=client.sessions.create_one_shot_token_exchange_session().nonce
+                    ),
+                ),
+                (
+                    f"{base_path}/write",
+                    lambda: api.write(
+                        version_id,
+                        [ProcessingItemWrite(space=node.space, external_id=node.external_id, action="ACCEPT")],
+                    ),
+                ),
+            ]
+            for path, call in rejected_calls:
+                try:
+                    call()
+                except ToolkitAPIError as e:
+                    if e.code not in {400, 404, 409, 422}:
+                        raise EndpointAssertionError(path, f"Unexpected error: {e!s}") from e
+                else:
+                    raise EndpointAssertionError(
+                        path, "Expected the call to be rejected for a classic workflow without processing data"
+                    )
+        finally:
+            self.cancel_running_executions(client, version_id)
+            client.workflows.versions.delete([version_id])
+            retry_api_call(lambda: client.workflows.delete([workflow_request.as_id()]), timeout_seconds=10.0)
 
     def test_organizations_read(self, toolkit_client: ToolkitClient) -> None:
         client = toolkit_client
