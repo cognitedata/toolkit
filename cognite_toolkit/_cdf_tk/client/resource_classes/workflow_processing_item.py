@@ -48,6 +48,9 @@ class ProcessingItemAggregateResponse(BaseModelObject):
 class ProcessingItemWrite(RequestItem):
     """A manual action on a processing item in the PENDING_REVIEW write status."""
 
+    # These are path parameters, so we exclude them from serialization.
+    workflow_external_id: str = Field(exclude=True)
+    version: str = Field(exclude=True)
     space: str
     external_id: str
     action: WriteAction
@@ -55,7 +58,7 @@ class ProcessingItemWrite(RequestItem):
     properties: ProcessingItemProperties | None = None
 
     def __str__(self) -> str:
-        return f"{self.space}:{self.external_id}"
+        return f"{self.workflow_external_id}/{self.version}:{self.space}:{self.external_id}"
 
     @model_validator(mode="after")
     def _properties_required_for_override(self) -> "ProcessingItemWrite":

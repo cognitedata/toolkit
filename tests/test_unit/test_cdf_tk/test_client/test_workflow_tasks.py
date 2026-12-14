@@ -121,7 +121,16 @@ class TestWorkflowProcessingItemsAPI:
 
         retrieved = api.retrieve(WORKFLOW, [NodeId(space="my_space", external_id="node_1")])
         written = api.write(
-            WORKFLOW, [ProcessingItemWrite(space="my_space", external_id="node_1", action="ACCEPT", comment="ok")]
+            [
+                ProcessingItemWrite(
+                    workflow_external_id="my_wf",
+                    version="v1",
+                    space="my_space",
+                    external_id="node_1",
+                    action="ACCEPT",
+                    comment="ok",
+                )
+            ]
         )
 
         assert retrieved[0].item_external_id == written[0].item_external_id == "node_1"
@@ -134,4 +143,6 @@ class TestWorkflowProcessingItemsAPI:
 
     def test_override_requires_properties(self) -> None:
         with pytest.raises(ValueError, match="properties is required"):
-            ProcessingItemWrite(space="my_space", external_id="node_1", action="OVERRIDE")
+            ProcessingItemWrite(
+                workflow_external_id="my_wf", version="v1", space="my_space", external_id="node_1", action="OVERRIDE"
+            )

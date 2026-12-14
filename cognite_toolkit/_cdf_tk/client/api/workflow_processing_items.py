@@ -205,17 +205,22 @@ class WorkflowProcessingItemsAPI(CDFResourceAPI[ProcessingItem]):
             result.extend(self._validate_page_response(response).items)
         return result
 
-    def write(self, workflow: WorkflowVersionId, items: Sequence[ProcessingItemWrite]) -> builtins.list[ProcessingItem]:
+    def write(self, items: Sequence[ProcessingItemWrite]) -> builtins.list[ProcessingItem]:
         """`Accept, reject, or override processing results. <https://api-docs.cognite.com/20230101-internal/tag/Data-aware/operation/WriteProcessingItems>`_
 
         Approved payloads are written back to DMS. Only applies to items in RUN processing state with the
-        PENDING_REVIEW write status.
+        PENDING_REVIEW write status. Items are grouped by workflow version and sent in chunks of at most 1000 items.
 
         Args:
-            workflow: The workflow version the processing items belong to.
-            items: The manual actions to apply.
+            items: The manual actions to apply, including the workflow version the processing items belong to.
 
         Returns:
             The updated processing items.
         """
-        return self._request_item_response(items, "update", endpoint=self._path("update", workflow))
+        result: builtins.list[ProcessingItem] = []
+        for (workflow_external_id, version), group in self._group_items_by_text_field(
+            items, "workflow_external_id", "version"
+        ).items():
+            workflow = WorkflowVersionId(workflow_external_id=workflow_external_id, version=version)
+            result.extend(self._request_item_response(group, "update", endpoint=self._path("update", workflow)))
+        return result

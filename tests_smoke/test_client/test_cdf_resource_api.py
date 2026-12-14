@@ -2230,8 +2230,15 @@ class TestCDFResourceAPI:
                 (
                     f"{base_path}/write",
                     lambda: api.write(
-                        version_id,
-                        [ProcessingItemWrite(space=node.space, external_id=node.external_id, action="ACCEPT")],
+                        [
+                            ProcessingItemWrite(
+                                workflow_external_id=version_id.workflow_external_id,
+                                version=version_id.version,
+                                space=node.space,
+                                external_id=node.external_id,
+                                action="ACCEPT",
+                            )
+                        ],
                     ),
                 ),
             ]
