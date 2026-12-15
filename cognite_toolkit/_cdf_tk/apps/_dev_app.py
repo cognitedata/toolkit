@@ -99,7 +99,7 @@ class DevApp(typer.Typer):
         kind: Annotated[
             str | None,
             typer.Argument(
-                help="The kind to print the commented YAML template for, e.g. View or data_modeling.View. "
+                help="The kind to print the JSON Schema for, e.g. View or data_modeling.View. "
                 "Lists the available kinds if omitted.",
             ),
         ] = None,
@@ -107,13 +107,12 @@ class DevApp(typer.Typer):
             list[str] | None,
             typer.Option(
                 "--variant",
-                help="Select which alternative to show where a field has several, by its type value, e.g. "
+                help="Keep only one alternative where a field has several, by its discriminator value, e.g. "
                 "--variant transformation for a WorkflowVersion task or --variant nodes for a Transformation "
-                "destination. Can be repeated; to show an alternative nested inside another alternative, select "
-                "both. The template comments list the available values.",
+                "destination. Can be repeated. Without it, all alternatives are included.",
             ),
         ] = None,
     ) -> None:
-        """Print the full commented YAML template of a resource kind. Never writes files."""
+        """Print the JSON Schema of a resource kind's YAML file. Never writes files."""
         cmd = ResourcesCommand()
         cmd.run(cmd.schema, kind, variant)

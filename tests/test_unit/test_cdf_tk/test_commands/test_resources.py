@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -213,22 +214,24 @@ class TestResourcesCreateCommand:
 
         assert yaml.safe_load(content)["items"] == [{}]
 
-    def test_schema_prints_template(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_schema_prints_json_schema(self, capsys: pytest.CaptureFixture[str]) -> None:
         cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
 
         cmd.schema("View")
 
-        output = capsys.readouterr().out
-        assert output.startswith("# File (relative to the module): data_modeling/views/<name>.View.yaml")
-        assert yaml.safe_load(output)["externalId"] == "<externalId>"
+        schema = json.loads(capsys.readouterr().out)
+        assert schema["$comment"].startswith("File (relative to the module): data_modeling/views/<name>.View.yaml")
+        assert "externalId" in schema["required"]
+        assert '"title"' not in json.dumps(schema)
 
     def test_schema_variant_selection(self, capsys: pytest.CaptureFixture[str]) -> None:
         cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
 
         cmd.schema("WorkflowVersion", variants=["transformation"])
 
-        tasks = yaml.safe_load(capsys.readouterr().out)["workflowDefinition"]["tasks"]
-        assert tasks[0]["type"] == "transformation"
+        definitions = json.loads(capsys.readouterr().out)["$defs"]
+        assert "TransformationTask" in definitions
+        assert "FunctionTask" not in definitions
 
     def test_schema_unknown_variant_raises(self) -> None:
         cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
