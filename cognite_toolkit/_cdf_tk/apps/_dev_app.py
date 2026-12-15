@@ -107,9 +107,9 @@ class DevApp(typer.Typer):
             list[str] | None,
             typer.Option(
                 "--variant",
-                help="Keep only one alternative where a field has several, by its discriminator value, e.g. "
-                "--variant transformation for a WorkflowVersion task or --variant nodes for a Transformation "
-                "destination. Can be repeated. Without it, all alternatives are included.",
+                help="Keep only the selected alternatives where a field has several, by discriminator value, e.g. "
+                "--variant transformation for a WorkflowVersion task, or --variant float32 --variant text for "
+                "Container property types. Can be repeated. Without it, all alternatives are included.",
             ),
         ] = None,
     ) -> None:

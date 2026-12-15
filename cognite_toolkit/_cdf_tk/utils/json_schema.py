@@ -33,11 +33,11 @@ def discriminator_values(node: Any) -> list[list[str]]:
 
 
 def select_variants(schema: dict[str, Any], variants: list[str]) -> dict[str, Any]:
-    """Replaces each discriminated union that has one of the variants as a discriminator value with a
-    reference to that variant, and removes the definitions that are no longer referenced.
+    """Narrows each discriminated union that has any of the variants as discriminator values to only those
+    variants, and removes the definitions that are no longer referenced.
 
     Raises:
-        ToolkitValueError: If a variant matches no union, or several variants match the same union.
+        ToolkitValueError: If a variant matches no union.
     """
     unions = discriminator_values(schema)
     if unmatched := [variant for variant in variants if not any(variant in values for values in unions)]:
@@ -46,12 +46,6 @@ def select_variants(schema: dict[str, Any], variants: list[str]) -> dict[str, An
             f"Variant(s) {humanize_collection(unmatched)} did not match anything. "
             f"Available variants: {humanize_collection(available) or 'none'}"
         )
-    for values in unions:
-        if len(conflicting := [variant for variant in variants if variant in values]) > 1:
-            raise ToolkitValueError(
-                f"Variants {humanize_collection(conflicting)} are alternatives for the same field. "
-                "Select only one of them."
-            )
     return _remove_unreferenced_definitions(_replace_unions(schema, variants))
 
 
@@ -67,9 +61,16 @@ def _replace_unions(node: Any, variants: list[str]) -> Any:
         return [_replace_unions(value, variants) for value in node]
     if not isinstance(node, dict):
         return node
-    if mapping := _discriminator_mapping(node):
-        if selected := next((variant for variant in variants if variant in mapping), None):
-            return {_REFERENCE_KEY: mapping[selected]}
+    if (mapping := _discriminator_mapping(node)) and (
+        selected := {variant: mapping[variant] for variant in variants if variant in mapping}
+    ):
+        references = list(dict.fromkeys(selected.values()))
+        if len(references) == 1:
+            return {_REFERENCE_KEY: references[0]}
+        return {
+            "oneOf": [{_REFERENCE_KEY: reference} for reference in references],
+            "discriminator": {**node["discriminator"], "mapping": selected},
+        }
     return {key: _replace_unions(value, variants) for key, value in node.items()}
 
 
