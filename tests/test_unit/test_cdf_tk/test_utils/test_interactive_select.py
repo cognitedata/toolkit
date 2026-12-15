@@ -430,11 +430,11 @@ class TestRawTableSelect:
                 RAWDatabaseResponse(name=f"Database{i}", created_time=1) for i in range(1, 4)
             ]
             client.raw.tables.list.return_value = [
-                RAWTableResponse(name=f"Table{i}", created_time=1, db_name="Database3") for i in range(1, 24)
+                RAWTableResponse(name=f"Table{i:02d}", created_time=1, db_name="Database3") for i in range(1, 24)
             ]
             selected = RawTableInteractiveSelect(client, "test_operation").select_tables()
 
-        assert selected == [RawTableId(db_name="Database3", name=f"Table{i}") for i in range(1, 24, 2)]
+        assert selected == [RawTableId(db_name="Database3", name=f"Table{i:02d}") for i in range(1, 24, 2)]
 
 
 class TestInteractiveCanvasSelect:
