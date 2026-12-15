@@ -320,6 +320,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.transformation_schedule imp
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow import WorkflowRequest, WorkflowResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_execution import WorkflowExecutionDetailedResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_processing_item import (
+    ProcessingItemCountResult,
     ProcessingItemWrite,
     ProcessItemRequest,
 )
@@ -2201,7 +2202,7 @@ class TestCDFResourceAPI:
                 if e.code == 400 and "not enabled" in e.message:
                     pytest.skip("The data-aware workflows feature is not enabled for the smoke test project")
                 raise EndpointAssertionError(f"{base_path}/aggregate", f"aggregate failed with error: {e!s}") from e
-            if aggregates != {"total": {"count": 0}}:
+            if aggregates != {"total": ProcessingItemCountResult(count=0)}:
                 raise EndpointAssertionError(f"{base_path}/aggregate", f"Expected a count of 0, got {aggregates}")
 
             try:
