@@ -232,7 +232,7 @@ class ResourcesCommand(ToolkitCommand):
             lines.append(f"  - {body[0]}")
             lines.extend(f"    {line}" for line in body[1:])
         elif container == "list":
-            lines.append("  -")
+            lines.append("  - {}")
             lines.extend(f"    {line}" for line in body)
         elif container == "dict":
             lines.append("  <key>:")
