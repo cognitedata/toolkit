@@ -1008,14 +1008,16 @@ class ThreeDInteractiveSelect:
                     Choice(title="Data modeling 3D", value="dm"),
                 ],
             ).unsafe_ask()
-        published = questionary.select(
+        published_answer = questionary.select(
             f"Do you want to {self.operation} published or unpublished 3D models?",
             choices=[
                 Choice(title="Published models", value=True),
                 Choice(title="Unpublished models", value=False),
-                Choice(title="Both published and unpublished models", value=None),
+                Choice(title="Both published and unpublished models", value="both"),
             ],
         ).unsafe_ask()
+        # questionary replaces value=None with the title, so a sentinel is used for "both".
+        published: bool | None = None if published_answer == "both" else published_answer
 
         models = self.client.three_d.models_classic.list(published=published, include_revision_info=True, limit=None)
         if model_type == "classic":

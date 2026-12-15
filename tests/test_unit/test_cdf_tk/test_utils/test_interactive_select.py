@@ -1212,6 +1212,22 @@ class TestThreeDInteractiveSelect:
         assert len(result) == 1
         assert result[0].name == "Model 2"
 
+    def test_select_both_published_and_unpublished(self) -> None:
+        def select_both(choices: list[Choice]) -> Any:
+            return next(c for c in choices if c.title == "Both published and unpublished models").value
+
+        answers = ["classic", select_both, lambda choices: [choices[0].value]]
+        with (
+            monkeypatch_toolkit_client() as client,
+            MockQuestionary(ThreeDInteractiveSelect.__module__, answers),
+        ):
+            client.three_d.models_classic.list.return_value = [
+                ThreeDModelClassicResponse(name="CAD", id=1, created_time=1)
+            ]
+            ThreeDInteractiveSelect(client, "migrate").select_three_d_models()
+
+        assert client.three_d.models_classic.list.call_args.kwargs["published"] is None
+
 
 class TestImage360CollectionInteractiveSelect:
     def test_select_collections(self, monkeypatch) -> None:
