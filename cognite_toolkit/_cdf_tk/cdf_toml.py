@@ -13,7 +13,7 @@ from rich import print
 from rich.console import Console
 
 from cognite_toolkit import _version
-from cognite_toolkit._cdf_tk.constants import RESOURCES_PATH, EnvType, clean_name
+from cognite_toolkit._cdf_tk.constants import RESOURCES_PATH, clean_name
 from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitError,
     ToolkitRequiredValueError,
@@ -264,7 +264,7 @@ class CDFToml:
         return cls.load_module_context(cwd=RESOURCES_PATH, use_singleton=False)
 
     @classmethod
-    def write(cls, organization_dir: Path, env: EnvType = "dev", version: str = _version.__version__) -> None:
+    def write(cls, organization_dir: Path, env: str = "dev", version: str = _version.__version__) -> None:
         destination = Path.cwd() / CDFToml.file_name
         if destination.exists():
             print("cdf.toml file already exists. Skipping creation.")
