@@ -322,13 +322,19 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
                 source_url=source_url,
             )
             return False
-        else:
+        if action != "create":
             self._warn(
                 _FUNCTION_SERVICE_NOT_ACTIVATED,
-                "Function service has not been activated, activating now, this may take up to 2 hours...",
+                f"Function service has not been activated, there are no functions to {action}.",
                 source_url=source_url,
             )
-            self.client.functions.activate()
+            return False
+        self._warn(
+            _FUNCTION_SERVICE_NOT_ACTIVATED,
+            "Function service has not been activated, activating now, this may take up to 2 hours...",
+            source_url=source_url,
+        )
+        self.client.functions.activate()
         return False
 
     def create(self, items: Sequence[FunctionRequest]) -> list[FunctionResponse]:
