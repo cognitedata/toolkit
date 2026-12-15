@@ -231,12 +231,32 @@ class AgentChatStreamOptions(AgentObject):
     )
 
 
+class AgentChatDataModel(AgentObject):
+    space: str
+    external_id: str
+    version: str
+
+
+class AgentChatContextInformation(AgentObject):
+    """Context for the request: what the agent may query, extra instructions, and extra skills and subagents.
+
+    The agent does not keep it between requests, so it is sent with each request of a conversation.
+    """
+
+    data_models: list[AgentChatDataModel] | None = None
+    instance_spaces: list[str] | None = None
+    app_context: str | None = Field(None, description="Extra instructions, added to the agent's instructions.")
+    skills: list[str] | None = None
+    subagents: list[str] | None = Field(None, description="Extra subagents. Only for Cognite system agents (cdf_*).")
+
+
 class AgentChatRequest(AgentObject):
     model_config = ConfigDict(validate_assignment=True)
 
     agent_external_id: str
     messages: list[AgentChatMessage] = Field(min_length=1, max_length=1000)
     cursor: str | None = None
+    context_information: AgentChatContextInformation | None = None
     actions: list[AgentChatClientAction] | None = Field(None, max_length=20)
     retention_policy: Literal["temporary", "persisted"] | None = None
     tool_confirmation_mode: Literal["default", "dangerouslyAllowAll"] | None = None

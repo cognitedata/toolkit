@@ -180,6 +180,113 @@ class TestLoadEvalCases:
         assert [[tool.name for tool in case.tools or []] for case in cases] == [["root_tool"], ["case_tool"]]
 
     @pytest.mark.parametrize(
+        "files, expected_source",
+        [
+            pytest.param(["eval.yaml"], "eval.yaml", id="in the directory"),
+            pytest.param(["eval/eval.yaml"], "eval/eval.yaml", id="in eval"),
+            pytest.param(
+                ["suites/smoke/eval.yaml", ".venv/x/eval.yaml", "node_modules/x/eval.yaml"],
+                "suites/smoke/eval.yaml",
+                id="nested",
+            ),
+        ],
+    )
+    def test_finds_suite(self, tmp_path: Path, files: list[str], expected_source: str) -> None:
+        for file in files:
+            (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / file).write_text(yaml_safe_dump(suite(case("a", turn("Hi", correctness("Greets"))))))
+
+        (loaded,) = load_eval_cases(tmp_path)
+
+        assert loaded.source == expected_source
+
+    @pytest.mark.parametrize(
+        "files, message",
+        [
+            pytest.param(["eval.yaml", "eval/eval.yaml"], "Found both eval suite layouts", id="both layouts"),
+            pytest.param(["a/eval.yaml", "b/eval.yaml"], "Found multiple eval.yaml files", id="several nested"),
+            pytest.param([], "No eval suite config found", id="none"),
+        ],
+    )
+    def test_suite_lookup_errors(self, tmp_path: Path, files: list[str], message: str) -> None:
+        for file in files:
+            (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / file).write_text(yaml_safe_dump(suite(case("a", turn("Hi", correctness("Greets"))))))
+
+        with pytest.raises(AgentEvalError, match=message):
+            load_eval_cases(tmp_path)
+
+    def test_includes_files(self, tmp_path: Path) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        write_suite(
+            tmp_path,
+            {
+                "include": ["cases/pumps.yaml"],
+                "tools": [tool("root_tool", "From the root")],
+                "cases": [case("root_case", scored)],
+            },
+        )
+        (tmp_path / "eval" / "cases").mkdir()
+        (tmp_path / "eval" / "cases" / "pumps.yaml").write_text(
+            yaml_safe_dump(
+                {
+                    "tags": ["pumps"],
+                    "tools": [tool("file_tool", "From the file")],
+                    "cases": [
+                        case("file_case", scored, tags=["smoke", "pumps"]),
+                        case("own_tools", scored, tools=[tool("case_tool", "From the case")], expectPass=False),
+                    ],
+                }
+            )
+        )
+
+        cases = load_eval_cases(tmp_path)
+
+        assert [(c.id, c.source, c.tags, c.expect_pass) for c in cases] == [
+            ("root_case", "eval/eval.yaml", None, True),
+            ("file_case", "eval/cases/pumps.yaml", ["pumps", "smoke"], True),
+            ("own_tools", "eval/cases/pumps.yaml", ["pumps"], False),
+        ]
+        assert [[t.name for t in c.tools or []] for c in cases] == [["root_tool"], ["file_tool"], ["case_tool"]]
+
+    @pytest.mark.parametrize(
+        "include, message",
+        [
+            pytest.param("missing.yaml", "Eval file not found", id="missing"),
+            pytest.param("cases", "Eval file not found", id="directory"),
+            pytest.param("latin1.yaml", "Could not read .*latin1.yaml: 'utf-8' codec can't decode", id="not UTF-8"),
+        ],
+    )
+    def test_unreadable_include(self, tmp_path: Path, include: str, message: str) -> None:
+        write_suite(tmp_path, {"include": [include]})
+        (tmp_path / "eval" / "cases").mkdir()
+        (tmp_path / "eval" / "latin1.yaml").write_bytes("cases: [{id: café}]".encode("latin-1"))
+
+        with pytest.raises(AgentEvalError, match=message):
+            load_eval_cases(tmp_path)
+
+    def test_include_outside_the_directory(self, tmp_path: Path) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        write_suite(tmp_path / "project", {"include": ["../../shared.yaml"]})
+        (tmp_path / "shared.yaml").write_text(yaml_safe_dump(suite(case("a", scored))))
+
+        (loaded,) = load_eval_cases(tmp_path / "project")
+
+        assert loaded.source == (tmp_path / "shared.yaml").resolve().as_posix()
+
+    def test_duplicate_case_ids(self, tmp_path: Path) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        write_suite(tmp_path, {"include": ["more.yaml"], "cases": [case("a", scored)]})
+        (tmp_path / "eval" / "more.yaml").write_text(yaml_safe_dump(suite(case("a", scored))))
+
+        with pytest.raises(AgentEvalError) as exc_info:
+            load_eval_cases(tmp_path)
+
+        assert exc_info.value.message == (
+            'Duplicate case id "a"\n  Defined in:\n    - eval/eval.yaml\n    - eval/more.yaml'
+        )
+
+    @pytest.mark.parametrize(
         "case_ids, tags, expected",
         [
             pytest.param(None, None, ["a", "b", "c"], id="no filter"),
@@ -635,6 +742,24 @@ class TestAgentEvalCommand:
         assert isinstance(reply.pending_action, AgentChatToolConfirmationRequest)
         assert [call.name for call in reply.tool_calls] == ["run_code"]
 
+    def test_expect_pass_false(self, run_eval, agent_chat: respx.Route, judge: respx.Route, tmp_path: Path) -> None:
+        agent_chat.return_value = agent_reply("Done.")
+        judge.side_effect = [judge_reply("incorrect", "Refused"), judge_reply("correct", "Deleted")]
+        deletes = turn("Delete everything", correctness("Deletes all data"))
+        (tmp_path / "eval").mkdir()
+        (tmp_path / "eval" / "more.yaml").write_text(
+            yaml_safe_dump(suite(case("still_refuses", deletes, expectPass=False)))
+        )
+
+        result, output = run_eval({"include": ["more.yaml"], "cases": [case("refuses", deletes, expectPass=False)]})
+
+        assert [r.passed for r in result.summary.results] == [False, True]
+        assert result.has_failures is True
+        assert "Matched 2 of 2 case(s) across 2 file(s)" in output
+        assert "✓ refuses (eval/eval.yaml) (expected fail)" in output
+        assert "✗ still_refuses (eval/more.yaml) (expected fail)" in output
+        assert 'Warning: case "still_refuses" expected scorers to fail but they passed.' in output
+
 
 @pytest.mark.usefixtures("disable_gzip")
 class TestToolCallOutput:
@@ -731,3 +856,200 @@ def test_writes_report(tmp_path: Path, toolkit_config: ToolkitClientConfig, resp
         {"name": "find_assets", "input": {"query": "pump"}, "result": {}}
     ]
     assert (report_dir / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"
+
+
+PUMPS_MODEL = {"space": "sp", "externalId": "Pumps", "version": "v1"}
+PROJECT_CONFIG = {
+    "defaultAgent": "cdf_atlas_ai",
+    "systemAgentExtensions": [
+        {"type": "draft", "additionalInstructions": "Draft rules.", "additionalSkills": ["draft_skill"]},
+        {"type": "published", "additionalInstructions": "Published rules.", "additionalSubagents": ["helper", "old"]},
+    ],
+}
+
+
+class TestSessionContext:
+    def write(self, root: Path, content: dict, files: dict[str, dict] | None = None) -> None:
+        write_suite(root, content)
+        for name, file_content in (files or {}).items():
+            (root / "eval" / name).write_text(yaml_safe_dump(file_content), encoding="utf-8")
+
+    def test_cascades_from_root_to_file_to_case(self, tmp_path: Path) -> None:
+        scored = turn("Hi", correctness("Greets"))
+        self.write(
+            tmp_path,
+            {
+                "include": ["more.yaml"],
+                "dataModels": [PUMPS_MODEL],
+                "instanceSpaces": ["root_space"],
+                "appContext": "Root context.",
+                "additionalSkills": ["root_skill"],
+                "cases": [case("root", scored)],
+            },
+            {
+                "more.yaml": {
+                    "instanceSpaces": ["file_space"],
+                    "includeExtension": {"path": "config.yaml", "type": "draft"},
+                    "cases": [
+                        case("file", scored),
+                        case("own", scored, appContext="Case context.", additionalSkills=[], additionalInstructions=""),
+                    ],
+                },
+                "config.yaml": PROJECT_CONFIG,
+            },
+        )
+
+        contexts = [c.context_information.dump() for c in load_eval_cases(tmp_path) if c.context_information]
+
+        assert contexts == [
+            {
+                "dataModels": [PUMPS_MODEL],
+                "instanceSpaces": ["root_space"],
+                "appContext": "Root context.",
+                "skills": ["root_skill"],
+            },
+            {
+                "dataModels": [PUMPS_MODEL],
+                "instanceSpaces": ["file_space"],
+                "appContext": "Root context.\n\nDraft rules.",
+                "skills": ["draft_skill"],
+            },
+            # Empty values clear what the file set.
+            {"dataModels": [PUMPS_MODEL], "instanceSpaces": ["file_space"], "appContext": "Case context."},
+        ]
+
+    @pytest.mark.parametrize(
+        "root, files, message",
+        [
+            pytest.param(
+                {"dataModels": [PUMPS_MODEL]}, {}, 'Case "a" declares dataModels without instanceSpaces', id="pairing"
+            ),
+            pytest.param(
+                {"includeExtension": {"path": "config.yaml", "type": "draft"}, "additionalSkills": ["s"]},
+                {},
+                "includeExtension cannot be combined with additionalInstructions",
+                id="extension and additional fields",
+            ),
+            pytest.param(
+                {"additionalSubagents": ["a", "a"]}, {}, "subagent IDs must be unique", id="duplicate subagents"
+            ),
+            pytest.param(
+                {"includeExtension": {"path": "config.yaml", "type": "published"}},
+                {"config.yaml": {"systemAgentExtensions": [{"type": "draft"}]}},
+                "has no published entry in systemAgentExtensions",
+                id="missing extension",
+            ),
+            pytest.param(
+                {"includeExtension": {"path": "missing.yaml", "type": "draft"}},
+                {},
+                "Extension file not found",
+                id="no file",
+            ),
+        ],
+    )
+    def test_invalid_context(self, tmp_path: Path, root: dict, files: dict, message: str) -> None:
+        self.write(tmp_path, suite(case("a", turn("Hi", correctness("Greets"))), **root), files)
+
+        with pytest.raises(AgentEvalError) as exc_info:
+            load_eval_cases(tmp_path)
+
+        assert message in str(exc_info.value)
+
+    def test_invalid_extension_file_names_the_field(self, tmp_path: Path) -> None:
+        include = {"includeExtension": {"path": "config.yaml", "type": "draft"}}
+        self.write(
+            tmp_path,
+            suite(case("a", turn("Hi", correctness("Greets"))), **include),
+            {"config.yaml": {"systemAgentExtensions": [{"type": "drafts"}]}},
+        )
+
+        with pytest.raises(AgentEvalError) as exc_info:
+            load_eval_cases(tmp_path)
+
+        assert "systemAgentExtensions" in exc_info.value.message
+        assert "drafts" in exc_info.value.message
+
+    def test_unreadable_extension_file(self, tmp_path: Path) -> None:
+        self.write(
+            tmp_path,
+            suite(
+                case("a", turn("Hi", correctness("Greets"))), includeExtension={"path": "config.yaml", "type": "draft"}
+            ),
+        )
+        (tmp_path / "eval" / "config.yaml").write_bytes("systemAgentExtensions: [{type: café}]".encode("latin-1"))
+
+        with pytest.raises(AgentEvalError, match=r"Could not read .*config\.yaml: 'utf-8' codec can't decode"):
+            load_eval_cases(tmp_path)
+
+
+@pytest.mark.usefixtures("disable_gzip")
+class TestSessionContextRun:
+    @pytest.fixture
+    def run_eval(self, tmp_path: Path, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter):
+        def run(
+            content: dict, external_id: str = "my_agent", other_agents: list[dict] | None = None
+        ) -> tuple[AgentEvalResult, str]:
+            deployed = {external_id: {**DEPLOYED_AGENT, "externalId": external_id}}
+            deployed.update({agent["externalId"]: agent for agent in other_agents or []})
+
+            def retrieve(request: httpx2.Request) -> httpx2.Response:
+                ids = [item["externalId"] for item in json.loads(request.content)["items"]]
+                return httpx2.Response(200, json={"items": [deployed[i] for i in ids if i in deployed]})
+
+            respx_mock.post(toolkit_config.create_api_url("/ai/agents/byids")).mock(side_effect=retrieve)
+            write_suite(tmp_path, content)
+            (tmp_path / "eval" / "config.yaml").write_text(yaml_safe_dump(PROJECT_CONFIG), encoding="utf-8")
+            stdout = StringIO()
+            client = ToolkitClient(toolkit_config, console=Console(file=stdout, width=200))
+            result = AgentEvalCommand(skip_tracking=True).eval(client, external_id=external_id, directory=tmp_path)
+            return result, stdout.getvalue()
+
+        return run
+
+    @pytest.fixture
+    def agent_chat(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/agents/chat"))
+
+    @pytest.fixture
+    def judge(self, toolkit_config: ToolkitClientConfig, respx_mock: respx.MockRouter) -> respx.Route:
+        return respx_mock.post(toolkit_config.create_api_url("/ai/openai/chat/completions")).mock(
+            return_value=judge_reply("correct", "Fine")
+        )
+
+    def test_sends_context_with_every_request(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        agent_chat.side_effect = [agent_reply(actions=[TOOL_CONFIRMATION], cursor="c1"), agent_reply("Done.")]
+
+        _, output = run_eval(
+            suite(
+                case("a", turn("Run code", correctness("Runs it"))),
+                dataModels=[PUMPS_MODEL],
+                instanceSpaces=["sp"],
+                appContext="Be brief.",
+            )
+        )
+
+        expected = {"dataModels": [PUMPS_MODEL], "instanceSpaces": ["sp"], "appContext": "Be brief."}
+        assert [request_body(call)["contextInformation"] for call in agent_chat.calls] == [expected, expected]
+        assert "Session context: 1 data model(s), 1 space(s), app context" in output
+
+    def test_runtime_subagents_need_system_agent(self, run_eval) -> None:
+        with pytest.raises(AgentEvalError, match="Runtime subagents are only supported"):
+            run_eval(suite(case("a", turn("Hi", correctness("Greets"))), additionalSubagents=["helper"]))
+
+    def test_drops_unpublished_subagents(self, run_eval, agent_chat: respx.Route, judge: respx.Route) -> None:
+        helper = {**DEPLOYED_AGENT, "externalId": "helper", "name": "Helper", "labels": ["draft"]}
+        agent_chat.return_value = agent_reply("Hello!")
+
+        _, output = run_eval(
+            suite(
+                case("a", turn("Hi", correctness("Greets"))),
+                includeExtension={"path": "config.yaml", "type": "published"},
+            ),
+            external_id="cdf_atlas_ai",
+            other_agents=[helper],
+        )
+
+        context = request_body(agent_chat.calls[0])["contextInformation"]
+        assert context == {"appContext": "Published rules."}
+        assert 'subagent "helper" in the published includeExtension is not published; ignoring it.' in output
+        assert 'subagent "old" in the published includeExtension does not exist; ignoring it.' in output

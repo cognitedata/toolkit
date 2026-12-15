@@ -11,7 +11,7 @@ from pydantic.alias_generators import to_camel
 class EvalModel(BaseModel):
     """Base class for the models of the eval suite files."""
 
-    # Unknown keys are dropped, as valibot's `object` does in the CLI.
+    # Unknown keys are dropped.
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="ignore")
 
 
