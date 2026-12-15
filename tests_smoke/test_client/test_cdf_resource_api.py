@@ -1175,7 +1175,12 @@ def smoke_asset(toolkit_client: ToolkitClient) -> AssetResponse:
     asset_request = AssetRequest(name="smoke-test-asset", external_id=ASSET_EXTERNAL_ID)
     retrieved = toolkit_client.assets.retrieve([asset_request.as_id()], ignore_unknown_ids=True)
     if len(retrieved) == 0:
-        return toolkit_client.assets.create([asset_request])[0]
+        try:
+            return toolkit_client.assets.create([asset_request])[0]
+        except ToolkitAPIError as e:
+            if e.code == 403:
+                pytest.skip("Cannot run test due to missing access")
+            raise
     return retrieved[0]
 
 
@@ -1234,7 +1239,7 @@ def smoke_chart(toolkit_client: ToolkitClient) -> ChartResponse:
         raise EndpointAssertionError("/charts", f"Failed to retrieve or create chart for smoke tests: {e!s}") from e
 
 
-@pytest.mark.usefixtures("smoke_space", "smoke_asset", "smoke_event", "smoke_container", "smoke_view")
+@pytest.mark.usefixtures("smoke_space", "smoke_event", "smoke_container", "smoke_view")
 class TestCDFResourceAPI:
     def assert_endpoint_method(
         self, method: Callable[[], list[T_ResponseResource]], name: str, endpoint: Endpoint, id: Hashable | None = None
@@ -1254,6 +1259,7 @@ class TestCDFResourceAPI:
             raise EndpointAssertionError(endpoint.path, f"{name.title()} item's ID does not match the requested ID.")
         return response_id
 
+    @pytest.mark.usefixtures("smoke_asset")
     @pytest.mark.parametrize("example_data, response_cls, api_cls", crud_cdf_resource_apis())
     def test_crudl(
         self,
