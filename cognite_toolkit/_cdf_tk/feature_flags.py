@@ -129,7 +129,7 @@ class Flags(Enum):
         description="Enables setting validation level for build command",
     )
     AGENT_EVALS = FlagMetadata(
-        visible=False,
+        visible=True,
         description="Enables 'cdf dev run agent-eval' for running eval suites (eval/eval.yaml) against Atlas AI agents",
     )
     AGENT_PROJECT_CONFIG = FlagMetadata(

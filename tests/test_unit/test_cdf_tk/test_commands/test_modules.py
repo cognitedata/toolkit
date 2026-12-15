@@ -202,6 +202,35 @@ class TestModulesCommand:
 
         assert new_yaml_file_count > yaml_file_count, "Expected new yaml files to be created"
 
+    def test_add_with_custom_named_config_yaml(self, tmp_path: Path, modules_command_with_cached_download) -> None:
+        cmd = modules_command_with_cached_download(
+            print_warning=True, skip_tracking=True, module_source_dir=COMPLETE_ORG_MODULES
+        )
+        my_org = tmp_path / "my_org"
+        (my_org / "modules").mkdir(parents=True)
+        (my_org / "config.development.yaml").write_text(
+            "environment:\n  name: development\n  project: my-project\n  validation-type: dev\n"
+            "  selected:\n    - modules/\nvariables:\n  modules: {}\n"
+        )
+
+        def select_package(choices) -> Package:
+            selected_package = next((c for c in choices if "complete organization" in c.title.lower()), None)
+            assert selected_package is not None
+            return selected_package.value
+
+        def select_module(choices: list[Choice]) -> list:
+            selected_module = next((c for c in choices if "my_example_module" == c.title), None)
+            assert selected_module is not None
+            return [selected_module.value]
+
+        with MockQuestionary(ModulesCommand.__module__, [select_package, select_module, False, False]):
+            cmd.add(my_org)
+
+        assert not (my_org / "config.dev.yaml").exists()
+        config = yaml.safe_load((my_org / "config.development.yaml").read_text())
+        assert config["environment"]["name"] == "development"
+        assert "my_example_module" in str(config["variables"]["modules"])
+
     def test_init_interactive_offers_empty_package(self, tmp_path: Path) -> None:
         cmd = ModulesCommand(print_warning=False, skip_tracking=True, module_source_dir=COMPLETE_ORG_MODULES)
 
