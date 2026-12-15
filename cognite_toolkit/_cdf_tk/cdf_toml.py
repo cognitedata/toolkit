@@ -13,7 +13,7 @@ from rich import print
 from rich.console import Console
 
 from cognite_toolkit import _version
-from cognite_toolkit._cdf_tk.constants import RESOURCES_PATH, EnvType, clean_name
+from cognite_toolkit._cdf_tk.constants import RESOURCES_PATH, clean_name
 from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitError,
     ToolkitRequiredValueError,
@@ -264,22 +264,24 @@ class CDFToml:
         return cls.load_module_context(cwd=RESOURCES_PATH, use_singleton=False)
 
     @classmethod
-    def write(cls, organization_dir: Path, env: EnvType = "dev", version: str = _version.__version__) -> None:
+    def write(cls, organization_dir: Path, env: str = "dev", version: str = _version.__version__) -> None:
         destination = Path.cwd() / CDFToml.file_name
         if destination.exists():
             print("cdf.toml file already exists. Skipping creation.")
             return
         cdf_toml_content = (RESOURCES_PATH / CDFToml.file_name).read_text(encoding="utf-8")
         cdf_toml_content = cdf_toml_content.replace("0.0.0", version)
+        config_yaml_path = f"config.{env}.yaml"
         if organization_dir != Path.cwd():
             cdf_toml_content = cdf_toml_content.replace(
                 "#<PLACEHOLDER>",
                 f'''
 default_organization_dir = "{organization_dir.name}"''',
             )
+            config_yaml_path = f"{organization_dir.name}/{config_yaml_path}"
         else:
             cdf_toml_content = cdf_toml_content.replace("#<PLACEHOLDER>", "")
-        cdf_toml_content = cdf_toml_content.replace("<DEFAULT_ENV_PLACEHOLDER>", env)
+        cdf_toml_content = cdf_toml_content.replace("<DEFAULT_CONFIG_YAML_PLACEHOLDER>", config_yaml_path)
         destination.write_text(cdf_toml_content, encoding="utf-8")
 
     @classmethod

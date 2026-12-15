@@ -240,7 +240,8 @@ def test_build_deploy_v2_complete_orgs(
         respx_mock.route(url__regex=r".*/raw/dbs/[^/]+/tables/[^/]+/rows(?:\?.*)?$").respond(status_code=200)
         # CDF generates Postgres gateway usernames, so Toolkit only updates users that already exist.
         toolkit_client_approval.append(
-            PostgresGatewayUserResponse, [PostgresGatewayUserResponse(username="pg_user_001", created_time=0)]
+            PostgresGatewayUserResponse,
+            [PostgresGatewayUserResponse(username="pg_user_001", created_time=0, password_valid_until=0)],
         )
 
         DeployV2Command(silent=True, skip_tracking=True).deploy(

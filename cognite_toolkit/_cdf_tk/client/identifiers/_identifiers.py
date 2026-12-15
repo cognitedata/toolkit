@@ -486,3 +486,13 @@ class ThreeDJobId(Identifier):
         if include_type:
             return f"space-{self.space}.externalId-{self.external_id}"
         return f"{self.space}.{self.external_id}"
+
+
+class AgentProjectConfigId(Identifier):
+    """Singleton identifier for the project-level Atlas AI agent project configuration."""
+
+    def __str__(self) -> str:
+        return "agent-project-config"
+
+    def _as_filename(self, include_type: bool = False) -> str:
+        return "agent_project_config"

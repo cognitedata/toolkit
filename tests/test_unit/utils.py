@@ -344,6 +344,16 @@ class FakeCogniteResourceGenerator:
             if name == "locations" and model_cls is LocationFilterResponse:
                 # Special case for LocationFilter to avoid recursion.
                 value = None
+            elif name == "systemAgentExtensions":
+                # Max 2 items with unique 'type' values ('draft' / 'published').
+                value = [
+                    {
+                        "type": "draft",
+                        "additionalInstructions": "Generated instructions.",
+                        "additionalSkills": [],
+                        "additionalSubagents": [],
+                    }
+                ]
             elif field.annotation is str and field.metadata:
                 # Pydantic v2 unwraps Annotated[str, Field(pattern=...)] so field.annotation becomes
                 # plain str while constraints end up in field.metadata. Check those before falling back.
