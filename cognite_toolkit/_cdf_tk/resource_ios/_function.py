@@ -38,6 +38,7 @@ from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitValueError,
 )
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import ReadExtra, ResourceIO, WarningHandler
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 from cognite_toolkit._cdf_tk.utils import (
     calculate_secure_hash,
     humanize_collection,
@@ -56,6 +57,26 @@ from ._file import CogniteFileIO, FileMetadataIO
 from ._function_code_bundle import FunctionCodeBundle
 
 CDF_TOML: CDFToml = CDFToml.load_module_context()
+
+
+_FUNCTION_SERVICE_NOT_ACTIVATED = WarningRule(
+    code="INVALID-VALUE",
+    resource_types=("Function",),
+    context="Deploy",
+    reported_when="The function service is not activated, or its activation is in progress.",
+)
+_NOT_CONFIGURABLE = WarningRule(
+    code="INVALID-VALUE",
+    resource_types=("Function",),
+    context="Deploy",
+    reported_when="The CPU or memory of a function isn't configurable in the CDF project, so CDF sets it to the default.",
+)
+_REDUNDANT_FUNCTION_ID = WarningRule(
+    code="REDUNDANT-PROPERTY",
+    resource_types=("FunctionSchedule",),
+    context="Deploy",
+    reported_when="A function schedule sets functionId. The Cognite Toolkit ignores it.",
+)
 
 
 @final
@@ -296,14 +317,14 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
         source_url = self.client.functions.endpoint_url(action)
         if status.status == "requested":
             self._warn(
-                "INVALID-VALUE",
+                _FUNCTION_SERVICE_NOT_ACTIVATED,
                 f"Function service activation is in progress, cannot {action} functions.",
                 source_url=source_url,
             )
             return False
         else:
             self._warn(
-                "INVALID-VALUE",
+                _FUNCTION_SERVICE_NOT_ACTIVATED,
                 "Function service has not been activated, activating now, this may take up to 2 hours...",
                 source_url=source_url,
             )
@@ -443,7 +464,7 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
         # The server sets the CPU and Memory to the default values, if the user pass in a lower value.
         # This happens on Azure and AWS. Warning the user about this.
         self._warn(
-            "INVALID-VALUE",
+            _NOT_CONFIGURABLE,
             f"Function {prefix} is not configurable. Function {item.external_id!r} set {suffix}",
             source_url=self.client.functions.endpoint_url("create"),
         )
@@ -554,7 +575,7 @@ class FunctionScheduleIO(
             identifier = self.get_id(resource)
             if "functionId" in resource:
                 self._warn(
-                    "REDUNDANT-PROPERTY",
+                    _REDUNDANT_FUNCTION_ID,
                     f"FunctionId will be ignored in the schedule {identifier!r}",
                     source_file=filepath,
                 )

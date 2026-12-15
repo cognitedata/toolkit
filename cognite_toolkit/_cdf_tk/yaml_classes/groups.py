@@ -9,6 +9,7 @@ from pydantic.functional_validators import BeforeValidator
 from cognite_toolkit._cdf_tk.client.identifiers import NameId
 from cognite_toolkit._cdf_tk.client.resource_classes.group import GroupAttributes
 from cognite_toolkit._cdf_tk.feature_flags import Flags
+from cognite_toolkit._cdf_tk.rule_registry import RecommendationRule
 
 from .base import BaseModelResource, ToolkitResource
 from .capabilities import AllScope, CapabilityType, Scope, TableScope, UnknownCapability
@@ -16,6 +17,15 @@ from .capabilities import AllScope, CapabilityType, Scope, TableScope, UnknownCa
 if TYPE_CHECKING:
     from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning, Recommendation
     from cognite_toolkit._cdf_tk.resource_ios import ResourceType
+
+
+_REDUNDANT_ACL = RecommendationRule(
+    code="REDUNDANT-PROPERTY",
+    resource_types=("Group",),
+    context="Build",
+    reported_when="Another capability in the group already grants the same actions.",
+    alpha=True,
+)
 
 
 class BaseGroupYAML(ToolkitResource):
@@ -39,14 +49,13 @@ class BaseGroupYAML(ToolkitResource):
     def _unrecognized_capability_warnings(self, source_file: Path) -> "list[BuildWarning]":
         """Return warnings for capabilities that are not recognized by the toolkit."""
         # Lazy import to avoid circular dependency (yaml_classes → commands.build_v2 → resource_ios → yaml_classes).
-        from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning
         from cognite_toolkit._cdf_tk.rules._base import with_position
+        from cognite_toolkit._cdf_tk.validation import UNRECOGNIZED_VALUE
 
         capabilities = self.capabilities or []
         return [
             with_position(
-                BuildWarning(
-                    code="UNRECOGNIZED-VALUE",
+                UNRECOGNIZED_VALUE.create(
                     message=(
                         f"'{cap.original_name}' is not a known capability name. "
                         "It will be deployed as-is, but may be rejected by CDF."
@@ -70,7 +79,6 @@ class BaseGroupYAML(ToolkitResource):
         other ACLs of the same type. A space-scoped ``dataModelInstancesAcl`` is redundant when
         another ``dataModelInstancesAcl`` grants the same actions on ``all``.
         """
-        from cognite_toolkit._cdf_tk.data_classes._insights import Recommendation
         from cognite_toolkit._cdf_tk.rules._base import with_position
 
         entries_by_acl: dict[str, list[_AclEntry]] = defaultdict(list)
@@ -93,12 +101,10 @@ class BaseGroupYAML(ToolkitResource):
         )
         return [
             with_position(
-                Recommendation(
-                    code="REDUNDANT-PROPERTY",
+                _REDUNDANT_ACL.create(
                     message=_redundant_message(resource_type.kind, self.name, entry, covered_actions),
                     fix=_redundant_fix(entry, covered_actions),
                     source_file=source_file,
-                    alpha=True,
                 ),
                 keys=[entry.label],
                 key_occurrence=_acl_occurrence(self.capabilities or [], entry.position),

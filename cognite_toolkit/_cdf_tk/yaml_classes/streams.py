@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Literal, get_args
 from pydantic import Field
 
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 from cognite_toolkit._cdf_tk.utils.file import relative_to_if_possible
 
 from .base import BaseModelResource, ToolkitResource
@@ -15,6 +16,14 @@ if TYPE_CHECKING:
 
 StreamTemplate = Literal["ImmutableTestStream", "BasicArchive", "BasicLiveData"]
 AVAILABLE_STREAM_TEMPLATES = get_args(StreamTemplate)
+
+
+_UNSUPPORTED_TEMPLATE = WarningRule(
+    code="INVALID-VALUE",
+    resource_types=("Stream",),
+    context="Build",
+    reported_when="The stream template isn't an officially supported template. Ignore the warning if you use a custom template.",
+)
 
 
 class StreamTemplateRef(BaseModelResource):
@@ -44,12 +53,10 @@ class StreamYAML(ToolkitResource):
 
     def extra_insights(self, source_file: Path, resource_type: "ResourceType") -> "list[BuildWarning | Recommendation]":
         if self.settings.template.name not in AVAILABLE_STREAM_TEMPLATES:
-            from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning
             from cognite_toolkit._cdf_tk.rules._base import with_position
 
-            warning = BuildWarning(
+            warning = _UNSUPPORTED_TEMPLATE.create(
                 source_file=source_file,
-                code="INVALID-VALUE",
                 message=f"Stream template '{self.settings.template.name}' is not an officially supported template.\n"
                 f"Note if you are using a custom template, this warning can be ignored.\n"
                 f"To suppress this warning, add the following to you the top of"

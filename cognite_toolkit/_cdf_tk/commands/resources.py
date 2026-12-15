@@ -149,8 +149,8 @@ class ResourcesCommand(ToolkitCommand):
                 required_fields.append((name, overrides[name], f"# {description}"))
             elif field.is_required():
                 required_fields.append((name, f"<{name}>", f"# (Required) {description}"))
-            elif field.default is not None:
-                optional_with_value.append((name, field.default, f"# {description}"))
+            elif (default := field.get_default(call_default_factory=True)) is not None:
+                optional_with_value.append((name, default, f"# {description}"))
             else:
                 optional_null.append((name, None, f"# {description}"))
 

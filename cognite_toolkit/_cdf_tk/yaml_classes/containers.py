@@ -14,6 +14,7 @@ from cognite_toolkit._cdf_tk.constants import (
     SPACE_FORMAT_PATTERN,
 )
 from cognite_toolkit._cdf_tk.feature_flags import Flags
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 from cognite_toolkit._cdf_tk.utils.collection import humanize_collection
 
 from .base import ToolkitResource
@@ -65,6 +66,29 @@ _BTREE_LIST_ELEMENT_BYTES: dict[type[PropertyTypeDefinition], int] = {
     Int64PrimitiveProperty: 8,
     TimestampPrimitiveProperty: 8,
 }
+
+
+_DEPRECATED_CDF_REFERENCE = WarningRule(
+    code="DEPRECATED-FEATURE",
+    resource_types=("Container",),
+    context="Build",
+    reported_when="A property has the type `timeseries`, `file`, or `sequence`, which references an asset-centric API.",
+    alpha=True,
+)
+_EXCEEDED_BTREE_INDEX_SIZE = WarningRule(
+    code="EXCEEDED-LIMIT",
+    resource_types=("Container",),
+    context="Build",
+    reported_when="A B-tree index allows values larger than the index size limit, which makes ingestion or the index build fail.",
+    alpha=True,
+)
+_MISSING_BTREE_INDEX_SIZE = WarningRule(
+    code="MISSING-VALUE",
+    resource_types=("Container",),
+    context="Build",
+    reported_when="A list property in a B-tree index has no `maxListSize`, or a text property has no `maxTextSize`.",
+    alpha=True,
+)
 
 
 class ContainerYAML(ToolkitResource):
@@ -122,13 +146,11 @@ class ContainerYAML(ToolkitResource):
         if not Flags.ALPHA_RULES.is_enabled():
             return []
         # Lazy import to avoid circular dependency (yaml_classes → commands.build_v2 → resource_ios → yaml_classes).
-        from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning
         from cognite_toolkit._cdf_tk.rules._base import with_position
 
         return [
             with_position(
-                BuildWarning(
-                    code="DEPRECATED-FEATURE",
+                _DEPRECATED_CDF_REFERENCE.create(
                     message=(
                         f"Property '{prop_id}' in container {self.space}:{self.external_id} is of type "
                         f"'{prop.type.type}', which references the deprecated {_DEPRECATED_CDF_REFERENCES[prop.type.type]}. "
@@ -136,7 +158,6 @@ class ContainerYAML(ToolkitResource):
                     ),
                     source_file=source_file,
                     fix=_DEPRECATED_CDF_REFERENCE_FIXES[prop.type.type],
-                    alpha=True,
                 ),
                 keys=[prop_id],
             )
@@ -166,8 +187,7 @@ class ContainerYAML(ToolkitResource):
             }
             for prop_id, prop_type in type_by_property.items():
                 if _is_missing_max_list_size(prop_type):
-                    warning = BuildWarning(
-                        code="MISSING-VALUE",
+                    warning = _MISSING_BTREE_INDEX_SIZE.create(
                         message=(
                             f"List property '{prop_id}' in B-tree index '{index_id}' of container '{container_id}' "
                             "has no maxListSize. CDF requires maxListSize on list properties in a new B-tree index, "
@@ -178,12 +198,10 @@ class ContainerYAML(ToolkitResource):
                             f"{_BTREE_MAX_BYTES} bytes."
                         ),
                         source_file=source_file,
-                        alpha=True,
                     )
                     insights.append(with_position(warning, keys=[prop_id, index_id]))
                 if _is_missing_max_text_size(prop_type):
-                    recommendation = BuildWarning(
-                        code="MISSING-VALUE",
+                    recommendation = _MISSING_BTREE_INDEX_SIZE.create(
                         message=(
                             f"Text property '{prop_id}' in B-tree index '{index_id}' of container '{container_id}' "
                             f"has no maxTextSize. Values larger than {_BTREE_MAX_BYTES} bytes make ingestion fail, "
@@ -194,7 +212,6 @@ class ContainerYAML(ToolkitResource):
                             f"{_BTREE_MAX_BYTES} bytes."
                         ),
                         source_file=source_file,
-                        alpha=True,
                     )
                     insights.append(with_position(recommendation, keys=[prop_id, index_id]))
             size_by_property = {
@@ -205,8 +222,7 @@ class ContainerYAML(ToolkitResource):
             if sum(size_by_property.values()) <= _BTREE_MAX_BYTES:
                 continue
             properties = humanize_collection([f"'{prop_id}'" for prop_id in size_by_property], sort=False)
-            recommendation = BuildWarning(
-                code="EXCEEDED-LIMIT",
+            recommendation = _EXCEEDED_BTREE_INDEX_SIZE.create(
                 message=(
                     f"B-tree index '{index_id}' of container '{container_id}' allows values of up to "
                     f"{sum(size_by_property.values())} bytes, which exceeds the limit of {_BTREE_MAX_BYTES} bytes. "
@@ -218,7 +234,6 @@ class ContainerYAML(ToolkitResource):
                     "element 8 bytes."
                 ),
                 source_file=source_file,
-                alpha=True,
             )
             insights.append(with_position(recommendation, keys=[index_id]))
         return insights

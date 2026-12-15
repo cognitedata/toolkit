@@ -20,8 +20,16 @@ from cognite_toolkit._cdf_tk.client.resource_classes.group import (
 from cognite_toolkit._cdf_tk.exceptions import ToolkitRequiredValueError
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import ResourceIO
 from cognite_toolkit._cdf_tk.resource_ios._data_organization import DataSetsIO
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 from cognite_toolkit._cdf_tk.utils.acl_helper import dataset_scoped_resource
 from cognite_toolkit._cdf_tk.yaml_classes import ExternalDataSourceYAML
+
+_UNVERIFIED_CREDENTIALS = WarningRule(
+    code="UNVERIFIED-CREDENTIALS",
+    resource_types=("External data source",),
+    context="Deploy",
+    reported_when="The Cognite Toolkit can't compare the credentials with CDF, so it treats the source as changed and recreates it on every deployment.",
+)
 
 
 @final
@@ -96,7 +104,7 @@ class ExternalDataSourceIO(
         # recreated on every deploy, not upserted.
         if local:
             self._warn(
-                "UNVERIFIED-CREDENTIALS",
+                _UNVERIFIED_CREDENTIALS,
                 "External data sources will always be considered different, and thus will always be "
                 "deleted and re-created on deploy.",
                 source_url=self.client.transformations.external_data_sources.endpoint_url("list"),

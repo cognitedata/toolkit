@@ -39,7 +39,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.raw import (
     RAWTableResponse,
 )
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import ResourceContainerIO, ResourceIO, WarningHandler
-from cognite_toolkit._cdf_tk.utils.acl_helper import as_read_list_write_actions
+from cognite_toolkit._cdf_tk.utils.acl_helper import as_list_write_actions
 from cognite_toolkit._cdf_tk.yaml_classes import DatabaseYAML, TableYAML
 
 
@@ -70,7 +70,7 @@ class RawDatabaseIO(ResourceContainerIO[RawDatabaseId, RAWDatabaseRequest, RAWDa
     @classmethod
     def create_acl(cls, actions: set[Literal["READ", "WRITE"]], scope: ScopeDefinition) -> Iterable[AclType]:
         if isinstance(scope, AllScope | TableScope):
-            yield RawAcl(actions=as_read_list_write_actions(actions), scope=scope)
+            yield RawAcl(actions=as_list_write_actions(actions), scope=scope)
 
     @classmethod
     def get_id(cls, item: RAWDatabaseResponse | RAWDatabaseRequest | RawDatabaseId | dict) -> RawDatabaseId:
@@ -180,7 +180,7 @@ class RawTableIO(ResourceContainerIO[RawTableId, RAWTableRequest, RAWTableRespon
     @classmethod
     def create_acl(cls, actions: set[Literal["READ", "WRITE"]], scope: ScopeDefinition) -> Iterable[AclType]:
         if isinstance(scope, AllScope | TableScope):
-            yield RawAcl(actions=as_read_list_write_actions(actions), scope=scope)
+            yield RawAcl(actions=as_list_write_actions(actions), scope=scope)
 
     @classmethod
     def get_id(cls, item: RAWTableResponse | RAWTableRequest | RawTableId | dict) -> RawTableId:

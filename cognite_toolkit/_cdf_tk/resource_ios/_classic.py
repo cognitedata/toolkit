@@ -27,7 +27,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.sequence import (
     SequenceResponse,
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.sequence_rows import SequenceRowsRequest, SequenceRowsResponse
-from cognite_toolkit._cdf_tk.resource_ios._base_ios import ResourceIO, WarningHandler
+from cognite_toolkit._cdf_tk.resource_ios._base_ios import REJECTED_VALUE, ResourceIO, WarningHandler
 from cognite_toolkit._cdf_tk.utils.acl_helper import dataset_scoped_resource
 from cognite_toolkit._cdf_tk.utils.diff_list import diff_list_hashable, diff_list_identifiable
 from cognite_toolkit._cdf_tk.yaml_classes import AssetYAML, EventYAML, SequenceRowYAML, SequenceYAML
@@ -409,7 +409,7 @@ class SequenceRowIO(ResourceIO[ExternalId, SequenceRowsRequest, SequenceRowsResp
                 return local_by_cdf, added
             else:
                 self._warn(
-                    "INVALID-VALUE",
+                    REJECTED_VALUE,
                     "Number of rows in does not match the number of columns",
                     source_url=self.client.sequences.rows.endpoint_url("list"),
                 )

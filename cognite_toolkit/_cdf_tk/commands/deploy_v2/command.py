@@ -79,6 +79,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     SpaceIO,
     ViewIO,
 )
+from cognite_toolkit._cdf_tk.rule_registry import SkippedRule
 from cognite_toolkit._cdf_tk.tk_warnings import (
     LowSeverityWarning,
     ToolkitWarning,
@@ -97,6 +98,38 @@ from cognite_toolkit._version import __version__
 
 Operation: TypeAlias = Literal["deploy", "clean"]
 InsightsByResource: TypeAlias = dict[tuple[ResourceType, Identifier], list[Insight]]
+
+
+_DUPLICATED_IDENTIFIER = SkippedRule(
+    code="DUPLICATED-IDENTIFIER",
+    resource_types=("All",),
+    context="Deploy",
+    reported_when="Several resource files define the same resource. The Cognite Toolkit deploys the first definition.",
+)
+_MISSING_READ_ACCESS = SkippedRule(
+    code="MISSING-READ-ACCESS",
+    resource_types=("All",),
+    context="Deploy",
+    reported_when="The Cognite Toolkit can't compare the resources with CDF, so it skips them.",
+)
+_MISSING_RESOURCE = SkippedRule(
+    code="MISSING-REFERENCED-RESOURCE",
+    resource_types=("All",),
+    context="Deploy",
+    reported_when="The resource to delete doesn't exist in CDF.",
+)
+_NONEMPTY_RESOURCE = SkippedRule(
+    code="NONEMPTY-RESOURCE",
+    resource_types=("All",),
+    context="Deploy",
+    reported_when="The resource contains data, so cdf deploy and cdf clean don't delete or update it.",
+)
+_UNSUPPORTED_REMOVAL = SkippedRule(
+    code="UNSUPPORTED-RESOURCE-REMOVAL",
+    resource_types=("All",),
+    context="Deploy",
+    reported_when="The resource type doesn't support deletion.",
+)
 
 
 @dataclass
@@ -877,7 +910,7 @@ class DeployV2Command(ToolkitCommand):
                             skipped=[
                                 Skipped(
                                     id=crud.get_id(resource.request),
-                                    code="MISSING-READ-ACCESS",
+                                    code=_MISSING_READ_ACCESS.code,
                                     source_file=resource.source_files[0],
                                     reason=f"Missing READ access for {resource_name}",
                                 )
@@ -1157,7 +1190,7 @@ class DeployV2Command(ToolkitCommand):
                     resources.skipped.append(
                         Skipped(
                             identifier,
-                            "DUPLICATED-IDENTIFIER",
+                            _DUPLICATED_IDENTIFIER.code,
                             filepath,
                             f"Identifier is not unique. Will use definition in {first_file.as_posix()}",
                         )
@@ -1172,7 +1205,7 @@ class DeployV2Command(ToolkitCommand):
                     resources.skipped.append(
                         Skipped(
                             identifier,
-                            code="MISSING-REFERENCED-RESOURCE",
+                            code=_MISSING_RESOURCE.code,
                             source_file=resource.source_files[0],
                             reason=f"Will not delete {identifier!s} does not exist in CDF",
                         )
@@ -1182,7 +1215,7 @@ class DeployV2Command(ToolkitCommand):
                     resources.skipped.append(
                         Skipped(
                             identifier,
-                            code="NONEMPTY-RESOURCE",
+                            code=_NONEMPTY_RESOURCE.code,
                             source_file=resource.source_files[0],
                             reason=f"{identifier!s} has data and --drop-data flag is not set, skipping deletion to avoid data loss",
                         )
@@ -1192,7 +1225,7 @@ class DeployV2Command(ToolkitCommand):
                     resources.skipped.append(
                         Skipped(
                             identifier,
-                            code="UNSUPPORTED-RESOURCE-REMOVAL",
+                            code=_UNSUPPORTED_REMOVAL.code,
                             source_file=resource.source_files[0],
                             reason=f"{crud.display_name.capitalize()!s} does not support deletion, skipping",
                         )
@@ -1213,7 +1246,7 @@ class DeployV2Command(ToolkitCommand):
                     resources.skipped.append(
                         Skipped(
                             identifier,
-                            code="NONEMPTY-RESOURCE",
+                            code=_NONEMPTY_RESOURCE.code,
                             source_file=resource.source_files[0],
                             reason=(f"{identifier!s} contains data and does not support updates."),
                         )
