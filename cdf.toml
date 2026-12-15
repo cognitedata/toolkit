@@ -16,6 +16,7 @@ import-cmd = true
 infield = true
 migrate = true
 create = true
+schema = true
 data-products = true
 custom-apps = true
 api = true

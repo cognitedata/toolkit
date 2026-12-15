@@ -9,7 +9,6 @@ from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.commands import ResourcesCommand
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
-from cognite_toolkit._cdf_tk.utils import is_cognite_sandbox
 
 from ._helpers import print_help_if_no_subcommand
 from ._run import RunApp
@@ -24,7 +23,7 @@ class DevApp(typer.Typer):
         self.add_typer(RunApp(*args, **kwargs), name="run")
         if FeatureFlag.is_enabled(Flags.CREATE):
             self.command("create")(self.create)
-        if FeatureFlag.is_enabled(Flags.SCHEMA) or is_cognite_sandbox():
+        if FeatureFlag.is_enabled(Flags.SCHEMA):
             self.command("schema")(self.schema)
 
     @staticmethod

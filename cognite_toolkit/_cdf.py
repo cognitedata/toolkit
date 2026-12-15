@@ -46,7 +46,6 @@ from cognite_toolkit._cdf_tk.exceptions import (
 from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.plugins import Plugins
 from cognite_toolkit._cdf_tk.utils import (
-    is_cognite_sandbox,
     sentry_exception_filter,
 )
 from cognite_toolkit._version import __version__ as current_version
@@ -103,7 +102,7 @@ if Plugins.dump.value.is_enabled():
     _app.add_typer(DumpApp(**default_typer_kws), name="dump")
 
 
-if Plugins.dev.value.is_enabled() or is_cognite_sandbox():
+if Plugins.dev.value.is_enabled():
     _app.add_typer(DevApp(**default_typer_kws), name="dev")
 
 if Flags.MIGRATE.is_enabled():
