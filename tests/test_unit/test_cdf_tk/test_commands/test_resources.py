@@ -5,14 +5,14 @@ import pytest
 import typer
 import yaml
 from _pytest.monkeypatch import MonkeyPatch
-from pydantic import Field
+from pydantic import BaseModel, Field
 from questionary import Choice
 
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.commands import BuildV2Command, ResourcesCommand
 from cognite_toolkit._cdf_tk.constants import MODULES
 from cognite_toolkit._cdf_tk.exceptions import ToolkitValueError
-from cognite_toolkit._cdf_tk.resource_ios import SpaceIO
+from cognite_toolkit._cdf_tk.resource_ios import SpaceIO, ViewIO
 from cognite_toolkit._cdf_tk.yaml_classes import ToolkitResource
 from tests.test_unit.utils import MockQuestionary
 
@@ -35,6 +35,18 @@ class _StubCRUD(MagicMock):
     @classmethod
     def doc_url(cls) -> str:
         return "https://example.com/api"
+
+
+class _OptionalItem(BaseModel):
+    label: str | None = Field(default=None, description="Label.")
+
+
+class _StubListResource(BaseModel):
+    items: list[_OptionalItem] = Field(description="Items.")
+
+
+class _StubListCRUD(_StubCRUD):
+    yaml_cls = _StubListResource
 
 
 def _make_org_module(tmp_path: Path, name: str = "test_module") -> tuple[Path, Path]:
@@ -185,6 +197,21 @@ class TestResourcesCreateCommand:
         commented_names = [line.lstrip("# ").split(":")[0] for line in commented_fields]
         assert "description" in commented_names
         assert "metadata" in commented_names
+
+    def test_yaml_content_expands_nested_models(self) -> None:
+        """Model fields become example blocks, and discriminated unions name their alternatives."""
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+        content = cmd._get_resource_yaml_content(ViewIO)
+
+        assert "#   - space: <space>" in content
+        assert "connectionType: primary_property  # Allowed values: primary_property, single_edge_connection" in content
+        assert yaml.safe_load(content)["externalId"] == "<externalId>"
+
+    def test_yaml_content_required_list_of_optional_models(self) -> None:
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+        content = cmd._get_resource_yaml_content(_StubListCRUD)  # type: ignore[arg-type]
+
+        assert yaml.safe_load(content)["items"] == [{}]
 
     def test_create_interactive_kind_selection_abort(self, tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
         """Test interactive kind selection when kind is not provided and user aborts."""
