@@ -236,6 +236,12 @@ class TestResourcesCreateCommand:
         with pytest.raises(ToolkitValueError, match=r"Available variants:.*transformation"):
             cmd.schema("WorkflowVersion", variants=["not_a_variant"])
 
+    def test_schema_conflicting_variants_raises(self) -> None:
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+
+        with pytest.raises(ToolkitValueError, match="alternatives for the same field"):
+            cmd.schema("Container", variants=["float32", "text"])
+
     def test_create_interactive_kind_selection_abort(self, tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
         """Test interactive kind selection when kind is not provided and user aborts."""
         cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)

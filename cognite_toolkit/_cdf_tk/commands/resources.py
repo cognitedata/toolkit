@@ -194,18 +194,29 @@ class ResourcesCommand(ToolkitCommand):
     @classmethod
     def _select_variant(
         cls, field: FieldInfo, models: list[type[BaseModel]], options: TemplateOptions
-    ) -> list[type[BaseModel]]:
-        """Moves the variant matching a requested discriminator value first, so it is the one rendered."""
+    ) -> tuple[list[type[BaseModel]], frozenset[str]]:
+        """Moves the variant matching a requested discriminator value first, so it is the one rendered.
+        Also returns the requested values that matched it."""
         variants = cls._union_variants(field, models)
         if variants is None:
-            return models
+            return models, frozenset()
         for _, values in variants:
             options.available_variants.update(values)
-        for model, (_, values) in zip(models, variants):
-            if matched := options.variants.intersection(values):
-                options.used_variants.update(matched)
-                return [model, *(other for other in models if other is not model)]
-        return models
+        matches = [
+            (model, matched)
+            for model, (_, values) in zip(models, variants)
+            if (matched := options.variants.intersection(values))
+        ]
+        if len(matches) > 1:
+            conflicting = sorted(value for _, matched in matches for value in matched)
+            raise ToolkitValueError(
+                f"Variants {humanize_collection(conflicting)} are alternatives for the same field "
+                f"({variants[0][0]}). Select only one of them."
+            )
+        if matches:
+            model, matched = matches[0]
+            return [model, *(other for other in models if other is not model)], matched
+        return models, frozenset()
 
     @classmethod
     def _field_comment(
@@ -243,10 +254,12 @@ class ResourcesCommand(ToolkitCommand):
     ) -> list[str] | None:
         """Renders a field whose type is a model (or list/dict of models) as an indented example block."""
         models = cls._models_in_annotation(field.annotation)
+        matched_variants: frozenset[str] = frozenset()
         if len(models) > 1:
-            models = cls._select_variant(field, models, options)
+            models, matched_variants = cls._select_variant(field, models, options)
         if not models or len(path) > _MAX_TEMPLATE_DEPTH or models[0] in path:
             return None
+        options.used_variants.update(matched_variants)
         model = models[0]
         discriminator: tuple[str, list[str]] | None = None
         if len(models) > 1 and (variants := cls._union_variants(field, models)):

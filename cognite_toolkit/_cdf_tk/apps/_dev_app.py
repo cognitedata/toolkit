@@ -109,7 +109,8 @@ class DevApp(typer.Typer):
                 "--variant",
                 help="Select which alternative to show where a field has several, by its type value, e.g. "
                 "--variant transformation for a WorkflowVersion task or --variant nodes for a Transformation "
-                "destination. Can be repeated. The template comments list the available values.",
+                "destination. Can be repeated; to show an alternative nested inside another alternative, select "
+                "both. The template comments list the available values.",
             ),
         ] = None,
     ) -> None:
