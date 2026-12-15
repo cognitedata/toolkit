@@ -74,6 +74,27 @@ members: allUserAccounts
         {"Invalid group definition: Cannot have both 'sourceId' and 'members'. Please specify only one."},
         id="Both sourceId and members present",
     )
+    yield pytest.param(
+        """name: group1
+sourceId: '1234567890123456789'
+capabilities:
+- assetsAcl:
+    actions: [READ, WRITE]
+    scope: {all: {}}
+- relationshipsAcl:
+    actions: [READ]
+    scope: {all: {}}
+- annotationsAcl:
+    actions: [READ, SUGGEST, REVIEW]
+    scope: {all: {}}
+""",
+        {
+            "Invalid value for capabilities: Write access to the legacy APIs is restricted and will be rejected by CDF. "
+            "Remove the following actions: 'assetsAcl' (Assets API): WRITE; "
+            "'annotationsAcl' (Annotations API): SUGGEST, REVIEW."
+        },
+        id="Write access to legacy assets and annotations APIs",
+    )
 
 
 @pytest.fixture(scope="session")
