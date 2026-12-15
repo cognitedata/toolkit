@@ -501,11 +501,12 @@ class UploadCommand(ToolkitCommand):
         action = "Would upload" if dry_run else "Uploading"
 
         input_dir.mkdir(parents=True, exist_ok=True)
-        ensure_ignored(input_dir)
-        log_filestem = create_logfile_stem(input_dir, "upload")
+        log_dir = input_dir / "logs"
+        ensure_ignored(log_dir)
+        log_filestem = create_logfile_stem(log_dir, "upload")
         with (
             NDJsonWriter(
-                input_dir, kind="UploadIssues", default_filestem=log_filestem, compression=Uncompressed
+                log_dir, kind="UploadIssues", default_filestem=log_filestem, compression=Uncompressed
             ) as log_file,
             FileWithAggregationLogger(log_file) as logger,
             HTTPClient(config=client.config) as upload_client,
