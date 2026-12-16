@@ -1,8 +1,9 @@
 import difflib
 import subprocess
+import types
 import typing
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import questionary
 import typer
@@ -24,6 +25,19 @@ from cognite_toolkit._cdf_tk.utils.file import validate_safe_path, yaml_safe_dum
 # To add scaffolds for a new resource type, add a get_scaffolds() in its
 # command module and merge it here.
 _ALL_SCAFFOLDS: dict[str, list[ScaffoldDef]] = {**_fn_scaffolds()}
+
+# Nesting levels expanded in templates; also stops recursive models such as filters.
+_MAX_TEMPLATE_DEPTH = 4
+# Attributes of Pydantic/annotated-types constraint metadata, rendered in template comments.
+_CONSTRAINT_LABELS = (
+    ("pattern", "Pattern"),
+    ("min_length", "Min length"),
+    ("max_length", "Max length"),
+    ("ge", "Min"),
+    ("gt", "Greater than"),
+    ("le", "Max"),
+    ("lt", "Less than"),
+)
 
 
 class ResourcesCommand(ToolkitCommand):
@@ -96,24 +110,168 @@ class ResourcesCommand(ToolkitCommand):
 
         return resolved_cruds
 
-    @staticmethod
-    def _resolve_model_fields(yaml_cls: Any) -> dict[str, FieldInfo]:
+    @classmethod
+    def _models_in_annotation(cls, annotation: Any) -> list[type[BaseModel]]:
+        """Return the BaseModel types in an annotation, in order, looking through Optional, list, dict and unions."""
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            return [annotation]
+        models: list[type[BaseModel]] = []
+        for argument in typing.get_args(annotation):
+            models.extend(model for model in cls._models_in_annotation(argument) if model not in models)
+        return models
+
+    @classmethod
+    def _resolve_model_fields(cls, yaml_cls: Any) -> dict[str, FieldInfo]:
         """Return model_fields for a BaseModel, or the first BaseModel member of an
         Annotated union (e.g. Annotated[Union[A, B], Field(discriminator=...)])."""
-
-        def find_base_model(t: Any) -> type[BaseModel] | None:
-            if isinstance(t, type) and issubclass(t, BaseModel):
-                return t
-            for arg in typing.get_args(t):
-                res = find_base_model(arg)
-                if res is not None:
-                    return res
-            return None
-
-        base_model = find_base_model(yaml_cls)
-        if base_model is not None:
-            return base_model.model_fields
+        if models := cls._models_in_annotation(yaml_cls):
+            return models[0].model_fields
         raise TypeError(f"Cannot extract model fields from {yaml_cls!r}")
+
+    @staticmethod
+    def _container_kind(annotation: Any) -> Literal["list", "dict"] | None:
+        """Whether the (possibly Optional) annotation is a list or dict of values."""
+        candidates = [argument for argument in typing.get_args(annotation) if argument is not type(None)]
+        if typing.get_origin(annotation) not in (typing.Union, types.UnionType) or not candidates:
+            candidates = [annotation]
+        origin = typing.get_origin(candidates[0])
+        if origin in (list, tuple, set):
+            return "list"
+        if origin is dict:
+            return "dict"
+        return None
+
+    @classmethod
+    def _literal_values(cls, annotation: Any) -> list[Any]:
+        if typing.get_origin(annotation) is Literal:
+            return list(typing.get_args(annotation))
+        return [value for argument in typing.get_args(annotation) for value in cls._literal_values(argument)]
+
+    @classmethod
+    def _discriminator(cls, annotation: Any) -> str | None:
+        """Return the discriminator of a union, looking through Annotated, Optional, list and dict."""
+        if typing.get_origin(annotation) is Annotated:
+            for metadata in annotation.__metadata__:
+                if isinstance(metadata, FieldInfo) and isinstance(metadata.discriminator, str):
+                    return metadata.discriminator
+        for argument in typing.get_args(annotation):
+            if (discriminator := cls._discriminator(argument)) is not None:
+                return discriminator
+        return None
+
+    @classmethod
+    def _discriminator_values(cls, model: type[BaseModel], discriminator: str) -> tuple[str, list[str]] | None:
+        """Return the YAML key and allowed values of the discriminator field in a union variant."""
+        for name, model_field in model.model_fields.items():
+            if discriminator in (name, model_field.alias):
+                values = [str(value) for value in cls._literal_values(model_field.annotation)]
+                return (model_field.alias or name, values) if values else None
+        return None
+
+    @classmethod
+    def _union_variants(cls, field: FieldInfo, models: list[type[BaseModel]]) -> list[tuple[str, list[str]]] | None:
+        """Return the discriminator key and values of each union variant, or None if the union is not discriminated."""
+        discriminator = field.discriminator if isinstance(field.discriminator, str) else None
+        discriminator = discriminator or cls._discriminator(field.annotation)
+        if discriminator is None:
+            return None
+        candidates = [cls._discriminator_values(model, discriminator) for model in models]
+        variants = [candidate for candidate in candidates if candidate is not None]
+        return variants if len(variants) == len(models) else None
+
+    @classmethod
+    def _field_comment(
+        cls, field: FieldInfo, include_required: bool = True, allowed_values: list[str] | None = None
+    ) -> str:
+        parts: list[str] = []
+        if include_required and field.is_required():
+            parts.append("(Required)")
+        if field.description:
+            parts.append(" ".join(field.description.split()))
+        if allowed := allowed_values or cls._literal_values(field.annotation):
+            parts.append(f"Allowed values: {', '.join(str(value) for value in allowed)}.")
+        is_list = cls._container_kind(field.annotation) == "list"
+        for constraint in field.metadata:
+            for attribute, label in _CONSTRAINT_LABELS:
+                if (value := getattr(constraint, attribute, None)) is not None:
+                    if is_list:
+                        label = label.replace("length", "items")
+                    parts.append(f"{label}: {value}.")
+        return f"# {' '.join(parts)}" if parts else ""
+
+    @staticmethod
+    def _with_comment(line: str, comment: str) -> str:
+        return f"{line}  {comment}" if comment else line
+
+    @classmethod
+    def _yaml_lines(cls, name: str, value: Any, comment: str) -> list[str]:
+        block_lines = yaml_safe_dump({name: value}, sort_keys=False).rstrip("\n").split("\n")
+        block_lines[0] = cls._with_comment(block_lines[0], comment)
+        return block_lines
+
+    @classmethod
+    def _nested_block_lines(
+        cls, name: str, field: FieldInfo, comment: str, path: tuple[type[BaseModel], ...]
+    ) -> list[str] | None:
+        """Renders a field whose type is a model (or list/dict of models) as an indented example block."""
+        models = cls._models_in_annotation(field.annotation)
+        if not models or len(path) > _MAX_TEMPLATE_DEPTH or models[0] in path:
+            return None
+        model = models[0]
+        discriminator: tuple[str, list[str]] | None = None
+        if len(models) > 1 and (variants := cls._union_variants(field, models)):
+            discriminator = (variants[0][0], [value for _, values in variants for value in values])
+        elif len(models) > 1:
+            shown = f"Shown: {model.__name__}. One of: {', '.join(other.__name__ for other in models)}."
+            comment = f"{comment or '#'} {shown}"
+        body = cls._render_model_fields(model.model_fields, {}, (*path, model), discriminator)
+
+        container = cls._container_kind(field.annotation)
+        lines = [cls._with_comment(f"{name}:", comment)]
+        if container == "list" and body and not body[0].startswith("#"):
+            lines.append(f"  - {body[0]}")
+            lines.extend(f"    {line}" for line in body[1:])
+        elif container == "list":
+            lines.append("  - {}")
+            lines.extend(f"    {line}" for line in body)
+        elif container == "dict":
+            lines.append("  <key>:")
+            lines.extend(f"    {line}" for line in body)
+        else:
+            lines.extend(f"  {line}" for line in body)
+        return lines
+
+    @classmethod
+    def _render_model_fields(
+        cls,
+        fields: dict[str, FieldInfo],
+        overrides: dict[str, Any],
+        path: tuple[type[BaseModel], ...],
+        discriminator: tuple[str, list[str]] | None = None,
+    ) -> list[str]:
+        """Renders required fields, then fields with defaults, then commented-out optional fields.
+        The discriminator (YAML key and values of all union variants) lists every variant on its field."""
+        required_lines: list[str] = []
+        default_lines: list[str] = []
+        optional_lines: list[str] = []
+        for field_name, field in fields.items():
+            name = field.alias or field_name
+            if name in overrides:
+                comment = cls._field_comment(field, include_required=False)
+                required_lines.extend(cls._yaml_lines(name, overrides[name], comment))
+                continue
+            allowed_values = discriminator[1] if discriminator and name == discriminator[0] else None
+            comment = cls._field_comment(field, allowed_values=allowed_values)
+            nested_lines = cls._nested_block_lines(name, field, comment, path)
+            if field.is_required():
+                required_lines.extend(nested_lines or cls._yaml_lines(name, f"<{name}>", comment))
+            elif nested_lines:
+                optional_lines.extend(f"# {line}" for line in nested_lines)
+            elif (default := field.get_default(call_default_factory=True)) is not None:
+                default_lines.extend(cls._yaml_lines(name, default, comment))
+            else:
+                optional_lines.append(cls._with_comment(f"# {name}:", comment))
+        return [*required_lines, *default_lines, *optional_lines]
 
     def _get_resource_yaml_content(
         self,
@@ -122,52 +280,27 @@ class ResourcesCommand(ToolkitCommand):
     ) -> str:
         """
         Creates a new resource in the specified module using the resource_crud.yaml_cls.
-        Each field is rendered with its default value and a comment describing it.
+        Each field is rendered with its default value and a comment describing it. Fields whose type is a
+        model are expanded into example blocks; optional ones are commented out.
 
         Args:
             resource_crud: The CRUD class whose yaml_cls defines the fields.
             overrides: Optional dict of field name → value to substitute into the
                 generated YAML instead of the placeholder/default.
         """
-        overrides = overrides or {}
         lines = [
             f"# API docs: {resource_crud.doc_url()}",
             "# YAML reference: https://docs.cognite.com/cdf/deploy/cdf_toolkit/references/resource_library",
             "",
         ]
-
-        required_fields: list[tuple[str, Any, str]] = []
-        optional_with_value: list[tuple[str, Any, str]] = []
-        optional_null: list[tuple[str, None, str]] = []
-
-        for field_name, field in self._resolve_model_fields(resource_crud.yaml_cls).items():
-            name = field.alias or field_name
-            description = field.description or ""
-
-            if name in overrides:
-                # Overridden fields are always emitted with their value (no placeholder).
-                required_fields.append((name, overrides[name], f"# {description}"))
-            elif field.is_required():
-                required_fields.append((name, f"<{name}>", f"# (Required) {description}"))
-            elif field.default is not None:
-                optional_with_value.append((name, field.default, f"# {description}"))
-            else:
-                optional_null.append((name, None, f"# {description}"))
-
-        for group in (required_fields, optional_with_value):
-            for name, value, comment in group:
-                yaml_block = yaml_safe_dump({name: value}, sort_keys=False).rstrip("\n")
-                # Add comment to the first line of the YAML block
-                block_lines = yaml_block.split("\n")
-                block_lines[0] = f"{block_lines[0]}  {comment}"
-                lines.append("\n".join(block_lines))
-
-        if optional_null:
+        model = self._models_in_annotation(resource_crud.yaml_cls)[0]
+        body = self._render_model_fields(model.model_fields, overrides or {}, (model,))
+        first_optional = next((index for index, line in enumerate(body) if line.startswith("#")), len(body))
+        lines.extend(body[:first_optional])
+        if first_optional < len(body):
             lines.append("")
             lines.append("# Optional fields (uncomment to use):")
-            for name, _, comment in optional_null:
-                lines.append(f"# {name}:  {comment}")
-
+            lines.extend(body[first_optional:])
         return "\n".join(lines) + "\n"
 
     def _create_resource_yaml_file(

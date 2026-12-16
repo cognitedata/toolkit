@@ -8,6 +8,7 @@ This is means that we have three set of resource classes we use in Toolkit:
 """
 
 from .agent import AgentYAML
+from .agent_project_config import AgentProjectConfigYAML
 from .app import AppYAML
 from .app_version import AppVersionYAML
 from .asset import AssetYAML
@@ -72,6 +73,7 @@ from .workflow_trigger import WorkflowTriggerYAML
 from .workflow_version import WorkflowVersionYAML
 
 __all__ = [
+    "AgentProjectConfigYAML",
     "AgentYAML",
     "AppVersionYAML",
     "AppYAML",

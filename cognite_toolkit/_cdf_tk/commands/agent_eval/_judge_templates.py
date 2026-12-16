@@ -1,8 +1,7 @@
 """Judge prompt templates for the eval scorers.
 
 Copied verbatim from @arizeai/phoenix-evals 1.2.0 (Apache License 2.0, Copyright (c) Arize AI, Inc),
-src/__generated__/default_templates. @cognite/cli uses these templates through that package, so using the
-same text keeps the judging the same as `cognite agents eval`.
+src/__generated__/default_templates.
 
 Templates use {{variable}} placeholders that are replaced as is, without escaping.
 """

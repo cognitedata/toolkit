@@ -3,11 +3,12 @@ from rich.json import JSON
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.identifiers import RawRowId
 from cognite_toolkit._cdf_tk.client.resource_classes.raw import RAWDatabaseResponse, RAWRowResponse, RAWTableResponse
-from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 from cognite_toolkit._cdf_tk.exceptions import ToolkitMissingResourceError
 
+from ._base import APICommand
 
-class RawCommand(ToolkitCommand):
+
+class RawCommand(APICommand):
     """Commands for working with the CDF RAW API directly."""
 
     def list_databases(self, client: ToolkitClient, limit: int = 25) -> list[RAWDatabaseResponse]:
