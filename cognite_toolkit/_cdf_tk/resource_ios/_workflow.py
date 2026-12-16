@@ -140,11 +140,7 @@ class WorkflowIO(ResourceIO[ExternalId, WorkflowRequest, WorkflowResponse, Workf
             dumped["dataSetExternalId"] = self.client.lookup.data_sets.external_id(data_set_id)
         # The API returns isDataAware for every workflow. We leave out the default to avoid
         # showing a change for every classic workflow.
-        if (
-            not Flags.DATA_AWARE_WORKFLOWS.is_enabled()
-            and dumped.get("isDataAware") is False
-            and "isDataAware" not in (local or {})
-        ):
+        if dumped.get("isDataAware") is False and "isDataAware" not in (local or {}):
             dumped.pop("isDataAware")
         return dumped
 
