@@ -73,9 +73,9 @@ _NOT_CONFIGURABLE = WarningRule(
 )
 _REDUNDANT_FUNCTION_ID = WarningRule(
     code="REDUNDANT-PROPERTY",
-    resource_types=("FunctionSchedule",),
+    resource_types=("Function schedule",),
     context="Deploy",
-    reported_when="A function schedule sets functionId. The Cognite Toolkit ignores it.",
+    reported_when="The schedule sets `functionId`, which the Cognite Toolkit ignores.",
 )
 
 
