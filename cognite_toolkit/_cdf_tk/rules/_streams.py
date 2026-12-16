@@ -81,7 +81,8 @@ class StreamRuleSet(ToolkitRuleSet):
     """Validates that the project has capacity for the streams that deploying would create, and, as an alpha rule,
     that they use a template available in the project.
 
-    This requires deployment results, as they are the only way to know which streams would be created and deleted.
+    The capacity check requires deployment results, as they are the only way to know which streams would be created
+    and deleted. Without them, the template check is done for the local streams that don't exist in the project.
     """
 
     RESOURCE_TYPES = frozenset({StreamIO.as_resource_type()})
@@ -89,11 +90,27 @@ class StreamRuleSet(ToolkitRuleSet):
     DISPLAY_NAME = "Streams"
 
     def get_status(self, data: ValidationInput) -> RuleSetStatus:
-        if self.client is None or not data.results:
+        if self.client is None:
             return RuleSetStatus(
                 code="skip",
                 message=(
-                    "Stream capacity validation requires a client and deployment results. "
+                    "Stream validation requires a client. "
+                    "Run as part of a deploy to check that the project has room for new streams."
+                ),
+            )
+        if not data.results:
+            if Flags.ALPHA_RULES.is_enabled():
+                return RuleSetStatus(
+                    code="ready",
+                    message=(
+                        "Will validate that new streams use an available template. Stream capacity validation "
+                        "requires deployment results; run as part of a deploy to check it."
+                    ),
+                )
+            return RuleSetStatus(
+                code="skip",
+                message=(
+                    "Stream capacity validation requires deployment results. "
                     "Run as part of a deploy to check that the project has room for new streams."
                 ),
             )
@@ -106,7 +123,11 @@ class StreamRuleSet(ToolkitRuleSet):
         )
 
     def validate(self, data: ValidationInput) -> Iterable[Insight | InternalValidatorException]:
-        if self.client is None or not data.results:
+        if self.client is None:
+            return
+        if not data.results:
+            if Flags.ALPHA_RULES.is_enabled():
+                yield from self._validate_template_names_only(self.client, data)
             return
         created_ids, deleted_ids = self._deployed_stream_ids(data.results)
         if not created_ids:
@@ -142,6 +163,30 @@ class StreamRuleSet(ToolkitRuleSet):
         )
         created_templates = [request.settings.template.name for _, request in created_streams]
         yield from self._check_template_capacity(limits, existing, deleted_existing, created_templates, endpoint_url)
+
+    @classmethod
+    def _validate_template_names_only(
+        cls, client: ToolkitClient, data: ValidationInput
+    ) -> Iterable[Insight | InternalValidatorException]:
+        """Checks the template of the local streams that don't exist in the project, as these would be created."""
+        local_streams = [
+            (validatable.source, validatable.request) for validatable in data.get_resource_of_type(StreamIO(client))
+        ]
+        if not local_streams:
+            return
+        try:
+            existing_ids = {stream.as_id() for stream in client.streams.list()}
+            templates = client.streams.list_templates()
+        except ToolkitAPIError as error:
+            yield InternalValidatorException(
+                message=f"Failed to retrieve streams or stream templates: {error}", source="Streams"
+            )
+            return
+        except ValidationError as error:
+            yield InternalValidatorException(message=f"Failed to parse stream templates: {error}", source="Streams")
+            return
+        new_streams = [(source, request) for source, request in local_streams if request.as_id() not in existing_ids]
+        yield from cls._check_template_names(new_streams, templates, client.config.create_api_url(_TEMPLATES_ENDPOINT))
 
     @staticmethod
     def _deployed_stream_ids(results: Sequence[DeploymentResult]) -> tuple[list[ExternalId], set[ExternalId]]:
