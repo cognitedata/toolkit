@@ -1,7 +1,7 @@
 from abc import ABC
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, ClassVar, Literal, Self
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import Field, JsonValue, ValidationInfo, field_validator, model_validator
 
 from cognite_toolkit._cdf_tk.client.identifiers import WorkflowVersionId as WorkflowVersionIdIdentifier
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
@@ -166,6 +166,9 @@ class TaskLineage(BaseModelResource):
 
 
 class TaskDefinition(BaseModelResource, ABC):
+    # Data-aware task types require the data_aware_workflows alpha flag.
+    _is_data_aware_task: ClassVar[bool] = False
+
     external_id: str = Field(
         max_length=255,
         description="Identifier for the task. Must be unique within the version. No trailing or leading whitespace and no null characters allowed.",
@@ -211,6 +214,15 @@ class TaskDefinition(BaseModelResource, ABC):
         if self.lineage_annotation is not None and not FeatureFlag.is_enabled(Flags.DATA_PRODUCTS):
             raise ValueError(
                 "lineageAnnotation requires the data_products alpha flag to be enabled in cdf.toml [alpha_flags]."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_data_aware_task_alpha_flag(self) -> Self:
+        if self._is_data_aware_task and not FeatureFlag.is_enabled(Flags.DATA_AWARE_WORKFLOWS):
+            raise ValueError(
+                f"Task type {self.type!r} requires the data_aware_workflows alpha flag "
+                "to be enabled in cdf.toml [alpha_flags]."
             )
         return self
 
@@ -277,10 +289,189 @@ class FunctionAppTask(TaskDefinition):
     parameters: FunctionAppTaskParameters
 
 
+class ViewReference(BaseModelResource):
+    type: Literal["view"] = Field("view", description="The type of the data store. Always 'view'.")
+    space: str = Field(description="The space of the view.")
+    external_id: str = Field(description="The external ID of the view.")
+    version: str = Field(description="The version of the view.")
+
+
+_PROPERTY_PATH_DESCRIPTION = (
+    "Property path with exactly three segments: [space, 'viewExternalId/version', property]. "
+    "For example: [cdf_cdm, CogniteAsset/v1, name]."
+)
+
+
+class MatchFields(BaseModelResource):
+    source: list[str] = Field(
+        min_length=3, max_length=3, description=f"The source property to match on. {_PROPERTY_PATH_DESCRIPTION}"
+    )
+    target: list[str] = Field(
+        min_length=3, max_length=3, description=f"The target property to match on. {_PROPERTY_PATH_DESCRIPTION}"
+    )
+
+
+class SimpleMatchingRef(BaseModelResource):
+    target_view: ViewReference | str = Field(description="The view of the target instances to match against.")
+    target_filter: dict[str, JsonValue] | str = Field(
+        description="A data modeling filter that selects the target instances to match against."
+    )
+    min_substring_length: Annotated[int, Field(ge=1, le=1000)] | str | None = Field(
+        None, description="The minimum length of a substring to be considered a match. Defaults to 3."
+    )
+    num_matches: Annotated[int, Field(ge=1, le=100)] | str | None = Field(
+        None, description="The maximum number of matches to return per source item. Defaults to 1."
+    )
+    match_fields: MatchFields | str = Field(description="The source and target properties to match on.")
+
+
+class SimpleMatchingTaskParameters(BaseModelResource):
+    simple_matching: SimpleMatchingRef = Field(description="Parameters for the simple matching task.")
+
+
+class SimpleMatchingTask(TaskDefinition):
+    _is_data_aware_task: ClassVar[bool] = True
+    type: Literal["simpleMatching"] = "simpleMatching"
+    parameters: SimpleMatchingTaskParameters
+
+
+class MlMatchingRef(BaseModelResource):
+    num_matches: Annotated[int, Field(ge=1, le=100)] | str | None = Field(
+        None, description="The maximum number of matches to return per source item. Defaults to 1."
+    )
+    model_id: int | str = Field(description="The internal ID of the entity matching model to use.")
+    target_view: ViewReference | str = Field(description="The view of the target instances to match against.")
+    target_filter: dict[str, JsonValue] | str | None = Field(
+        None, description="A data modeling filter that selects the target instances to match against."
+    )
+
+
+class MlMatchingTaskParameters(BaseModelResource):
+    ml_matching: MlMatchingRef = Field(description="Parameters for the ML matching task.")
+
+
+class MlMatchingTask(TaskDefinition):
+    _is_data_aware_task: ClassVar[bool] = True
+    type: Literal["mlMatching"] = "mlMatching"
+    parameters: MlMatchingTaskParameters
+
+
+class HighestScoreStrategy(BaseModelResource):
+    type: Literal["highestScore"] = Field("highestScore", description="Pick the match with the highest score.")
+
+
+class SequentialStrategy(BaseModelResource):
+    type: Literal["sequential"] = Field(
+        "sequential", description="Pick the first match following the given sequence of tasks."
+    )
+    sequence: list[str] | str = Field(description="The external IDs of the matching tasks in order of priority.")
+
+
+CombinationStrategy = Annotated[HighestScoreStrategy | SequentialStrategy, Field(discriminator="type")]
+
+
+class MatchCombinerRef(BaseModelResource):
+    combination_strategy: CombinationStrategy = Field(description="How to combine matches from the upstream tasks.")
+    source_property_to_set: list[str] = Field(
+        min_length=3,
+        max_length=3,
+        description=f"The source property to set with the combined match. {_PROPERTY_PATH_DESCRIPTION}",
+    )
+
+
+class MatchCombinerTaskParameters(BaseModelResource):
+    match_combiner: MatchCombinerRef = Field(description="Parameters for the match combiner task.")
+
+
+class MatchCombinerTask(TaskDefinition):
+    _is_data_aware_task: ClassVar[bool] = True
+    type: Literal["matchCombiner"] = "matchCombiner"
+    parameters: MatchCombinerTaskParameters
+
+
+class DataAwareFunctionAppTask(TaskDefinition):
+    _is_data_aware_task: ClassVar[bool] = True
+    type: Literal["dataAwareFunctionApp"] = "dataAwareFunctionApp"
+    parameters: FunctionAppTaskParameters
+
+
 Task = Annotated[
-    FunctionTask | TransformationTask | CDFTask | DynamicTask | SubworkflowTask | SimulationTask | FunctionAppTask,
+    FunctionTask
+    | TransformationTask
+    | CDFTask
+    | DynamicTask
+    | SubworkflowTask
+    | SimulationTask
+    | FunctionAppTask
+    | SimpleMatchingTask
+    | MlMatchingTask
+    | MatchCombinerTask
+    | DataAwareFunctionAppTask,
     Field(discriminator="type"),
 ]
+
+
+class ContainerDataStore(BaseModelResource):
+    type: Literal["container"] = "container"
+    space: str = Field(description="The space of the container.")
+    external_id: str = Field(description="The external ID of the container.")
+
+
+DataStore = Annotated[ContainerDataStore | ViewReference, Field(discriminator="type")]
+
+
+class PropertyCollectionSpec(BaseModelResource):
+    data_store: DataStore = Field(description="The view or container the properties belong to.")
+    properties: list[str] = Field(description="The properties to read or write.")
+
+
+class DataSelector(BaseModelResource):
+    filter: dict[str, JsonValue] = Field(description="A data modeling filter that selects the source instances.")
+    sources: list[PropertyCollectionSpec] = Field(description="The properties to read from the source instances.")
+
+
+class DataSpec(BaseModelResource):
+    properties: list[PropertyCollectionSpec] = Field(description="The properties to write on the target instances.")
+
+
+class SourceDataNode(BaseModelResource):
+    external_id: str = Field(description="Identifier for the data source. Must be unique within the version.")
+    type: Literal["nodes"] = Field(description="The type of data. Currently only 'nodes' is supported.")
+    data_selector: DataSelector = Field(description="Selects the source instances and properties.")
+
+
+class TargetDataNode(BaseModelResource):
+    external_id: str = Field(description="Identifier for the data target. Must be unique within the version.")
+    type: Literal["nodes"] = Field(description="The type of data. Currently only 'nodes' is supported.")
+    depends_on: list[TaskId] = Field(description="The tasks whose output is written to this target.")
+    data_spec: DataSpec = Field(description="The properties to write on the target instances.")
+
+
+class DataDefinition(BaseModelResource):
+    sources: list[SourceDataNode] = Field(description="The data sources of the data-aware workflow.")
+    targets: list[TargetDataNode] = Field(description="The data targets of the data-aware workflow.")
+
+
+class ValidationRule(BaseModelResource):
+    property: str = Field(description="The item property to check.")
+    operator: Literal["EQ", "GT", "GTE", "LT", "LTE", "STARTS_WITH", "ENDS_WITH", "CONTAINS"] = Field(
+        description="The comparison operator."
+    )
+    value: JsonValue = Field(description="The value to compare the property against.")
+
+
+class FlowsAppReference(BaseModelResource):
+    external_id: str = Field(description="The external ID of the Flows app used to review held items.")
+
+
+class ValidationDefinition(BaseModelResource):
+    external_id: str = Field(description="Identifier for the validation step.")
+    depends_on: list[TaskId] = Field(description="The tasks whose output is validated.")
+    target_external_id: str = Field(description="The external ID of the data target the validated output goes to.")
+    rules: list[ValidationRule] = Field(
+        description="An item is written automatically only if it satisfies all rules. Otherwise, it is held for review."
+    )
+    flows_app: FlowsAppReference | None = Field(None, description="The Flows app used to review held items.")
 
 
 class WorkflowDefinition(BaseModelResource):
@@ -290,6 +481,22 @@ class WorkflowDefinition(BaseModelResource):
         description="The description of the workflow version.",
     )
     tasks: list[Task] = Field(min_length=1)
+    data: DataDefinition | None = Field(
+        None, description="The data sources and targets of a data-aware workflow. Requires isDataAware on the workflow."
+    )
+    validation: ValidationDefinition | None = Field(
+        None, description="Validation of task output before it is written to the data target."
+    )
+
+    @field_validator("data", "validation", mode="after")
+    @classmethod
+    def validate_data_aware_alpha_flag(cls, value: Any, info: ValidationInfo) -> Any:
+        if value is not None and not FeatureFlag.is_enabled(Flags.DATA_AWARE_WORKFLOWS):
+            raise ValueError(
+                f"{info.field_name} requires the data_aware_workflows alpha flag "
+                "to be enabled in cdf.toml [alpha_flags]."
+            )
+        return value
 
 
 class WorkflowVersionYAML(ToolkitResource):

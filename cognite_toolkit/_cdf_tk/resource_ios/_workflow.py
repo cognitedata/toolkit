@@ -66,6 +66,7 @@ from cognite_toolkit._cdf_tk.utils.collection import chunker_sequence
 from cognite_toolkit._cdf_tk.utils.diff_list import diff_list_hashable, diff_list_identifiable
 from cognite_toolkit._cdf_tk.yaml_classes import WorkflowTriggerYAML, WorkflowVersionYAML, WorkflowYAML
 from cognite_toolkit._cdf_tk.yaml_classes.workflow_version import (
+    DataAwareFunctionAppTask,
     FunctionAppTask,
     FunctionTask,
     SimulationTask,
@@ -137,6 +138,10 @@ class WorkflowIO(ResourceIO[ExternalId, WorkflowRequest, WorkflowResponse, Workf
         dumped = resource.as_request_resource().dump()
         if data_set_id := dumped.pop("dataSetId", None):
             dumped["dataSetExternalId"] = self.client.lookup.data_sets.external_id(data_set_id)
+        # The API returns isDataAware for every workflow. We leave out the default to avoid
+        # showing a change for every classic workflow.
+        if dumped.get("isDataAware") is False and "isDataAware" not in (local or {}):
+            dumped.pop("isDataAware")
         return dumped
 
     def retrieve(self, ids: Sequence[ExternalId]) -> list[WorkflowResponse]:
@@ -364,7 +369,7 @@ class WorkflowVersionIO(
                 function_external_id = task.parameters.function.external_id
                 if not _is_workflow_runtime_reference(function_external_id):
                     yield FunctionIO, ExternalId(external_id=function_external_id)
-            elif isinstance(task, FunctionAppTask):
+            elif isinstance(task, FunctionAppTask | DataAwareFunctionAppTask):
                 function_app_external_id = task.parameters.function_app.external_id
                 if not _is_workflow_runtime_reference(function_app_external_id):
                     yield FunctionIO, ExternalId(external_id=function_app_external_id)

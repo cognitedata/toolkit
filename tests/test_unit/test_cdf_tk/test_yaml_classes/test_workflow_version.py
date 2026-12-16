@@ -4,7 +4,10 @@ from typing import get_args
 
 import pytest
 
-from cognite_toolkit._cdf_tk.client.resource_classes.workflow_version import WorkflowVersionRequest
+from cognite_toolkit._cdf_tk.client.resource_classes.workflow_version import (
+    WorkflowVersionRequest,
+    WorkflowVersionResponse,
+)
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
 from cognite_toolkit._cdf_tk.tk_warnings.fileread import ResourceFormatWarning
 from cognite_toolkit._cdf_tk.utils import humanize_collection
@@ -99,7 +102,8 @@ def invalid_workflow_version_test_cases() -> Iterable:
         {
             "Invalid value at workflowDefinition.tasks[1]: Input tag 'unknownType' found using 'type' "
             "does not match any of the expected tags: 'function', 'transformation', "
-            "'cdf', 'dynamic', 'subworkflow', 'simulation', 'functionApp'"
+            "'cdf', 'dynamic', 'subworkflow', 'simulation', 'functionApp', 'simpleMatching', "
+            "'mlMatching', 'matchCombiner', 'dataAwareFunctionApp'"
         },
         id="Invalid task type",
     )
@@ -332,3 +336,147 @@ class TestLineageAnnotationSupport:
                     },
                 }
             )
+
+
+DATA_AWARE_WORKFLOW_VERSION = {
+    "workflowExternalId": "wf1",
+    "version": "v1",
+    "workflowDefinition": {
+        "data": {
+            "sources": [
+                {
+                    "externalId": "ts-source",
+                    "type": "nodes",
+                    "dataSelector": {
+                        "filter": {"equals": {"property": ["node", "space"], "value": "my_space"}},
+                        "sources": [
+                            {
+                                "dataStore": {
+                                    "type": "view",
+                                    "space": "cdf_cdm",
+                                    "externalId": "CogniteTimeSeries",
+                                    "version": "v1",
+                                },
+                                "properties": ["name"],
+                            }
+                        ],
+                    },
+                }
+            ],
+            "targets": [
+                {
+                    "externalId": "ts-target",
+                    "type": "nodes",
+                    "dependsOn": [{"externalId": "combine"}],
+                    "dataSpec": {
+                        "properties": [
+                            {
+                                "dataStore": {
+                                    "type": "container",
+                                    "space": "cdf_cdm",
+                                    "externalId": "CogniteTimeSeries",
+                                },
+                                "properties": ["assets"],
+                            }
+                        ]
+                    },
+                }
+            ],
+        },
+        "tasks": [
+            {
+                "externalId": "match",
+                "type": "simpleMatching",
+                "parameters": {
+                    "simpleMatching": {
+                        "targetView": {
+                            "type": "view",
+                            "space": "cdf_cdm",
+                            "externalId": "CogniteAsset",
+                            "version": "v1",
+                        },
+                        "targetFilter": {"equals": {"property": ["node", "space"], "value": "my_space"}},
+                        "matchFields": {
+                            "source": ["cdf_cdm", "CogniteTimeSeries/v1", "name"],
+                            "target": ["cdf_cdm", "CogniteAsset/v1", "name"],
+                        },
+                    }
+                },
+            },
+            {
+                "externalId": "ml-match",
+                "type": "mlMatching",
+                "parameters": {
+                    "mlMatching": {
+                        "modelId": 123,
+                        "targetView": {
+                            "type": "view",
+                            "space": "cdf_cdm",
+                            "externalId": "CogniteAsset",
+                            "version": "v1",
+                        },
+                    }
+                },
+            },
+            {
+                "externalId": "app",
+                "type": "dataAwareFunctionApp",
+                "parameters": {"functionApp": {"externalId": "my-app", "path": "/run"}},
+            },
+            {
+                "externalId": "combine",
+                "type": "matchCombiner",
+                "dependsOn": [{"externalId": "match"}, {"externalId": "ml-match"}],
+                "parameters": {
+                    "matchCombiner": {
+                        "combinationStrategy": {"type": "sequential", "sequence": ["match", "ml-match"]},
+                        "sourcePropertyToSet": ["cdf_cdm", "CogniteTimeSeries/v1", "assets"],
+                    }
+                },
+            },
+        ],
+        "validation": {
+            "externalId": "check",
+            "dependsOn": [{"externalId": "combine"}],
+            "targetExternalId": "ts-target",
+            "rules": [{"property": "confidence", "operator": "GTE", "value": 0.9}],
+        },
+    },
+}
+
+
+class TestDataAwareWorkflowSupport:
+    def test_load_valid_data_aware_workflow_version(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: flag is Flags.DATA_AWARE_WORKFLOWS)
+        warning_list = validate_resource_yaml_pydantic(
+            DATA_AWARE_WORKFLOW_VERSION, WorkflowVersionYAML, Path("some_file.yaml")
+        )
+        assert warning_list == []
+
+        loaded = WorkflowVersionYAML.model_validate(DATA_AWARE_WORKFLOW_VERSION)
+        assert loaded.model_dump(exclude_unset=True, by_alias=True) == DATA_AWARE_WORKFLOW_VERSION
+
+    def test_client_roundtrip_keeps_data_aware_fields(self) -> None:
+        response = WorkflowVersionResponse.model_validate(
+            {**DATA_AWARE_WORKFLOW_VERSION, "createdTime": 1, "lastUpdatedTime": 1}
+        )
+
+        assert response.as_request_resource().dump() == DATA_AWARE_WORKFLOW_VERSION
+
+    def test_data_aware_fields_require_alpha_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda _flag: False)
+        warning_list = validate_resource_yaml_pydantic(
+            DATA_AWARE_WORKFLOW_VERSION, WorkflowVersionYAML, Path("some_file.yaml")
+        )
+        assert len(warning_list) == 1
+        format_warning = warning_list[0]
+        assert isinstance(format_warning, ResourceFormatWarning)
+        suffix = "requires the data_aware_workflows alpha flag to be enabled in cdf.toml [alpha_flags]."
+        assert set(format_warning.errors) == {
+            f"Invalid value at workflowDefinition.data: data {suffix}",
+            f"Invalid value at workflowDefinition.validation: validation {suffix}",
+            f"Invalid value at workflowDefinition.tasks[1]: Task type 'simpleMatching' {suffix}",
+            f"Invalid value at workflowDefinition.tasks[2]: Task type 'mlMatching' {suffix}",
+            f"Invalid value at workflowDefinition.tasks[3]: Task type 'dataAwareFunctionApp' {suffix}",
+            f"Invalid value at workflowDefinition.tasks[4]: Task type 'matchCombiner' {suffix}",
+        }
