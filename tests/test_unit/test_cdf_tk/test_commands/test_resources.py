@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -212,6 +213,41 @@ class TestResourcesCreateCommand:
         content = cmd._get_resource_yaml_content(_StubListCRUD)  # type: ignore[arg-type]
 
         assert yaml.safe_load(content)["items"] == [{}]
+
+    def test_schema_prints_json_schema(self, capsys: pytest.CaptureFixture[str]) -> None:
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+
+        cmd.schema("View")
+
+        schema = json.loads(capsys.readouterr().out)
+        assert schema["$comment"].startswith("File (relative to the module): data_modeling/views/<name>.View.yaml")
+        assert "externalId" in schema["required"]
+        assert '"title"' not in json.dumps(schema)
+
+    def test_schema_variant_selection(self, capsys: pytest.CaptureFixture[str]) -> None:
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+
+        cmd.schema("WorkflowVersion", variants=["transformation"])
+
+        definitions = json.loads(capsys.readouterr().out)["$defs"]
+        assert "TransformationTask" in definitions
+        assert "FunctionTask" not in definitions
+
+    def test_schema_unknown_variant_raises(self) -> None:
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+
+        with pytest.raises(ToolkitValueError, match=r"Available variants:.*transformation"):
+            cmd.schema("WorkflowVersion", variants=["not_a_variant"])
+
+    def test_schema_several_variants_of_same_union(self, capsys: pytest.CaptureFixture[str]) -> None:
+        cmd = ResourcesCommand(print_warning=False, skip_tracking=True, silent=True)
+
+        cmd.schema("Container", variants=["float32", "text"])
+
+        output = capsys.readouterr().out
+        assert '"mapping":{"float32":' in output
+        assert '"text":' in output
+        assert '"int64"' not in output
 
     def test_create_interactive_kind_selection_abort(self, tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
         """Test interactive kind selection when kind is not provided and user aborts."""
