@@ -33,7 +33,7 @@ _EXCEEDED_STREAM_LIMIT = ErrorRule(
 _UNAVAILABLE_STREAM_TEMPLATE = ErrorRule(
     code="INVALID-VALUE",
     resource_types=("Stream",),
-    context="Build capacity",
+    context="Build with CDF",
     reported_when="A stream to be created uses a template that isn't available in the project.",
     alpha=True,
 )
