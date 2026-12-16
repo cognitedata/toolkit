@@ -1,5 +1,5 @@
 from abc import ABC
-from typing import Annotated, Any, ClassVar, Literal, Self
+from typing import Annotated, ClassVar, Literal, Self
 
 from pydantic import Field, JsonValue, ValidationInfo, field_validator, model_validator
 
@@ -490,7 +490,9 @@ class WorkflowDefinition(BaseModelResource):
 
     @field_validator("data", "validation", mode="after")
     @classmethod
-    def validate_data_aware_alpha_flag(cls, value: Any, info: ValidationInfo) -> Any:
+    def validate_data_aware_alpha_flag(
+        cls, value: DataDefinition | ValidationDefinition | None, info: ValidationInfo
+    ) -> DataDefinition | ValidationDefinition | None:
         if value is not None and not FeatureFlag.is_enabled(Flags.DATA_AWARE_WORKFLOWS):
             raise ValueError(
                 f"{info.field_name} requires the data_aware_workflows alpha flag "

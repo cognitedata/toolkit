@@ -50,6 +50,9 @@ class TestWorkflowYAML:
             "isDataAware requires the data_aware_workflows alpha flag to be enabled in cdf.toml [alpha_flags]."
         }
 
+        data_false = {"externalId": "wf", "isDataAware": False}
+        assert validate_resource_yaml_pydantic(data_false, WorkflowYAML, Path("some_file.yaml")) == []
+
         monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: flag is Flags.DATA_AWARE_WORKFLOWS)
         assert validate_resource_yaml_pydantic(data, WorkflowYAML, Path("some_file.yaml")) == []
 

@@ -35,7 +35,7 @@ class WorkflowYAML(ToolkitResource):
 
     @model_validator(mode="after")
     def validate_data_aware_alpha_flag(self) -> Self:
-        if self.is_data_aware is not None and not FeatureFlag.is_enabled(Flags.DATA_AWARE_WORKFLOWS):
+        if self.is_data_aware and not FeatureFlag.is_enabled(Flags.DATA_AWARE_WORKFLOWS):
             raise ValueError(
                 "isDataAware requires the data_aware_workflows alpha flag to be enabled in cdf.toml [alpha_flags]."
             )
