@@ -117,6 +117,7 @@ from cognite_toolkit._cdf_tk.utils.aggregators import (
     SequenceAggregator,
     TimeSeriesAggregator,
 )
+from cognite_toolkit._cdf_tk.utils.file import ensure_ignored
 from cognite_toolkit._cdf_tk.utils.fileio import NDJsonWriter, Uncompressed
 from cognite_toolkit._cdf_tk.utils.producer_worker import ProducerWorkerExecutor
 from cognite_toolkit._cdf_tk.utils.useful_types import JsonVal
@@ -483,6 +484,7 @@ class PurgeCommand(ToolkitCommand):
     ) -> DeployResults:
         results = DeployResults([], "purge", dry_run=False)
         console = Console()
+        ensure_ignored(log_dir)
         with (
             HTTPClient(client.config, max_retries=10) as delete_client,
             NDJsonWriter(
@@ -870,6 +872,7 @@ class PurgeCommand(ToolkitCommand):
             if not confirm_purge:
                 return DeleteResults()
             self._validate_production(client, "instances")
+        ensure_ignored(log_dir)
         with (
             HTTPClient(config=client.config) as delete_client,
             NDJsonWriter(
