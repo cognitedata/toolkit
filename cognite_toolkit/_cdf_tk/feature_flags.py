@@ -50,9 +50,9 @@ class Flags(Enum):
         visible=True,
         description="Enables support for the resources create command under dev plugin",
     )
-    FUNCTION_REQUIREMENTS_VALIDATION = FlagMetadata(
+    SCHEMA = FlagMetadata(
         visible=True,
-        description="Enables validation of function requirements.txt during build using pip dry-run",
+        description="Enables 'cdf dev schema' for printing commented YAML reference templates of resource kinds",
     )
     DATA_PRODUCTS = FlagMetadata(
         visible=True,
@@ -131,6 +131,14 @@ class Flags(Enum):
     BUILD_VALIDATE = FlagMetadata(
         visible=True,
         description="Enables setting validation level for build command",
+    )
+    AGENT_EVALS = FlagMetadata(
+        visible=True,
+        description="Enables 'cdf dev run agent-eval' for running eval suites (eval/eval.yaml) against Atlas AI agents",
+    )
+    AGENT_PROJECT_CONFIG = FlagMetadata(
+        visible=True,
+        description="Enables support for Atlas AI agent project configuration (default agent and system agent extensions)",
     )
 
     def is_enabled(self) -> bool:

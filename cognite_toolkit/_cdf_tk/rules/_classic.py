@@ -3,11 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    Insight,
-    InternalValidatorException,
-    Recommendation,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException, Recommendation
 from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import (
     AssetIO,
@@ -22,6 +18,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     SequenceRowIO,
     TimeSeriesIO,
 )
+from cognite_toolkit._cdf_tk.rule_registry import RecommendationRule
 from cognite_toolkit._cdf_tk.rules._base import (
     ResourceRef,
     RuleSetStatus,
@@ -34,6 +31,25 @@ from cognite_toolkit._cdf_tk.rules._base import (
 
 DEPRECATED_FEATURES_URL = "https://docs.cognite.com/cdf/deprecated"
 RETIREMENT_DATE = "December 31, 2027"
+
+_DEPRECATED_CLASSIC_API = RecommendationRule(
+    code="DEPRECATED-FEATURE",
+    resource_types=(
+        "Asset",
+        "Event",
+        "Time series",
+        "File",
+        "Sequence",
+        "Sequence row",
+        "Data set",
+        "Label",
+        "Relationship",
+        "Security category",
+    ),
+    context="Build",
+    alpha=True,
+    reported_when="The resource type uses an asset-centric API that retires on December 31, 2027.",
+)
 
 
 @dataclass(frozen=True)
@@ -160,14 +176,12 @@ class ClassicDeprecationRuleSet(ToolkitRuleSet):
             found = f"Found 1 {deprecation.singular}, {quote_identifier(first.identifier)}."
         else:
             found = f"Found {count} {deprecation.plural}, the first is {quote_identifier(first.identifier)}."
-        recommendation = Recommendation(
-            code="DEPRECATED-FEATURE",
+        recommendation = _DEPRECATED_CLASSIC_API.create(
             message=f"{found} The {deprecation.api} is deprecated and will be retired on {RETIREMENT_DATE}.",
             fix=(
                 f"{deprecation.mitigation} Complete the move before {RETIREMENT_DATE}. "
                 f"See {DEPRECATED_FEATURES_URL} for details."
             ),
             source_file=source,
-            alpha=True,
         )
         return with_position(recommendation, values=identifier_values(first.identifier), variables=first.variables)

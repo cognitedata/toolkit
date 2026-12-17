@@ -81,7 +81,9 @@ class ChartCoreTimeseriesUIElement(ChartElement):
     line_style: str | None = None
     line_weight: float | None = None
     name: str | None = None
+    unit: str | None = None
     preferred_unit: str | None = None
+    custom_unit_label: str | None = None
     range: list[float | None] | None = None
 
 
@@ -94,6 +96,7 @@ class ChartTimeseriesUIElement(ChartElement):
     line_weight: float | None = None
     name: str | None = None
     preferred_unit: str | None = None
+    custom_unit_label: str | None = None
     range: list[float | None] | None = None
     unit: str | None = None
     ts_id: int | None = None

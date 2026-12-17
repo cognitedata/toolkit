@@ -6,6 +6,8 @@ import sys
 import tempfile
 import zipfile
 from collections import Counter
+from collections.abc import Sequence
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, Self
@@ -168,7 +170,7 @@ class ModulesCommand(ToolkitCommand):
         self,
         organization_dir: Path,
         selected_packages: Packages,
-        environments: builtins.list[EnvType],
+        environments: Sequence[str],
         modules_source_path: Path,
         mode: Literal["new", "clean", "update"] | None,
         download_data: bool = False,
@@ -920,14 +922,15 @@ class ModulesCommand(ToolkitCommand):
         if organization_dir in {Path("."), Path("./")}:
             organization_dir = Path.cwd()
         effective_build_env = build_env_name or DEFAULT_ENV
-        verify_module_directory(organization_dir, effective_build_env)
-        config_yaml_input = config_yaml
-        lineage = BuildV2Command(
-            print_warning=self.print_warning,
-            skip_tracking=True,
-            silent=self.silent,
-            client=self._client,
-        ).tmp_build(organization_dir, config_yaml=config_yaml_input, client=self._client)
+        # Directory checks and the temporary build can both print diagnostics before rendering the list.
+        with redirect_stdout(sys.stderr) if output_format == "json" else nullcontext():
+            verify_module_directory(organization_dir, effective_build_env)
+            lineage = BuildV2Command(
+                print_warning=self.print_warning,
+                skip_tracking=True,
+                silent=self.silent,
+                client=self._client,
+            ).tmp_build(organization_dir, config_yaml=config_yaml, client=self._client)
 
         if output_format == "json":
             output = {
@@ -1084,7 +1087,11 @@ class ModulesCommand(ToolkitCommand):
 
     def add(self, organization_dir: Path, deployment_pack: str | None = None) -> None:
         verify_module_directory(organization_dir, None)
-        environments = [env for env in EnvType.__args__ if (organization_dir / f"config.{env}.yaml").exists()]  # type: ignore[attr-defined]
+        environments = sorted(
+            path.name.removeprefix("config.").removesuffix(".yaml")
+            for path in organization_dir.glob("config.*.yaml")
+            if path.is_file()
+        )
         if environments:
             build_env = environments[0]
         else:

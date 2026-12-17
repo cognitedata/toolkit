@@ -7,6 +7,7 @@ from pydantic.alias_generators import to_camel
 
 from cognite_toolkit._cdf_tk.constants import DATA_MANIFEST_SUFFIX
 from cognite_toolkit._cdf_tk.utils.file import safe_write, sanitize_filename, yaml_safe_dump
+from cognite_toolkit._cdf_tk.utils.fileio import find_data_files
 from cognite_toolkit._cdf_tk.utils.text import to_sentence_case
 from cognite_toolkit._cdf_tk.utils.useful_types import JsonVal
 
@@ -83,5 +84,4 @@ class DataSelector(SelectorObject, ABC):
         Returns:
             A list of Paths to the data files that match this selector.
         """
-        data_file_prefix = manifest_file.name.removesuffix(DATA_MANIFEST_SUFFIX)
-        return [file for file in input_dir.glob(f"{data_file_prefix}*") if not file.name.endswith(DATA_MANIFEST_SUFFIX)]
+        return find_data_files(input_dir, manifest_file.name.removesuffix(DATA_MANIFEST_SUFFIX))

@@ -88,6 +88,7 @@ from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitYAMLFormatError,
 )
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import ReadExtra, ResourceIO, SuccessExtra, WarningHandler
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 from cognite_toolkit._cdf_tk.utils import (
     calculate_hash,
     calculate_secure_hash,
@@ -141,6 +142,26 @@ def _strip_default_auto_create(cdf_destination: dict[str, Any], local_destinatio
             auto_create.pop(key, None)
     if not auto_create:
         cdf_destination.pop("autoCreate", None)
+
+
+_MISSING_QUERY = WarningRule(
+    code="MISSING-VALUE",
+    resource_types=("Transformation",),
+    context="Deploy",
+    reported_when="A transformation has no query, neither inline nor in a SQL file.",
+)
+_NONCE_BINDING_FAILED = WarningRule(
+    code="FAILED-REQUEST",
+    resource_types=("Transformation",),
+    context="Deploy",
+    reported_when="Binding the session nonce failed when creating transformations in a batch.",
+)
+_DUPLICATED_SCHEDULE = WarningRule(
+    code="DUPLICATED-IDENTIFIER",
+    resource_types=("TransformationSchedule",),
+    context="Deploy",
+    reported_when="Transformation schedules already exist in CDF. The Cognite Toolkit skips them.",
+)
 
 
 @final
@@ -386,7 +407,7 @@ class TransformationIO(ResourceIO[ExternalId, TransformationRequest, Transformat
 
             if query_file is None and "query" not in item:
                 self._warn(
-                    "MISSING-VALUE",
+                    _MISSING_QUERY,
                     f"query property is missing. It can be inline or a separate file named {filepath.stem}.sql or {external_id}.sql",
                     source_file=filepath,
                 )
@@ -607,7 +628,7 @@ class TransformationIO(ResourceIO[ExternalId, TransformationRequest, Transformat
     ) -> list[TransformationResponse]:
         source_url = self.client.transformations.endpoint_url(method)
         self._warn(
-            "FAILED-REQUEST",
+            _NONCE_BINDING_FAILED,
             f"Failed to create {len(chunk)} transformations in a batch due to nonce binding error. "
             "Trying to recover by creating them one by one.",
             source_url=source_url,
@@ -632,7 +653,7 @@ class TransformationIO(ResourceIO[ExternalId, TransformationRequest, Transformat
                 success_count += 1
         if failed_ids:
             self._warn(
-                "FAILED-REQUEST",
+                _NONCE_BINDING_FAILED,
                 f"Recovery complete: Successfully created {success_count:,} transformations, failed to create "
                 f"{len(failed_ids):,} transformations: {humanize_collection(failed_ids)}",
                 source_url=source_url,
@@ -763,7 +784,7 @@ class TransformationScheduleIO(
                 raise
             existing = {external_id for dup in e.duplicated if (external_id := dup.get("externalId", None))}
             self._warn(
-                "DUPLICATED-IDENTIFIER",
+                _DUPLICATED_SCHEDULE,
                 f"{len(e.duplicated)} transformation schedules already exist(s): {humanize_collection(existing)}",
                 source_url=self.client.transformations.schedules.endpoint_url("create"),
             )

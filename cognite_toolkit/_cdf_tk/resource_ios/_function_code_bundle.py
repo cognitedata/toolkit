@@ -6,11 +6,19 @@ from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.identifiers import InstanceId, InternalId
 from cognite_toolkit._cdf_tk.exceptions import ResourceCreationError
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import FailedReadExtra, ReadExtra, SuccessExtra
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.utils import calculate_directory_hash, calculate_hash, humanize_collection
 from cognite_toolkit._cdf_tk.utils.file import create_zip_in_memory, sanitize_filename, yaml_safe_dump
 from cognite_toolkit._cdf_tk.yaml_classes import CogniteFileYAML, FileMetadataYAML
 
 from ._file import CogniteFileIO, FileMetadataIO
+
+_MISSING_DIRECTORY = ErrorRule(
+    code="MISSING-REFERENCED-DIRECTORY",
+    resource_types=("Function",),
+    context="Build",
+    reported_when="The function code directory is missing.",
+)
 
 
 class FunctionCodeBundle:
@@ -65,7 +73,7 @@ class FunctionCodeBundle:
         function_rootdir = cls.get_code_implicitly(filepath, external_id)
         if not function_rootdir.is_dir():
             yield FailedReadExtra(
-                code="MISSING-REFERENCED-DIRECTORY",
+                rule=_MISSING_DIRECTORY,
                 error=f"Cannot find function code for function {external_id!r} in {filepath.as_posix()}. Expected function code directory {function_rootdir.as_posix()} to exist. ",
                 source_path=function_rootdir,
             )

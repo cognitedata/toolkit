@@ -326,3 +326,4 @@ purge_logs*/
 clean_logs*/
 logs/
 *.html
+tests/test_unit/tmp/build-15132

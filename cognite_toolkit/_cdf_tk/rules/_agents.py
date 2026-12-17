@@ -3,12 +3,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentRequest, ServicesAvailability
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildError,
-    Insight,
-    InternalValidatorException,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException
 from cognite_toolkit._cdf_tk.resource_ios import AgentIO
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.rules._base import (
     ResourceRef,
     RuleSetStatus,
@@ -35,6 +32,25 @@ class RuntimeCapabilityRequirement(NamedTuple):
 RUNTIME_CAPABILITY_REQUIREMENTS: tuple[RuntimeCapabilityRequirement, ...] = (
     RuntimeCapabilityRequirement(field_name="subagents", capability="SUBAGENTS"),
     RuntimeCapabilityRequirement(field_name="skills", capability="SKILLS"),
+)
+
+_UNAVAILABLE_VALUE = ErrorRule(
+    code="INVALID-VALUE",
+    resource_types=("Agent",),
+    context="Build with CDF",
+    reported_when="The model or runtime version isn't available in the project.",
+)
+_UNSUPPORTED_FIELD = ErrorRule(
+    code="INVALID-FIELD",
+    resource_types=("Agent",),
+    context="Build with CDF",
+    reported_when="The agent runtime version doesn't support a field the agent uses.",
+)
+_TOO_MANY_TOOLS = ErrorRule(
+    code="EXCEEDED-LIMIT",
+    resource_types=("Agent",),
+    context="Build with CDF",
+    reported_when="The agent has more tools than the project allows per agent.",
 )
 
 
@@ -101,12 +117,11 @@ class AgentRuleSet(ToolkitRuleSet):
         if agent_def.model is not None and supported_models is not None and agent_def.model not in supported_models:
             quoted_models = humanize_collection([f"{model!r}" for model in supported_models])
             yield with_position(
-                BuildError(
+                _UNAVAILABLE_VALUE.create(
                     message=(
                         f"Agent '{agent_def.external_id}' model {agent_def.model!r} is not available in this "
                         f"CDF project. Available models: {quoted_models}."
                     ),
-                    code="INVALID-VALUE",
                     fix="Use one of the available models for this CDF project.",
                     source_file=source_file,
                 ),
@@ -120,13 +135,12 @@ class AgentRuleSet(ToolkitRuleSet):
                     [f"{runtime_version!r}" for runtime_version in supported_runtime_versions]
                 )
                 yield with_position(
-                    BuildError(
+                    _UNAVAILABLE_VALUE.create(
                         message=(
                             f"Agent '{agent_def.external_id}' runtime version {agent_def.runtime_version!r} is not "
                             f"available in this CDF project. "
                             f"Available runtime versions: {quoted_runtime_versions}."
                         ),
-                        code="INVALID-VALUE",
                         fix="Use one of the available runtime versions for this CDF project.",
                         source_file=source_file,
                     ),
@@ -145,12 +159,11 @@ class AgentRuleSet(ToolkitRuleSet):
                 )
                 if has_capability is False:
                     yield with_position(
-                        BuildError(
+                        _UNSUPPORTED_FIELD.create(
                             message=(
                                 f"Agent '{agent_def.external_id}' runtime version {effective_runtime_version!r} "
                                 f"does not support the '{requirement.field_name}' field."
                             ),
-                            code="INVALID-FIELD",
                             fix=(
                                 f"Use a runtime version that supports '{requirement.field_name}', "
                                 f"or remove the '{requirement.field_name}' field."
@@ -163,12 +176,11 @@ class AgentRuleSet(ToolkitRuleSet):
         max_tools = availability.max_tools_per_agent
         if agent_def.tools is not None and max_tools is not None and len(agent_def.tools) > max_tools:
             yield with_position(
-                BuildError(
+                _TOO_MANY_TOOLS.create(
                     message=(
                         f"Agent '{agent_def.external_id}' has {len(agent_def.tools)} tools, "
                         f"which exceeds the maximum of {max_tools} tools per agent for this CDF project."
                     ),
-                    code="EXCEEDED-LIMIT",
                     fix=f"Reduce the number of tools to at most {max_tools}.",
                     source_file=source_file,
                 ),

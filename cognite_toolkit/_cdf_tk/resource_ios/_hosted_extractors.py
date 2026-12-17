@@ -47,6 +47,7 @@ from cognite_toolkit._cdf_tk.exceptions import ToolkitNotSupported
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import ResourceIO, WarningHandler
 from cognite_toolkit._cdf_tk.resource_ios._data_organization import DataSetsIO
 from cognite_toolkit._cdf_tk.resource_ios._datamodel import SpaceIO
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 from cognite_toolkit._cdf_tk.utils import calculate_secure_hash, humanize_collection
 from cognite_toolkit._cdf_tk.utils.cdf import read_auth
 from cognite_toolkit._cdf_tk.yaml_classes import (
@@ -56,6 +57,13 @@ from cognite_toolkit._cdf_tk.yaml_classes import (
     HostedExtractorSourceYAML,
 )
 from cognite_toolkit._cdf_tk.yaml_classes.hosted_extractor_job import CustomFormat, DataModelFormat
+
+_MQTT_SOURCE_NOT_CREATED = WarningRule(
+    code="UNSUPPORTED-RESOURCE-CREATION",
+    resource_types=("HostedExtractorSource",),
+    context="Deploy",
+    reported_when="The Cognite Toolkit doesn't create MQTT broker sources. Create them through the CDF API.",
+)
 
 
 @final
@@ -144,7 +152,7 @@ class HostedExtractorSourceIO(
                 to_create.append(item)
         if to_skip:
             self._warn(
-                "UNSUPPORTED-RESOURCE-CREATION",
+                _MQTT_SOURCE_NOT_CREATED,
                 f"{len(to_skip)} MQTT broker sources will not be created by Toolkit. You will need to create them manually through the CDF API, Toolkit can update them once they are created. "
                 "The reason is that MQTT broker responses return auth information in the response. If you had created them through Toolkit this would be lost. "
                 f"The following MQTT broker sources will not be created: {humanize_collection(to_skip)}",

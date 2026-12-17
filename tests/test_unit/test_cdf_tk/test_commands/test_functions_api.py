@@ -10,7 +10,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.function import (
     FunctionResponse,
     FunctionsActivation,
 )
-from cognite_toolkit._cdf_tk.commands.functions_api import FunctionsAPICommand
+from cognite_toolkit._cdf_tk.commands.api_commands.functions_api import FunctionsAPICommand
 from cognite_toolkit._cdf_tk.exceptions import ToolkitMissingResourceError
 
 

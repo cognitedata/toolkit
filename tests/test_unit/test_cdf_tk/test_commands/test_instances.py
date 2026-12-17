@@ -4,7 +4,7 @@ import pytest
 
 from cognite_toolkit._cdf_tk.client.identifiers import ViewId
 from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import NodeResponse
-from cognite_toolkit._cdf_tk.commands.instances import InstancesAPICommand
+from cognite_toolkit._cdf_tk.commands.api_commands.instances import InstancesAPICommand
 from cognite_toolkit._cdf_tk.exceptions import ToolkitValueError
 
 

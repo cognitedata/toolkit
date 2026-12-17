@@ -6,10 +6,18 @@ from pydantic import BaseModel
 from pydantic.alias_generators import to_camel
 
 from cognite_toolkit._cdf_tk.client._resource_base import Identifier
+from cognite_toolkit._cdf_tk.rule_registry import RecommendationRule
 
 if TYPE_CHECKING:
     from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning, Recommendation
     from cognite_toolkit._cdf_tk.resource_ios import ResourceType
+
+_UNGOVERNED_RESOURCE = RecommendationRule(
+    code="UNGOVERNED-RESOURCE",
+    resource_types=("All",),
+    context="Build",
+    reported_when="The resource isn't assigned to a data set, or to a space for resources that support spaces.",
+)
 
 
 class BaseModelResource(BaseModel, alias_generator=to_camel, extra="forbid", defer_build=True): ...
@@ -40,7 +48,6 @@ class ToolkitResource(BaseModelResource):
         if supports_space and getattr(self, "space", None) is not None:
             return []
         # Lazy import to avoid circular dependency (yaml_classes → commands.build_v2 → resource_ios → yaml_classes).
-        from cognite_toolkit._cdf_tk.data_classes._insights import Recommendation
         from cognite_toolkit._cdf_tk.rules._base import quote_identifier
 
         kind = resource_type.kind
@@ -50,7 +57,7 @@ class ToolkitResource(BaseModelResource):
         else:
             message = f"{kind} {quote_identifier(self.as_id())} is not assigned to a data set."
             fix = f"Set 'dataSetExternalId' on the {kind}."
-        return [Recommendation(code="UNGOVERNED-RESOURCE", message=message, fix=fix, source_file=source_file)]
+        return [_UNGOVERNED_RESOURCE.create(message=message, fix=fix, source_file=source_file)]
 
 
 T_Resource = TypeVar("T_Resource", bound=ToolkitResource)

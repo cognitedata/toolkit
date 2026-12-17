@@ -39,6 +39,7 @@ data:
   coreTimeseriesCollection:
   - color: '#6929c4'
     createdAt: 1688642098750
+    customUnitLabel: knots
     displayMode: lines
     enabled: true
     id: 050ac967-54a1-45f7-8ab8-d010010057de
@@ -53,13 +54,22 @@ data:
     range:
     - -0.008
     - 0.247
+    statisticsCalls:
+    - callDate: 1758115539232
+      callId: 01a51c56-635c-43a3-b131-dc2692b13e04
+      hash: -1710829213
     type: coreTimeseries
+    unit: ''
     viewReference:
       externalId: CogniteTimeSeries
       space: cdf_cdm
       version: v1
   - color: '#009d9a'
     createdAt: 1688642418968
+    dataProfilingCalls:
+    - callDate: 1689604748047
+      callId: 7d9dd56b-1be6-4c50-8ad6-b8a518fbb153
+      hash: 1288124168
     displayMode: lines
     enabled: true
     id: b30c0898-929d-4cc4-bd4a-fa3ad0cb339d
@@ -74,7 +84,12 @@ data:
     range:
     - -0.5530371237350451
     - 27.33133474719185
+    statisticsCalls:
+    - callDate: 1764940311954
+      callId: cdee2eb8-3a80-48df-a085-c0213256e02b
+      hash: -96544781
     type: coreTimeseries
+    unit: C
     viewReference:
       externalId: CogniteTimeSeries
       space: cdf_cdm

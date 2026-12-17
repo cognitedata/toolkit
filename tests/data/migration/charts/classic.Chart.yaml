@@ -118,7 +118,7 @@ data:
   timeSeriesCollection:
   - color: '#6929c4'
     createdAt: 1688642098750
-    customUnitLabel: ''
+    customUnitLabel: knots
     description: Speed of sea water (current)
     displayMode: lines
     enabled: true

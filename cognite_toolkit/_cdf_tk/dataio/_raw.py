@@ -18,7 +18,7 @@ from cognite_toolkit._cdf_tk.utils.dtype_conversion import (
     infer_data_type_from_json_value,
     merge_data_types,
 )
-from cognite_toolkit._cdf_tk.utils.fileio import MultiFileReader, SchemaColumn
+from cognite_toolkit._cdf_tk.utils.fileio import MultiFileReader, SchemaColumn, part_sort_key
 from cognite_toolkit._cdf_tk.utils.useful_types import DataType, JsonVal
 
 from ._base import (
@@ -264,7 +264,7 @@ class RawIO(
             return
         data_name = "row" if reader.is_table else "line"
         # Validate that the key exists in all files
-        for input_file in sorted(reader.input_files, key=reader._part_no):
+        for input_file in sorted(reader.input_files, key=part_sort_key):
             iterable = reader.create_reader(input_file).read_chunks()
             try:
                 first = next(iterable)

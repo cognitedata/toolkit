@@ -1,6 +1,5 @@
 import csv
 import json
-import re
 import sqlite3
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
@@ -22,6 +21,7 @@ from cognite_toolkit._cdf_tk.utils.useful_types import JsonVal
 
 from ._base import SQLITE_METADATA_TABLE, FileIO, SchemaColumn, SQLiteTable, quote_sqlite_identifier
 from ._compression import COMPRESSION_BY_SUFFIX, Compression
+from ._filename import part_sort_key
 
 
 class FileReader(FileIO, ABC):
@@ -82,8 +82,6 @@ class MultiFileReader(FileReader):
         table (str | None): The table to read when the input files are SQLite databases.
     """
 
-    PART_PATTERN = re.compile(r"part-(\d{4})$")
-
     def __init__(
         self, input_files: Sequence[Path], schema: Sequence[SchemaColumn] | None = None, table: str | None = None
     ) -> None:
@@ -125,15 +123,9 @@ class MultiFileReader(FileReader):
         return reader_cls(input_file)
 
     def read_chunks(self) -> Iterator[dict[str, JsonVal]]:
-        for input_file in sorted(self.input_files, key=self._part_no):
+        for input_file in sorted(self.input_files, key=part_sort_key):
             self.current_file = input_file
             yield from self.create_reader(input_file).read_chunks()
-
-    def _part_no(self, path: Path) -> int:
-        match = self.PART_PATTERN.search(path.stem)
-        if match:
-            return int(match.group(1))
-        return 99999
 
     def _read_chunks_from_file(self, file: TextIOWrapper) -> Iterator[dict[str, JsonVal]]:
         raise NotImplementedError("This method is not used in MultiFileReader.")

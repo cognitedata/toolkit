@@ -14,6 +14,7 @@ import yaml
 from _pytest.monkeypatch import MonkeyPatch
 from packaging.version import Version
 from questionary import Choice
+from rich import print as rich_print
 
 from cognite_toolkit._cdf_tk.commands._changes import Changes
 from cognite_toolkit._cdf_tk.commands.build_v2._module_parser import ModuleParser
@@ -201,6 +202,35 @@ class TestModulesCommand:
 
         assert new_yaml_file_count > yaml_file_count, "Expected new yaml files to be created"
 
+    def test_add_with_custom_named_config_yaml(self, tmp_path: Path, modules_command_with_cached_download) -> None:
+        cmd = modules_command_with_cached_download(
+            print_warning=True, skip_tracking=True, module_source_dir=COMPLETE_ORG_MODULES
+        )
+        my_org = tmp_path / "my_org"
+        (my_org / "modules").mkdir(parents=True)
+        (my_org / "config.development.yaml").write_text(
+            "environment:\n  name: development\n  project: my-project\n  validation-type: dev\n"
+            "  selected:\n    - modules/\nvariables:\n  modules: {}\n"
+        )
+
+        def select_package(choices) -> Package:
+            selected_package = next((c for c in choices if "complete organization" in c.title.lower()), None)
+            assert selected_package is not None
+            return selected_package.value
+
+        def select_module(choices: list[Choice]) -> list:
+            selected_module = next((c for c in choices if "my_example_module" == c.title), None)
+            assert selected_module is not None
+            return [selected_module.value]
+
+        with MockQuestionary(ModulesCommand.__module__, [select_package, select_module, False, False]):
+            cmd.add(my_org)
+
+        assert not (my_org / "config.dev.yaml").exists()
+        config = yaml.safe_load((my_org / "config.development.yaml").read_text())
+        assert config["environment"]["name"] == "development"
+        assert "my_example_module" in str(config["variables"]["modules"])
+
     def test_init_interactive_offers_empty_package(self, tmp_path: Path) -> None:
         cmd = ModulesCommand(print_warning=False, skip_tracking=True, module_source_dir=COMPLETE_ORG_MODULES)
 
@@ -375,14 +405,28 @@ class TestModulesCommand:
         # Clean up
         shutil.rmtree(mock_module_dir)
 
-    def test_list_json_output_is_parseable(self, tmp_path: Path, monkeypatch: MonkeyPatch, capsys) -> None:
+    def test_list_json_sends_diagnostics_to_stderr(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         lineage = _module_list_lineage(tmp_path)
-        _patch_modules_list(monkeypatch, lineage)
 
-        cmd = ModulesCommand(print_warning=False, skip_tracking=True)
+        def fake_verify(*_: object) -> None:
+            rich_print("WARNING: directory check")
+
+        def fake_tmp_build(*_: object, **__: object) -> BuildLineage:
+            rich_print("WARNING: build diagnostic")
+            return lineage
+
+        monkeypatch.setattr("cognite_toolkit._cdf_tk.commands.modules.verify_module_directory", fake_verify)
+        monkeypatch.setattr("cognite_toolkit._cdf_tk.commands.modules.BuildV2Command.tmp_build", fake_tmp_build)
+
+        cmd = ModulesCommand(skip_tracking=True)
         cmd.list(organization_dir=tmp_path, build_env_name="dev", output_format="json")
 
-        payload = json.loads(capsys.readouterr().out)
+        captured = capsys.readouterr()
+        payload = json.loads(captured.out)
+        assert "WARNING: directory check" in captured.err
+        assert "WARNING: build diagnostic" in captured.err
         assert payload == {
             "environment": "dev",
             "insights_summary": {

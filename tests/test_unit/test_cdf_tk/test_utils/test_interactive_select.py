@@ -430,11 +430,11 @@ class TestRawTableSelect:
                 RAWDatabaseResponse(name=f"Database{i}", created_time=1) for i in range(1, 4)
             ]
             client.raw.tables.list.return_value = [
-                RAWTableResponse(name=f"Table{i}", created_time=1, db_name="Database3") for i in range(1, 24)
+                RAWTableResponse(name=f"Table{i:02d}", created_time=1, db_name="Database3") for i in range(1, 24)
             ]
             selected = RawTableInteractiveSelect(client, "test_operation").select_tables()
 
-        assert selected == [RawTableId(db_name="Database3", name=f"Table{i}") for i in range(1, 24, 2)]
+        assert selected == [RawTableId(db_name="Database3", name=f"Table{i:02d}") for i in range(1, 24, 2)]
 
 
 class TestInteractiveCanvasSelect:
@@ -1211,6 +1211,22 @@ class TestThreeDInteractiveSelect:
             result = selector.select_three_d_models()
         assert len(result) == 1
         assert result[0].name == "Model 2"
+
+    def test_select_both_published_and_unpublished(self) -> None:
+        def select_both(choices: list[Choice]) -> Any:
+            return next(c for c in choices if c.title == "Both published and unpublished models").value
+
+        answers = ["classic", select_both, lambda choices: [choices[0].value]]
+        with (
+            monkeypatch_toolkit_client() as client,
+            MockQuestionary(ThreeDInteractiveSelect.__module__, answers),
+        ):
+            client.three_d.models_classic.list.return_value = [
+                ThreeDModelClassicResponse(name="CAD", id=1, created_time=1)
+            ]
+            ThreeDInteractiveSelect(client, "migrate").select_three_d_models()
+
+        assert client.three_d.models_classic.list.call_args.kwargs["published"] is None
 
 
 class TestImage360CollectionInteractiveSelect:

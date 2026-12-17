@@ -51,6 +51,7 @@ from cognite_toolkit._cdf_tk.dataio.selectors import (
     InstanceViewSelector,
     RawTableSelector,
     RecordContainerSelector,
+    SelectedTable,
     Selector,
     SelectorAdapter,
     SequenceRowSelector,
@@ -464,6 +465,24 @@ class TestDataSelectors:
         loaded = SelectorAdapter.validate_python(data)
         assert loaded.model_dump() == instance.model_dump()
         assert type(loaded) is type(instance)
+
+    def test_find_data_files_ignores_files_sharing_prefix(self, tmp_path: Path) -> None:
+        selector = RawTableSelector(table=SelectedTable(db_name="my_db", table_name="well"))
+        manifest_file = tmp_path / "well.Manifest.yaml"
+        filenames = [
+            "well.Manifest.yaml",
+            "well.RawRows.csv",
+            "well-part-0000.RawRows.ndjson",
+            "wellbore.Manifest.yaml",
+            "wellbore.RawRows.csv",
+            "well_header-part-0000.RawRows.ndjson",
+        ]
+        for filename in filenames:
+            (tmp_path / filename).touch()
+
+        files = selector.find_data_files(tmp_path, manifest_file)
+
+        assert sorted(file.name for file in files) == ["well-part-0000.RawRows.ndjson", "well.RawRows.csv"]
 
     @pytest.mark.parametrize("enabled", [True, False])
     def test_alpha_selector_requires_flag(self, enabled: bool, monkeypatch: MonkeyPatch) -> None:

@@ -12,8 +12,10 @@ import pytest
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client._resource_base import ResponseResource, T_ResponseResource
+from cognite_toolkit._cdf_tk.client.api.agent_project_config import AgentProjectConfigAPI
 from cognite_toolkit._cdf_tk.client.api.alert_channels import AlertChannelsAPI
 from cognite_toolkit._cdf_tk.client.api.annotations import AnnotationsAPI
+from cognite_toolkit._cdf_tk.client.api.applications import ApplicationsAPI
 from cognite_toolkit._cdf_tk.client.api.apps import AppsAPI
 from cognite_toolkit._cdf_tk.client.api.chart_scheduled_calculations import ChartScheduledCalculationsAPI
 from cognite_toolkit._cdf_tk.client.api.charts_monitoring_job import ChartMonitoringJobsAPI
@@ -28,6 +30,14 @@ from cognite_toolkit._cdf_tk.client.api.datasets import DataSetsAPI
 from cognite_toolkit._cdf_tk.client.api.documents import DocumentsAPI
 from cognite_toolkit._cdf_tk.client.api.extraction_pipeline_config import ExtractionPipelineConfigsAPI
 from cognite_toolkit._cdf_tk.client.api.extraction_pipeline_runs import ExtractionPipelineRunsAPI
+from cognite_toolkit._cdf_tk.client.api.extractors import (
+    ExtractorReleasesAPI,
+    ExtractorsAPI,
+    ExtractorSolutionsAPI,
+    ExtractorSourceSystemsAPI,
+)
+from cognite_toolkit._cdf_tk.client.api.function_app_calls import FunctionAppCallsAPI
+from cognite_toolkit._cdf_tk.client.api.function_apps import FunctionAppsAPI
 from cognite_toolkit._cdf_tk.client.api.function_calls import FunctionCallsAPI
 from cognite_toolkit._cdf_tk.client.api.function_schedules import FunctionSchedulesAPI
 from cognite_toolkit._cdf_tk.client.api.functions import FunctionsAPI
@@ -44,6 +54,13 @@ from cognite_toolkit._cdf_tk.client.api.limits import LimitsAPI
 from cognite_toolkit._cdf_tk.client.api.location_filters import LocationFiltersAPI
 from cognite_toolkit._cdf_tk.client.api.metering import MeteringAPI
 from cognite_toolkit._cdf_tk.client.api.migration import ResourceViewMappingsAPI
+from cognite_toolkit._cdf_tk.client.api.organization_users import OrganizationUsersAPI
+from cognite_toolkit._cdf_tk.client.api.organizations import (
+    OrganizationAdminAPI,
+    OrganizationAdminProjectsAPI,
+    OrganizationProjectsAPI,
+    OrganizationsAPI,
+)
 from cognite_toolkit._cdf_tk.client.api.postgres_gateway_tables import PostgresGatewayTablesAPI
 from cognite_toolkit._cdf_tk.client.api.postgres_gateway_users import PostgresGatewayUsersAPI
 from cognite_toolkit._cdf_tk.client.api.principals import PrincipalLoginSessionsAPI, PrincipalsAPI
@@ -90,6 +107,7 @@ from cognite_toolkit._cdf_tk.client.api.workflow_versions import WorkflowVersion
 from cognite_toolkit._cdf_tk.client.cdf_client.api import CDFResourceAPI, Endpoint
 from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, RequestMessage, SuccessResponse, ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import (
+    ApplicationId,
     DataModelId,
     ExternalId,
     ExtractionPipelineConfigId,
@@ -113,9 +131,14 @@ from cognite_toolkit._cdf_tk.client.request_classes.filters import (
     WorkflowFilterItem,
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_project_config import (
+    AgentProjectConfigRequest,
+    SystemAgentExtensionContentRequest,
+)
 from cognite_toolkit._cdf_tk.client.resource_classes.annotation import AnnotationRequest, AnnotationResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.apm_config_v1 import APMConfigRequest, APMConfigResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.app import AppRequest, AppResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.application import ApplicationRequest
 from cognite_toolkit._cdf_tk.client.resource_classes.asset import AssetRequest, AssetResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.chart import ChartRequest, ChartResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.chart_monitoring_job import (
@@ -161,6 +184,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.extraction_pipeline_config 
     ExtractionPipelineConfigRequest,
     ExtractionPipelineConfigResponse,
 )
+from cognite_toolkit._cdf_tk.client.resource_classes.extractor import ExtractorReleaseResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.filemetadata import FileMetadataRequest, FileMetadataResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest, FunctionResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function_call import FunctionCallResponse
@@ -400,12 +424,26 @@ NOT_GENERIC_TESTED: Set[type[CDFResourceAPI]] = frozenset(
         LimitsAPI,
         # No create methods
         PrincipalsAPI,
+        # Read-only, tested in test_organization_users_list.
+        OrganizationUsersAPI,
         # Create payload is not a response resource, and delete is revoke.
         SessionAPI,
         PrincipalLoginSessionsAPI,
         UserProfilesAPI,
         # Metering is read-only (list/retrieve) and alpha.
         MeteringAPI,
+        # The extractor catalog is read-only and global, so it has no create, update, or delete.
+        ExtractorsAPI,
+        ExtractorReleasesAPI,
+        ExtractorSolutionsAPI,
+        ExtractorSourceSystemsAPI,
+        # Creating and deleting organizations and projects is not safe to do in a smoke test.
+        OrganizationsAPI,
+        OrganizationProjectsAPI,
+        OrganizationAdminAPI,
+        OrganizationAdminProjectsAPI,
+        # Org-scoped with a server-generated client ID, so there is no fixed example identifier.
+        ApplicationsAPI,
         # Search/list/aggregate only; no request examples for generic CRUDL.
         DocumentsAPI,
         # Special handling due to need for file Id and update.
@@ -438,6 +476,9 @@ NOT_GENERIC_TESTED: Set[type[CDFResourceAPI]] = frozenset(
         IntegrationErrorsAPI,
         # Needs a function deployed to test against
         FunctionCallsAPI,
+        # Beta, read-only and calls need a deployed function app.
+        FunctionAppsAPI,
+        FunctionAppCallsAPI,
         # Needs a 3D model processed
         ThreeDNodesAPI,
         ThreeDFilesAPI,
@@ -451,6 +492,8 @@ NOT_GENERIC_TESTED: Set[type[CDFResourceAPI]] = frozenset(
         PostgresGatewayUsersAPI,
         # Tables require a postgres gateway user and a RAW table.
         PostgresGatewayTablesAPI,
+        # Singleton project-level config with no delete endpoint; systemAgentExtensions is feature-flagged.
+        AgentProjectConfigAPI,
     }
 )
 
@@ -2118,6 +2161,58 @@ class TestCDFResourceAPI:
             client.workflows.versions.delete([workflow_version_id])
             retry_api_call(lambda: client.workflows.delete([workflow_id]), timeout_seconds=10.0)
 
+    def test_organizations_read(self, toolkit_client: ToolkitClient) -> None:
+        client = toolkit_client
+        org = client.project.get_organization_id()
+        try:
+            retrieved = client.organizations.retrieve()
+        except ToolkitAPIError as e:
+            if e.code == 403:
+                pytest.skip("The smoke test principal is not an organization admin")
+            elif e.code == 401:
+                pytest.skip("The smoke test principal is not issued by CogIDP.")
+            raise
+        if retrieved.id != org:
+            raise EndpointAssertionError(
+                client.organizations._method_endpoint_map["retrieve"].path, f"Expected org {org}, got {retrieved.id}"
+            )
+        try:
+            client.organizations.list_children(limit=1)
+        except ToolkitAPIError as e:
+            raise EndpointAssertionError(
+                client.organizations._method_endpoint_map["list"].path, f"List child orgs failed: {e!s}"
+            ) from e
+        try:
+            client.organizations.projects.list(limit=1)
+        except ToolkitAPIError as e:
+            raise EndpointAssertionError(
+                client.organizations.projects._method_endpoint_map["list"].path, f"List projects failed: {e!s}"
+            ) from e
+
+        admin = client.organizations.admin
+        try:
+            admin_retrieved = admin.retrieve()
+        except ToolkitAPIError as e:
+            raise EndpointAssertionError(
+                admin._method_endpoint_map["retrieve"].path, f"Admin retrieve org failed: {e!s}"
+            ) from e
+        if admin_retrieved.id != org:
+            raise EndpointAssertionError(
+                admin._method_endpoint_map["retrieve"].path, f"Expected org {org}, got {admin_retrieved.id}"
+            )
+        try:
+            admin.list_children(limit=1)
+        except ToolkitAPIError as e:
+            raise EndpointAssertionError(
+                admin._method_endpoint_map["list"].path, f"Admin list child orgs failed: {e!s}"
+            ) from e
+        try:
+            admin.projects.list(limit=1)
+        except ToolkitAPIError as e:
+            raise EndpointAssertionError(
+                admin.projects._method_endpoint_map["list"].path, f"Admin list projects failed: {e!s}"
+            ) from e
+
     def test_rulesets_crudl(self, toolkit_client: ToolkitClient) -> None:
         client = toolkit_client
 
@@ -2559,6 +2654,15 @@ class TestCDFResourceAPI:
                 call_list_endpoint.path,
                 f"Expected listed calls to include {function_call.id}, got {[item.id for item in listed_calls]}",
             )
+
+    def test_function_apps_list(self, toolkit_client: ToolkitClient) -> None:
+        list_endpoint = toolkit_client.functions.apps._method_endpoint_map["list"]
+        try:
+            toolkit_client.functions.apps.list(limit=1)
+        except ToolkitAPIError as e:
+            if e.code in (403, 404):
+                pytest.skip(f"Function apps are not available in this project: {e!s}")
+            raise EndpointAssertionError(list_endpoint.path, f"Listing function apps failed: {e!s}") from e
 
     def test_search_config_crudls(self, toolkit_client: ToolkitClient) -> None:
         # Search Config does not support delete.
@@ -3095,6 +3199,17 @@ class TestCDFResourceAPI:
         # We do not test revoke session as it would revoke the session used for testing and
         # potentially cause issues for other tests.
 
+    def test_organization_users_list(self, toolkit_client: ToolkitClient) -> None:
+        list_endpoint = toolkit_client.organization_users._method_endpoint_map["list"]
+        try:
+            listed = toolkit_client.organization_users.list(limit=1)
+        except ToolkitAPIError as e:
+            if e.code in (401, 403):
+                pytest.skip(f"Not allowed to list organization users: {e!s}")
+            raise EndpointAssertionError(list_endpoint.path, f"Listing organization users failed: {e!s}") from None
+        if len(listed) != 1:
+            raise EndpointAssertionError(list_endpoint.path, f"Expected 1 listed organization user, got {len(listed)}")
+
     def test_user_profile_crudls(self, toolkit_client: ToolkitClient) -> None:
         client = toolkit_client
 
@@ -3157,6 +3272,72 @@ class TestCDFResourceAPI:
             raise EndpointAssertionError(
                 endpoints["retrieve"].path, f"Expected to retrieve meter {meter_id}, got {len(retrieved)} items"
             )
+
+    def test_openai_list_models(self, toolkit_client: ToolkitClient) -> None:
+        try:
+            models = toolkit_client.openai.list_models()
+        except ToolkitAPIError as e:
+            if e.code in (403, 404):
+                pytest.skip(f"OpenAI-compatible models API is not available in this project: {e!s}")
+            raise EndpointAssertionError("/ai/openai/models", f"Listing models failed: {e!s}") from None
+        if not models:
+            raise EndpointAssertionError("/ai/openai/models", "Expected at least one model")
+
+    def test_applications_crudl(self, toolkit_client: ToolkitClient) -> None:
+        applications = toolkit_client.applications
+        endpoints = applications._method_endpoint_map
+        request = ApplicationRequest(
+            name="toolkit_smoke_test_application", project_names=[toolkit_client.config.project]
+        )
+        application_id: ApplicationId | None = None
+        try:
+            try:
+                created = applications.create([request])
+            except ToolkitAPIError as e:
+                if e.code == 403:
+                    pytest.skip("Missing permission to create applications in the organization")
+                elif e.code == 401:
+                    pytest.skip("The smoke test principal is not issued by CogIDP.")
+                raise EndpointAssertionError(endpoints["create"].path, f"Creating application failed: {e!s}") from e
+            if len(created) != 1:
+                raise EndpointAssertionError(endpoints["create"].path, f"Expected 1 created item, got {len(created)}")
+            created_id = application_id = created[0].as_id()
+
+            self.assert_endpoint_method(
+                lambda: applications.retrieve([created_id]), "retrieve", endpoints["retrieve"], created_id
+            )
+
+            update = request.model_copy(
+                update={
+                    "id": created_id.id,
+                    "description": "Updated by the Toolkit smoke test",
+                    "allowed_origins": ["https://toolkit-smoke-test.example.com"],
+                }
+            )
+            self.assert_endpoint_method(
+                lambda: applications.update([update]), "update", endpoints["update"], created_id
+            )
+            retrieved = applications.retrieve([created_id])
+            if retrieved[0].description != update.description or retrieved[0].allowed_origins != update.allowed_origins:
+                raise EndpointAssertionError(endpoints["update"].path, "Updated application fields were not persisted")
+
+            try:
+                listed = applications.list(limit=None)
+            except ToolkitAPIError as e:
+                raise EndpointAssertionError(endpoints["list"].path, f"Listing applications failed: {e!s}") from e
+            if created_id not in {application.as_id() for application in listed}:
+                raise EndpointAssertionError(endpoints["list"].path, f"Created application {created_id} was not listed")
+
+            try:
+                applications.delete([created_id])
+            except ToolkitAPIError as e:
+                raise EndpointAssertionError(endpoints["delete"].path, f"Deleting application failed: {e!s}") from e
+            application_id = None
+            if applications.retrieve([created_id], ignore_unknown_ids=True):
+                raise EndpointAssertionError(endpoints["delete"].path, f"Application {created_id} was not deleted")
+        finally:
+            if application_id is not None:
+                best_effort_cleanup(lambda: applications.delete([application_id]))
 
     def test_statistics(self, toolkit_client: ToolkitClient) -> None:
         """Smoke-test project and space statistics endpoints (read-only)."""
@@ -3223,6 +3404,40 @@ class TestCDFResourceAPI:
             raise EndpointAssertionError(endpoints["retrieve"].path, f"Retrieving limit failed: {e!s}") from e
         if len(retrieved) != 1 or retrieved[0].as_id() != limit_id:
             raise EndpointAssertionError(endpoints["retrieve"].path, f"Expected {limit_id}, got {retrieved}")
+
+    def test_extractor_catalog(self, toolkit_client: ToolkitClient) -> None:
+        """Smoke-test the read-only extractor catalog: list and retrieve each API, and fetch one schema."""
+        extractors = toolkit_client.extractors
+
+        def list_and_retrieve(name: str, api: Any) -> Any:
+            endpoints = api._method_endpoint_map
+            try:
+                listed = api.list(limit=1)
+            except ToolkitAPIError as e:
+                raise EndpointAssertionError(endpoints["list"].path, f"Listing {name} failed: {e!s}") from e
+            if len(listed) != 1:
+                raise EndpointAssertionError(endpoints["list"].path, f"Expected 1 listed {name}, got {len(listed)}")
+            item_id = listed[0].as_id()
+            try:
+                retrieved = api.retrieve([item_id])
+            except ToolkitAPIError as e:
+                raise EndpointAssertionError(endpoints["retrieve"].path, f"Retrieving {name} failed: {e!s}") from e
+            if len(retrieved) != 1 or retrieved[0].as_id() != item_id:
+                raise EndpointAssertionError(endpoints["retrieve"].path, f"Expected {item_id}, got {retrieved}")
+            return listed[0]
+
+        list_and_retrieve("extractors", extractors)
+        list_and_retrieve("solutions", extractors.solutions)
+        list_and_retrieve("source systems", extractors.source_systems)
+        release: ExtractorReleaseResponse = list_and_retrieve("releases", extractors.releases)
+
+        schema_path = extractors._schema_path
+        try:
+            schema = extractors.schema(release.external_id, release.version)
+        except ToolkitAPIError as e:
+            raise EndpointAssertionError(schema_path, f"Getting schema for {release.as_id()} failed: {e!s}") from e
+        if not isinstance(schema, dict):
+            raise EndpointAssertionError(schema_path, f"Expected a JSON schema object, got {type(schema).__name__}")
 
     def test_documents_list_search_aggregate(self, toolkit_client: ToolkitClient) -> None:
         """Smoke-test Documents API list, search, and aggregate helpers (read-only)."""
@@ -3690,3 +3905,52 @@ class TestCDFResourceAPI:
             api.delete([result.as_id()], ignore_unknown_ids=True)
         except ToolkitAPIError:
             pass
+
+    def test_agent_project_config_retrieve_and_upsert(self, toolkit_client: ToolkitClient) -> None:
+        """Smoke-test the singleton Agent Project Config API (internal/beta)."""
+        client = toolkit_client
+        endpoints = client.agent_project_config._method_endpoint_map
+        try:
+            original = client.agent_project_config.retrieve()
+        except ToolkitAPIError as e:
+            if e.code in (403, 404):
+                pytest.skip(f"Agent project config API is not available on this project: {e!s}")
+            raise EndpointAssertionError(
+                endpoints["retrieve"].path, f"Retrieving agent project config failed: {e!s}"
+            ) from e
+
+        if original.external_id != client.config.project:
+            raise EndpointAssertionError(
+                endpoints["retrieve"].path,
+                f"Expected externalId {client.config.project!r}, got {original.external_id!r}",
+            )
+
+        updated_request = AgentProjectConfigRequest(
+            default_agent=original.default_agent,
+            system_agent_extensions=[
+                SystemAgentExtensionContentRequest(
+                    type="draft",
+                    additional_instructions="Smoke test draft extension.",
+                    additional_skills=[],
+                    additional_subagents=[],
+                )
+            ],
+        )
+        try:
+            try:
+                upserted = client.agent_project_config.upsert([updated_request])[0]
+            except ToolkitAPIError as e:
+                if e.code in (400, 403):
+                    pytest.skip(f"Agent project config upsert is not enabled or permitted on this project: {e!s}")
+                raise EndpointAssertionError(
+                    endpoints["upsert"].path, f"Upserting agent project config failed: {e!s}"
+                ) from e
+            if not upserted.system_agent_extensions or upserted.system_agent_extensions[0].type != "draft":
+                raise EndpointAssertionError(
+                    endpoints["upsert"].path, f"Expected draft extension in response, got {upserted}"
+                )
+        finally:
+            try:
+                client.agent_project_config.upsert([original.as_request_resource()])
+            except ToolkitAPIError:
+                pass

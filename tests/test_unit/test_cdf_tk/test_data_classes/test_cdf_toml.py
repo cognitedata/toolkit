@@ -16,6 +16,20 @@ class TestCDFToml:
 
         assert config.modules.version == _version.__version__
 
+    def test_feature_flags_rename_warning_goes_to_stderr(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / CDFToml.file_name).write_text(
+            f'[modules]\nversion = "{_version.__version__}"\n\n[feature_flags]\nmodules-list-json = true\n',
+            encoding="utf-8",
+        )
+
+        CDFToml.load(tmp_path, use_singleton=False)
+
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "'feature_flags' section has been renamed" in captured.err
+
     @pytest.mark.parametrize(
         "invalid_toml_content, expected_error_message",
         [

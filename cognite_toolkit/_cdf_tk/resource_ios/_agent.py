@@ -17,10 +17,17 @@ from cognite_toolkit._cdf_tk.client.resource_classes.group import (
 )
 from cognite_toolkit._cdf_tk.constants import BUILD_FOLDER_ENCODING
 from cognite_toolkit._cdf_tk.exceptions import ToolkitCycleError
-from cognite_toolkit._cdf_tk.resource_ios._base_ios import FailedReadExtra, ReadExtra, ResourceIO, SuccessExtra
+from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
+    INVALID_REFERENCED_FILE_CONTENT,
+    FailedReadExtra,
+    ReadExtra,
+    ResourceIO,
+    SuccessExtra,
+)
 from cognite_toolkit._cdf_tk.resource_ios._datamodel import DataModelIO, SpaceIO
 from cognite_toolkit._cdf_tk.resource_ios._function import FunctionIO
 from cognite_toolkit._cdf_tk.resource_ios._skill import SkillIO
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.utils import (
     calculate_hash,
     read_yaml_content,
@@ -41,6 +48,14 @@ from cognite_toolkit._cdf_tk.yaml_classes.agent import (
 )
 
 T_Agent = TypeVar("T_Agent", bound=Agent)
+
+
+_MISSING_FILE = ErrorRule(
+    code="MISSING-REFERENCED-FILE",
+    resource_types=("Agent",),
+    context="Build",
+    reported_when="The instructions file, tools file, or Python code file is missing.",
+)
 
 
 @final
@@ -134,7 +149,7 @@ class AgentIO(ResourceIO[ExternalId, AgentRequest, AgentResponse, AgentYAML]):
         if not instructions_file.is_file():
             yield FailedReadExtra(
                 source_path=instructions_file,
-                code="MISSING-REFERENCED-FILE",
+                rule=_MISSING_FILE,
                 error=f"Instructions file {instructions_file.as_posix()} not found or is not a file",
             )
             return
@@ -163,7 +178,7 @@ class AgentIO(ResourceIO[ExternalId, AgentRequest, AgentResponse, AgentYAML]):
             if not tools_file.is_file():
                 yield FailedReadExtra(
                     source_path=tools_file,
-                    code="MISSING-REFERENCED-FILE",
+                    rule=_MISSING_FILE,
                     error=f"Tools file {tools_file.as_posix()} not found or is not a file",
                 )
                 continue
@@ -173,7 +188,7 @@ class AgentIO(ResourceIO[ExternalId, AgentRequest, AgentResponse, AgentYAML]):
             if parsed_content is None:
                 yield FailedReadExtra(
                     source_path=tools_file,
-                    code="INVALID-FILE-CONTENT",
+                    rule=INVALID_REFERENCED_FILE_CONTENT,
                     error=f"Tools file {tools_file.as_posix()} is not valid YAML",
                 )
                 continue
@@ -231,7 +246,7 @@ class AgentIO(ResourceIO[ExternalId, AgentRequest, AgentResponse, AgentYAML]):
         if not code_file.is_file():
             return FailedReadExtra(
                 source_path=code_file,
-                code="MISSING-REFERENCED-FILE",
+                rule=_MISSING_FILE,
                 error=f"Python code file {code_file.as_posix()} not found or is not a file",
             )
         content = safe_read(code_file, encoding=BUILD_FOLDER_ENCODING)

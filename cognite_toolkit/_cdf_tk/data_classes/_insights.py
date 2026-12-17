@@ -3,7 +3,7 @@ import io
 import json
 from collections import Counter, UserList, defaultdict
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias, TypeVar, cast
+from typing import Annotated, Any, ClassVar, Literal, Self, TypeVar, cast
 
 from pydantic import (
     BaseModel,
@@ -18,6 +18,7 @@ from pydantic_core.core_schema import ValidationInfo
 from cognite_toolkit._cdf_tk.constants import BUILD_FOLDER_ENCODING
 from cognite_toolkit._cdf_tk.data_classes._types import URL, AbsoluteFilePath
 from cognite_toolkit._cdf_tk.exceptions import ToolkitValidationError
+from cognite_toolkit._cdf_tk.rule_registry import InsightCode
 from cognite_toolkit._cdf_tk.utils.file import format_insight_source_file, relative_to_modules
 
 ERROR_TYPE: Literal["Error"] = "Error"
@@ -25,51 +26,6 @@ WARNING_TYPE: Literal["Warning"] = "Warning"
 RECOMMENDATION_TYPE: Literal["Recommendation"] = "Recommendation"
 T_Insight = TypeVar("T_Insight", bound="InsightDefinition")
 PATH_SEP_CSV = " | "  # Separator for multiple source files in CSV output
-
-# See technical_decision_log/TDL-0005-insight-code-naming.md for the code conventions.
-InsightCode: TypeAlias = Literal[
-    "ANTI-PATTERN",
-    "BLOCKED-RESOURCE",
-    "DEGRADED-PERFORMANCE",
-    "DEPRECATED-FEATURE",
-    "DUPLICATED-IDENTIFIER",
-    "EXCEEDED-LIMIT",
-    "FAILED-REQUEST",
-    "FAILING-JOB",
-    "INVALID-CREDENTIALS",
-    "INVALID-FIELD",
-    "INVALID-FILE-CONTENT",
-    "INVALID-FILE-SUFFIX",
-    "INVALID-REFERENCED-PROPERTY",
-    "INVALID-REFERENCED-RESOURCE",
-    "INVALID-REQUIREMENTS",
-    "INVALID-RESOURCE-CHANGE",
-    "INVALID-VALUE",
-    "INVALID-VARIABLE-PATH",
-    "INVALID-VARIABLE-TYPE",
-    "MISSING-CREDENTIALS",
-    "MISSING-FILE-SUFFIX",
-    "MISSING-READ-ACCESS",
-    "MISSING-REFERENCED-DIRECTORY",
-    "MISSING-REFERENCED-FILE",
-    "MISSING-REFERENCED-PROPERTY",
-    "MISSING-REFERENCED-RESOURCE",
-    "MISSING-VALUE",
-    "NONEMPTY-RESOURCE",
-    "REDUNDANT-PROPERTY",
-    "UNGOVERNED-RESOURCE",
-    "UNREADABLE-FILE",
-    "UNRECOGNIZED-FIELD",
-    "UNRECOGNIZED-VALUE",
-    "UNRESOLVED-VARIABLE",
-    "UNSUPPORTED-RESOURCE-CREATION",
-    "UNSUPPORTED-RESOURCE-REMOVAL",
-    "UNTRIGGERED-RESOURCE",
-    "UNUSED-RESOURCE",
-    "UNVERIFIED-CREDENTIALS",
-    "UNVERIFIED-REFERENCED-PROPERTY",
-    "UNVERIFIED-REFERENCED-RESOURCE",
-]
 
 
 class InsightDefinition(BaseModel):

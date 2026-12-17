@@ -20,7 +20,7 @@ from cognite_toolkit._cdf_tk.client.request_classes.filters import (
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import CountAggregate
 from cognite_toolkit._cdf_tk.client.resource_classes.hosted_extractor_job import CustomFormat
-from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException, Recommendation
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException
 from cognite_toolkit._cdf_tk.resource_ios import (
     DataModelIO,
     ExtractionPipelineIO,
@@ -38,9 +38,31 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     ViewIO,
     WorkflowIO,
 )
+from cognite_toolkit._cdf_tk.rule_registry import RecommendationRule
 from cognite_toolkit._cdf_tk.rules import ValidationInput
 from cognite_toolkit._cdf_tk.rules._base import RuleSetStatus, ToolkitRuleSet
 from cognite_toolkit._cdf_tk.utils.time import datetime_to_ms
+
+_UNUSED_RESOURCE = RecommendationRule(
+    code="UNUSED-RESOURCE",
+    resource_types=(
+        "Workflow",
+        "Function",
+        "Hosted extractor job",
+        "Hosted extractor source",
+        "Hosted extractor destination",
+        "Hosted extractor mapping",
+        "Transformation",
+        "Space",
+        "View",
+        "Data model",
+        "Extraction pipeline",
+        "RAW database",
+        "RAW table",
+    ),
+    context="Check",
+    reported_when="The resource is older than the minimum age and isn't used.",
+)
 
 MAX_PARALLEL_REQUESTS = 8
 CHECK_ERRORS = (ToolkitAPIError, ValidationError)
@@ -187,8 +209,7 @@ class UnusedRuleSet(ToolkitRuleSet):
         for unused in unused_resources:
             display_name = unused.type.crud_cls(client).display_name
             identifiers_str = "\n - ".join(str(identifier) for identifier in unused.identifiers)
-            yield Recommendation(
-                code="UNUSED-RESOURCE",
+            yield _UNUSED_RESOURCE.create(
                 message=f"{len(unused.identifiers)} unused {display_name} found in CDF: {unused.message}",
                 source_url=unused.url,
                 fix=f"Delete the unused:\n - {identifiers_str}",
