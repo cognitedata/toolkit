@@ -23,7 +23,7 @@ from cognite_toolkit._cdf_tk.exceptions import (
 from cognite_toolkit._cdf_tk.tk_warnings import MediumSeverityWarning
 
 # Must match the values of OutputFormat in cognite_toolkit/_cdf_tk/data_classes/_output_format.py
-OutputFormatName = Literal["human", "json", "json-compact"]
+OutputFormatName = Literal["human", "json", "json-compact", "json-pretty"]
 
 
 @dataclass

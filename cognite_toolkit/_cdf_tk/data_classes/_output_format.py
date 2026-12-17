@@ -6,6 +6,7 @@ from enum import StrEnum
 from typing import Any
 
 from rich.console import Console
+from rich.json import JSON
 
 
 class OutputFormat(StrEnum):
@@ -18,6 +19,7 @@ class OutputFormat(StrEnum):
     human = "human"
     json = "json"
     json_compact = "json-compact"
+    json_pretty = "json-pretty"
 
     @property
     def is_json(self) -> bool:
@@ -29,8 +31,13 @@ class OutputFormat(StrEnum):
         return json.dumps(data, indent=2)
 
     def write(self, data: Any) -> None:
-        """Writes the data as JSON to stdout. Plain stdout is used to avoid Rich markup processing and line wrapping."""
-        sys.stdout.write(f"{self.dumps(data)}\n")
+        """Writes the data as JSON to stdout. Plain stdout is used for 'json' and 'json-compact' to avoid Rich
+        markup processing and line wrapping. 'json-pretty' uses Rich syntax highlighting, with soft wrap such that
+        the output stays valid JSON."""
+        if self is OutputFormat.json_pretty:
+            Console().print(JSON(self.dumps(data)), soft_wrap=True)
+        else:
+            sys.stdout.write(f"{self.dumps(data)}\n")
 
     def create_console(self) -> Console:
         return Console(markup=True, stderr=self.is_json)

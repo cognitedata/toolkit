@@ -15,8 +15,9 @@ OUTPUT_FORMAT_ARG: TypeAlias = Annotated[
     typer.Option(
         "--output-format",
         "-f",
-        help="Output format. 'human' is readable terminal output, 'json' is indented JSON, and 'json-compact' is "
-        "JSON without whitespace. With JSON, only the JSON document is written to stdout. "
+        help="Output format. 'human' is readable terminal output, 'json' is indented JSON, 'json-compact' is "
+        "JSON without whitespace, and 'json-pretty' is indented, syntax-highlighted JSON. "
+        "With JSON, only the JSON document is written to stdout. "
         "Defaults to 'default_output_format' in the 'cdf' section of cdf.toml, otherwise 'human'.",
         hidden=not Flags.OUTPUT_FORMAT.is_enabled(),
     ),
