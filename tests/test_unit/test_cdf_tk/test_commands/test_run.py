@@ -187,7 +187,7 @@ class TestRunTransformationV2:
         )
 
         result = RunTransformationV2Command().run_local(
-            env_vars_with_client, RUN_DATA, "dev", "tr_assets", config_yaml=RUN_DATA / "config.dev.yaml"
+            env_vars_with_client, RUN_DATA, "tr_assets", config_yaml=RUN_DATA / "config.dev.yaml"
         )
 
         assert result is True

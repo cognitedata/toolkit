@@ -212,15 +212,6 @@ class RunApp(typer.Typer):
                 help="Path to organization directory with the modules. This is used to search for available transformations.",
             ),
         ] = CDF_TOML.cdf.default_organization_dir,
-        env_name: Annotated[
-            str | None,
-            typer.Option(
-                "--env",
-                "-e",
-                hidden=True,
-                help="Name of the build environment to use. If not provided, the default environment will be used.",
-            ),
-        ] = CDF_TOML.cdf.default_env,
         config_yaml: Annotated[
             Path | None,
             typer.Option(
@@ -247,14 +238,6 @@ class RunApp(typer.Typer):
                 help="Maximum number of rows to read from each data source.",
             ),
         ] = 100,
-        verbose: Annotated[
-            bool,
-            typer.Option(
-                "--verbose",
-                "-v",
-                help="Turn on to get more verbose output when running the command",
-            ),
-        ] = False,
     ) -> None:
         """Run the query of a transformation defined in your local modules as a preview in CDF.
 
@@ -275,7 +258,6 @@ class RunApp(typer.Typer):
             lambda: cmd.run_local(
                 env_vars,
                 organization_dir,
-                env_name,
                 external_id,
                 config_yaml=config_yaml,
                 limit=limit,

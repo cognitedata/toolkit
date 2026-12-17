@@ -812,16 +812,12 @@ class RunTransformationV2Command(ToolkitCommand):
         self,
         env_vars: EnvironmentVariables,
         organization_dir: Path,
-        build_env_name: str | None,
         external_id: str | None = None,
         config_yaml: Path | None = None,
         limit: int | None = 100,
         source_limit: int | None = 100,
     ) -> bool:
         """Run the query of a transformation defined in the local modules as a preview in CDF."""
-        if organization_dir in {Path("."), Path("./")}:
-            organization_dir = Path.cwd()
-        verify_module_directory(organization_dir, build_env_name)
         client = env_vars.get_client()
 
         build_folder = BuildV2Command(print_warning=False, silent=True).tmp_build(organization_dir, config_yaml, client)
