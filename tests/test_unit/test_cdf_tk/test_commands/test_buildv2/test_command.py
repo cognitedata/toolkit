@@ -242,7 +242,7 @@ name: My Space
         missing_suffix = [i.source_file for i in folder.module_insights if i.code == "MISSING-FILE-SUFFIX"]
         assert missing_suffix == [unrelated_file]
 
-    @pytest.mark.parametrize("output_format", [OutputFormat.json, OutputFormat.json_compact])
+    @pytest.mark.parametrize("output_format", [OutputFormat.json, OutputFormat.json_compact, OutputFormat.json_pretty])
     def test_build_json_output(
         self, tmp_path: Path, output_format: OutputFormat, capsys: pytest.CaptureFixture[str]
     ) -> None:
