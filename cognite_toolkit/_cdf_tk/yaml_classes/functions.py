@@ -118,7 +118,7 @@ class DMFunctionsYAML(BaseFunctionsYAML):
 
 
 def _check_code_storage(data: Any) -> Any:
-    if isinstance(data, dict) and "dataSetExternalId" in data and "space" in data:
+    if isinstance(data, dict) and data.get("dataSetExternalId") is not None and data.get("space") is not None:
         raise ValueError("Only one of dataSetExternalId or space can be set, to store the function code.")
     return data
 
@@ -130,9 +130,9 @@ def _discriminate_function_type(data: Any) -> str | None:
     if isinstance(data, DMFunctionsYAML):
         return "dm"
     if isinstance(data, dict):
-        if "dataSetExternalId" in data:
+        if data.get("dataSetExternalId") is not None:
             return "classic"
-        if "space" in data:
+        if data.get("space") is not None:
             return "dm"
     return None
 
