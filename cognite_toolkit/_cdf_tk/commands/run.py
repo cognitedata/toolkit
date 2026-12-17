@@ -831,9 +831,9 @@ class RunTransformationV2Command(ToolkitCommand):
                 query, convert_to_string=False, limit=limit, source_limit=source_limit
             )
         except ToolkitAPIError as e:
-            print(f"[bold red]ERROR:[/] Could not run query of transformation {transformation_external_id}.")
-            print(e)
-            return False
+            raise ToolkitValueError(
+                f"Could not run query of transformation {transformation_external_id!r}: {e!s}"
+            ) from e
         self._print_query_result(transformation_external_id, result, "Local")
         return True
 
