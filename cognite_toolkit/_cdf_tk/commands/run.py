@@ -851,7 +851,10 @@ class RunTransformationV2Command(ToolkitCommand):
         if external_id is None:
             # Interactive mode
             external_id = questionary.select(
-                "Select transformation to run", choices=list(transformation_by_external_id.keys())
+                "Select transformation to run",
+                choices=list(transformation_by_external_id.keys()),
+                use_jk_keys=False,
+                use_search_filter=True,
             ).unsafe_ask()
         elif external_id not in transformation_by_external_id:
             raise ToolkitMissingResourceError(f"Could not find transformation with external id {external_id}")
