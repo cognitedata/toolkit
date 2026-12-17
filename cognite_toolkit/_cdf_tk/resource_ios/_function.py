@@ -86,7 +86,7 @@ def _normalize_dumped_function(client: ToolkitClient, dumped: dict[str, Any], lo
         if key not in local:
             # Server set default values
             dumped.pop(key, None)
-        elif isinstance(local.get(key), float) and local[key] < dumped.get(key, 0):
+        elif isinstance(local.get(key), int | float) and local[key] < dumped.get(key, 0):
             # On Azure and AWS, the server sets the CPU and Memory to the default values if the user
             # pass in lower values. We set this to match the local to avoid triggering a redeploy.
             # Note the user will get a warning about this when the function is created.
