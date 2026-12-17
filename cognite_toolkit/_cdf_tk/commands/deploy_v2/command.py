@@ -30,6 +30,7 @@ from cognite_toolkit._cdf_tk.client._resource_base import (
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import ContainerId, InternalId, RawTableId, SpaceId, ViewId
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest
+from cognite_toolkit._cdf_tk.client.resource_classes.function_app import FunctionAppRequest
 from cognite_toolkit._cdf_tk.client.resource_classes.group import AclType, AllScope, DataSetsAcl, DataSetScope, IDScope
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 from cognite_toolkit._cdf_tk.commands._utils import (
@@ -69,6 +70,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     RESOURCE_IO_BY_FOLDER_NAME,
     ContainerIO,
     EdgeIO,
+    FunctionAppIO,
     FunctionIO,
     GroupAllScopedIO,
     NodeIO,
@@ -1069,16 +1071,18 @@ class DeployV2Command(ToolkitCommand):
             (Cognite sandbox).
         """
 
-        if not isinstance(crud, FunctionIO):
+        if not isinstance(crud, FunctionIO | FunctionAppIO):
             minimum_scope = crud.get_minimum_scope(resources)
             if minimum_scope is None:
                 return False, False, False
             minimum_scopes = [minimum_scope]
         else:
-            # Special case for FunctionIO, as a function can be scoped to either a dataset or spaces,
+            # Special case for functions, as a function can be scoped to either a dataset or spaces,
             # so we need to check both.
-            # We know that all the resources are FunctionRequest, so we can safely cast here.
-            minimum_scopes = list(crud.get_minimum_scopes(cast(list[FunctionRequest], resources)))
+            # We know that all the resources are function requests, so we can safely cast here.
+            minimum_scopes = list(
+                FunctionIO.get_minimum_scopes(cast(list[FunctionRequest | FunctionAppRequest], resources))
+            )
             if not minimum_scopes:
                 return False, False, False
 

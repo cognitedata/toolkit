@@ -13,6 +13,7 @@ from pydantic_core.core_schema import FieldValidationInfo
 
 from cognite_toolkit._cdf_tk.client._resource_base import Identifier, T_Identifier, T_RequestResource
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest
+from cognite_toolkit._cdf_tk.client.resource_classes.function_app import FunctionAppRequest
 from cognite_toolkit._cdf_tk.constants import MODULES
 from cognite_toolkit._cdf_tk.data_classes._insights import (
     BuildError,
@@ -247,7 +248,7 @@ class BuiltResource(BaseModel):
                 f"Bug in Toolkit, built resource {self.build_path} has no data to convert to request for CRUD {crud}."
             )
         request = crud.load_resource(raw_list[0], is_dry_run=is_dry_run)
-        if isinstance(request, FunctionRequest):
+        if isinstance(request, FunctionRequest | FunctionAppRequest):
             request.function_code = FunctionIO.get_function_code_implicitly(self.source_path, request.as_id())
         return ValidatableResource(
             identifier=self.identifier,
