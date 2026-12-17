@@ -60,13 +60,14 @@ from cognite_toolkit._cdf_tk.constants import (
     HINT_LEAD_TEXT,
     MODULES,
 )
-from cognite_toolkit._cdf_tk.data_classes import CommandDisplay
+from cognite_toolkit._cdf_tk.data_classes import CommandDisplay, OutputFormat
 from cognite_toolkit._cdf_tk.data_classes._insights import (
     BuildError,
     BuildWarning,
     Insight,
     InsightDefinition,
     InsightList,
+    InsightListAdapter,
     Recommendation,
 )
 from cognite_toolkit._cdf_tk.data_classes._tracking_info import BuildTracking, ResourceBuildStat
@@ -176,25 +177,32 @@ class BuildV2Command(ToolkitCommand):
             BuildFolder: The result of the build, including the source files, source modules, and build folder.
 
         """
-        console = self.create_console(client)
+        console = self.create_console(client, display.output_format)
 
         # Track build duration
         build_start_time = datetime.now(UTC)
 
-        self.validate_build_parameters(parameters, console, sys.argv)
+        with display.output_format.human_output_to_stderr():
+            self.validate_build_parameters(parameters, console, sys.argv)
 
-        module_scan_result, selection_source, build_files = self.read_filesystem_and_find_modules(
-            parameters.organization_dir, parameters.config_yamls, parameters.user_selected_modules, parameters.operation
-        )
-
-        if display.header:
-            self._display_module_sources(
-                module_scan_result, console, parameters.verbose, selection_source, parameters.config_file_name
+            module_scan_result, selection_source, build_files = self.read_filesystem_and_find_modules(
+                parameters.organization_dir,
+                parameters.config_yamls,
+                parameters.user_selected_modules,
+                parameters.operation,
             )
 
-        self._prepare_build_directory(parameters.build_dir)
-        with display.progress_bar(console) as progress:
-            built_modules = self._build_modules(module_scan_result.modules, parameters.build_dir.resolve(), progress)
+            # With JSON output, the module summary is part of the JSON document.
+            if display.header and not display.output_format.is_json:
+                self._display_module_sources(
+                    module_scan_result, console, parameters.verbose, selection_source, parameters.config_file_name
+                )
+
+            self._prepare_build_directory(parameters.build_dir)
+            with display.progress_bar(console) as progress:
+                built_modules = self._build_modules(
+                    module_scan_result.modules, parameters.build_dir.resolve(), progress
+                )
 
         build_folder = BuildFolder(
             organization_dir=parameters.organization_dir.resolve(),
@@ -214,12 +222,21 @@ class BuildV2Command(ToolkitCommand):
             return build_folder
 
         self.post_build(
-            build_folder, ValidationResultList(), client, post_parameters, console, display.results, parameters.verbose
+            build_folder,
+            ValidationResultList(),
+            client,
+            post_parameters,
+            console,
+            display.results,
+            parameters.verbose,
+            display.output_format,
         )
         return build_folder
 
     @classmethod
-    def create_console(cls, client: ToolkitClient | None) -> Console:
+    def create_console(cls, client: ToolkitClient | None, output_format: OutputFormat = OutputFormat.human) -> Console:
+        if output_format.is_json:
+            return output_format.create_console()
         return client.console if client else Console(markup=True)
 
     def post_build(
@@ -231,6 +248,7 @@ class BuildV2Command(ToolkitCommand):
         console: Console | None = None,
         display: bool = True,
         verbose: bool = False,
+        output_format: OutputFormat = OutputFormat.human,
     ) -> None:
         """Performs post-build actions:
 
@@ -248,11 +266,12 @@ class BuildV2Command(ToolkitCommand):
             console: The console to use for displaying insights and build summary.
             display: Whether to display insights and build summary in the console.
             verbose: Whether to display verbose output in the console.
+            output_format: The format to display the insights and build summary in.
 
         Returns:
 
         """
-        console = console or self.create_console(client)
+        console = console or self.create_console(client, output_format)
         parameters = parameters or PostBuildParameters()
 
         # We report all insights in Mixpanel, but only display to the user the insights they have not ignored.
@@ -264,7 +283,9 @@ class BuildV2Command(ToolkitCommand):
         )
 
         insight_path = build_folder.build_dir / f"insights.{parameters.insight_format}"
-        if display:
+        if display and output_format.is_json:
+            output_format.write(self._build_summary_as_json(build_folder, validation_results, report_insights))
+        elif display:
             self.display_insights(report_insights, insight_path, console, verbose)
             self._display_build_summary(build_folder, validation_results, report_insights, console, verbose)
 
@@ -404,7 +425,11 @@ class BuildV2Command(ToolkitCommand):
         return selected
 
     def tmp_build(
-        self, organization_dir: Path, config_yaml: Path | None = None, client: ToolkitClient | None = None
+        self,
+        organization_dir: Path,
+        config_yaml: Path | None = None,
+        client: ToolkitClient | None = None,
+        output_format: OutputFormat = OutputFormat.human,
     ) -> BuildLineage:
         """Build modules to a temporary directory and cache lineage for incremental rebuilds.
 
@@ -414,7 +439,7 @@ class BuildV2Command(ToolkitCommand):
         modules that have changed since the last run. If a config YAML is passed and its
         content has changed, the entire cache is invalidated and all modules are rebuilt.
         """
-        console = self.create_console(client)
+        console = self.create_console(client, output_format)
         self.validate_build_parameters(
             BuildParameters(organization_dir=organization_dir, config_yamls=[config_yaml] if config_yaml else None),
             console,
@@ -463,7 +488,7 @@ class BuildV2Command(ToolkitCommand):
                 build_parameters,
                 context="stand-alone",
                 client=client,
-                display=CommandDisplay(header=False, results=False),
+                display=CommandDisplay(header=False, results=False, output_format=output_format),
             )
             cdf_project = client.config.project if client else None
             lineage = BuildLineage.from_build(
@@ -1847,11 +1872,11 @@ class BuildV2Command(ToolkitCommand):
         if not build_dir_display.endswith("/"):
             build_dir_display = f"{build_dir_display}/"
 
-        match max_severity:
-            case severity if severity < 15:
+        match cls._deploy_recommendation(max_severity):
+            case "ready-to-deploy":
                 border_color = AuraColor.GREEN.rich
                 recommendation = f"[{AuraColor.GREEN.rich}]✓[/] [bold]Ready to deploy.[/bold]\nNo critical errors found. You can proceed with deployment."
-            case severity if 15 <= severity <= 35:
+            case "proceed-with-caution":
                 recommendation = (
                     f"[{AuraColor.AMBER.rich}]![/] [bold]Proceed with caution.[/bold]\n"
                     "There are warnings that should be reviewed. Deployment may potentially fail for some resources."
@@ -1872,6 +1897,38 @@ class BuildV2Command(ToolkitCommand):
                 border_style=border_color,
             )
         )
+
+    @staticmethod
+    def _deploy_recommendation(
+        max_severity: int,
+    ) -> Literal["ready-to-deploy", "proceed-with-caution", "do-not-deploy"]:
+        if max_severity < 15:
+            return "ready-to-deploy"
+        if max_severity <= 35:
+            return "proceed-with-caution"
+        return "do-not-deploy"
+
+    @classmethod
+    def _build_summary_as_json(
+        cls, build_folder: BuildFolder, validation_results: ValidationResultList, insights: InsightList
+    ) -> dict[str, Any]:
+        """The JSON counterpart of the insights and build summary panels. All insights are included."""
+        resources = [resource for module in build_folder.built_modules for resource in module.resources]
+        max_severity = max((type(insight).severity for insight in insights), default=0)
+        return {
+            "build_dir": relative_to_if_possible(build_folder.build_dir).as_posix(),
+            "recommendation": cls._deploy_recommendation(max_severity),
+            "module_count": len(build_folder.built_modules),
+            "resource_count": len(resources),
+            "resource_type_count": len({resource.type for resource in resources}),
+            "insights_summary": insights.summary,
+            "insights": InsightListAdapter.dump_python(list(insights), mode="json"),
+            "validator_exceptions": [
+                {"validator": result.name, "message": error.message}
+                for result in validation_results
+                for error in result.errors
+            ],
+        }
 
     def _track_build_results(
         self, build_folder: BuildFolder, insights: InsightList, client: ToolkitClient | None = None

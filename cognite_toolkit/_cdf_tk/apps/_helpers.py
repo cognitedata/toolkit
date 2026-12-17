@@ -1,9 +1,31 @@
 import sys
+from pathlib import Path
+from typing import Annotated, TypeAlias
 
 import typer
 from rich import print
 
+from cognite_toolkit._cdf_tk.cdf_toml import CDFToml
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
+from cognite_toolkit._cdf_tk.data_classes import OutputFormat
+from cognite_toolkit._cdf_tk.feature_flags import Flags
+
+OUTPUT_FORMAT_ARG: TypeAlias = Annotated[
+    OutputFormat,
+    typer.Option(
+        "--output-format",
+        "-f",
+        help="Output format. 'human' is readable terminal output, 'json' is indented JSON, and 'json-compact' is "
+        "JSON without whitespace. With JSON, only the JSON document is written to stdout. "
+        "Defaults to 'default_output_format' in the 'cdf' section of cdf.toml, otherwise 'human'.",
+        hidden=not Flags.OUTPUT_FORMAT.is_enabled(),
+    ),
+]
+OUTPUT_FORMAT_DEFAULT = (
+    OutputFormat(CDFToml.load_module_context(Path.cwd()).cdf.default_output_format)
+    if Flags.OUTPUT_FORMAT.is_enabled()
+    else OutputFormat.human
+)
 
 
 def print_help_if_no_subcommand(ctx: typer.Context) -> None:

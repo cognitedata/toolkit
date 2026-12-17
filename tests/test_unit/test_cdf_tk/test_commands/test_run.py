@@ -47,6 +47,7 @@ from cognite_toolkit._cdf_tk.commands import (
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes import BuildLineage
 from cognite_toolkit._cdf_tk.commands.run import FunctionCallArgs, RunTransformationV2Command
+from cognite_toolkit._cdf_tk.data_classes import OutputFormat
 from cognite_toolkit._cdf_tk.exceptions import AuthorizationError, ToolkitMissingResourceError, ToolkitValueError
 from tests.data import RUN_DATA
 from tests.test_unit.approval_client import ApprovalToolkitClient
@@ -193,6 +194,30 @@ class TestRunTransformationV2:
         assert result is True
         run_query_preview.assert_called_once_with(
             "SELECT externalId, name FROM `oid`.`assets`\n", convert_to_string=False, limit=100, source_limit=100
+        )
+
+    def test_run_local_json_output(
+        self,
+        toolkit_client_approval: ApprovalToolkitClient,
+        env_vars_with_client: EnvironmentVariables,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        toolkit_client_approval.mock_client.transformations.run_query_preview.return_value = SQLQueryResponse(
+            schema_=[Column(name="externalId", sql_type="STRING", type="STRING", nullable=True)],
+            results=[{"externalId": "my_asset"}],
+        )
+
+        RunTransformationV2Command().run_local(
+            env_vars_with_client,
+            RUN_DATA,
+            "tr_assets",
+            config_yaml=RUN_DATA / "config.dev.yaml",
+            output_format=OutputFormat.json_compact,
+        )
+
+        assert capsys.readouterr().out == (
+            '{"external_id":"tr_assets","columns":[{"name":"externalId","type":"STRING","nullable":true}],'
+            '"rows":[{"externalId":"my_asset"}],"row_count":1}\n'
         )
 
 

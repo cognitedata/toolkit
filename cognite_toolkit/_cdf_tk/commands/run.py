@@ -48,6 +48,7 @@ from cognite_toolkit._cdf_tk.commands import BuildV2Command
 from cognite_toolkit._cdf_tk.commands.auth import CLIENT_NAME, EnvironmentVariables
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes import BuildLineage, BuildVariable, ResourceLineageItem
 from cognite_toolkit._cdf_tk.constants import _RUNNING_IN_BROWSER
+from cognite_toolkit._cdf_tk.data_classes import OutputFormat
 from cognite_toolkit._cdf_tk.exceptions import (
     AuthorizationError,
     ToolkitFileNotFoundError,
@@ -816,26 +817,44 @@ class RunTransformationV2Command(ToolkitCommand):
         config_yaml: Path | None = None,
         limit: int | None = 100,
         source_limit: int | None = 100,
+        output_format: OutputFormat = OutputFormat.human,
     ) -> bool:
         """Run the query of a transformation defined in the local modules as a preview in CDF."""
         client = env_vars.get_client()
 
-        build_folder = BuildV2Command(print_warning=False, silent=True).tmp_build(organization_dir, config_yaml, client)
-        transformation_build = self._get_transformation(external_id, build_folder)
-        transformation_external_id = cast(ExternalId, transformation_build.identifier).external_id
-        query = self._load_query(transformation_build, build_folder, env_vars.dump())
-
-        print(f"Running query of transformation {transformation_external_id!r} as a preview...")
-        try:
-            result = client.transformations.run_query_preview(
-                query, convert_to_string=False, limit=limit, source_limit=source_limit
+        with output_format.human_output_to_stderr():
+            build_folder = BuildV2Command(print_warning=False, silent=True).tmp_build(
+                organization_dir, config_yaml, client, output_format
             )
-        except ToolkitAPIError as e:
-            raise ToolkitValueError(
-                f"Could not run query of transformation {transformation_external_id!r}: {e!s}"
-            ) from e
-        self._print_query_result(transformation_external_id, result, "Local")
+            transformation_build = self._get_transformation(external_id, build_folder)
+            transformation_external_id = cast(ExternalId, transformation_build.identifier).external_id
+            query = self._load_query(transformation_build, build_folder, env_vars.dump())
+
+            print(f"Running query of transformation {transformation_external_id!r} as a preview...")
+            try:
+                result = client.transformations.run_query_preview(
+                    query, convert_to_string=False, limit=limit, source_limit=source_limit
+                )
+            except ToolkitAPIError as e:
+                raise ToolkitValueError(
+                    f"Could not run query of transformation {transformation_external_id!r}: {e!s}"
+                ) from e
+        if output_format.is_json:
+            output_format.write(self._query_result_as_json(transformation_external_id, result))
+        else:
+            self._print_query_result(transformation_external_id, result, "Local")
         return True
+
+    @staticmethod
+    def _query_result_as_json(external_id: str, result: SQLQueryResponse) -> dict[str, Any]:
+        return {
+            "external_id": external_id,
+            "columns": [
+                {"name": column.name, "type": column.sql_type, "nullable": column.nullable} for column in result.schema_
+            ],
+            "rows": result.results,
+            "row_count": len(result.results),
+        }
 
     @staticmethod
     def _get_transformation(external_id: str | None, build_folder: BuildLineage) -> ResourceLineageItem:
