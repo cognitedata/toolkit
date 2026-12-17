@@ -23,6 +23,8 @@ class DevApp(typer.Typer):
         self.add_typer(RunApp(*args, **kwargs), name="run")
         if FeatureFlag.is_enabled(Flags.CREATE):
             self.command("create")(self.create)
+        if FeatureFlag.is_enabled(Flags.SCHEMA):
+            self.command("schema")(self.schema)
 
     @staticmethod
     def main(ctx: typer.Context) -> None:
@@ -91,3 +93,26 @@ class DevApp(typer.Typer):
                 verbose=verbose,
             )
         )
+
+    @staticmethod
+    def schema(
+        kind: Annotated[
+            str | None,
+            typer.Argument(
+                help="The kind to print the JSON Schema for, e.g. View or data_modeling.View. "
+                "Lists the available kinds if omitted.",
+            ),
+        ] = None,
+        variant: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--variant",
+                help="Keep only the selected alternatives where a field has several, by discriminator value, e.g. "
+                "--variant transformation for a WorkflowVersion task, or --variant float32 --variant text for "
+                "Container property types. Can be repeated. Without it, all alternatives are included.",
+            ),
+        ] = None,
+    ) -> None:
+        """Print the JSON Schema of a resource kind's YAML file. Never writes files."""
+        cmd = ResourcesCommand()
+        cmd.run(cmd.schema, kind, variant)

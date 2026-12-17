@@ -1,4 +1,5 @@
 import difflib
+import json
 import subprocess
 import types
 import typing
@@ -7,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 import questionary
 import typer
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from pydantic.fields import FieldInfo
 from questionary import Choice
 from rich import print
@@ -19,6 +20,7 @@ from cognite_toolkit._cdf_tk.commands.functions import get_scaffolds as _fn_scaf
 from cognite_toolkit._cdf_tk.resource_ios import RESOURCE_IO_LIST, ResourceIO
 from cognite_toolkit._cdf_tk.utils.collection import humanize_collection
 from cognite_toolkit._cdf_tk.utils.file import validate_safe_path, yaml_safe_dump
+from cognite_toolkit._cdf_tk.utils.json_schema import remove_titles, select_variants
 
 # Scaffold variants keyed by CRUD kind (casefold). Each entry is a list of
 # ScaffoldDef variants the user can choose from after the YAML is created.
@@ -92,7 +94,7 @@ class ResourcesCommand(ToolkitCommand):
                     f"[red]Ambiguous resource type '{kind}'. "
                     f"Did you mean: {humanize_collection(qualified_names)}?[/red]"
                 )
-                raise typer.Exit()
+                raise typer.Exit(code=1)
 
             all_names = list(by_qualified.keys()) + [k for k, v in by_kind.items() if len(v) == 1]
             close = difflib.get_close_matches(kind_lower, all_names)
@@ -106,7 +108,7 @@ class ResourcesCommand(ToolkitCommand):
             else:
                 available = sorted(self._qualified_name(c) for c in unique_cruds)
                 print(f"[red]Unknown resource type '{kind}'. Available types: {humanize_collection(available)}[/red]")
-            raise typer.Exit()
+            raise typer.Exit(code=1)
 
         return resolved_cruds
 
@@ -303,6 +305,32 @@ class ResourcesCommand(ToolkitCommand):
             lines.extend(body[first_optional:])
         return "\n".join(lines) + "\n"
 
+    @staticmethod
+    def _resource_dir(resource_crud: type[ResourceIO], module_path: Path) -> Path:
+        resource_dir = module_path / resource_crud.folder_name
+        if resource_crud.sub_folder_name:
+            resource_dir = resource_dir / resource_crud.sub_folder_name
+        return resource_dir
+
+    def schema(self, kind: str | None = None, variants: list[str] | None = None) -> None:
+        """Prints the JSON Schema of a kind's YAML file as compact JSON, or the available kinds if none is given.
+
+        Args:
+            kind: The kind to print the schema for.
+            variants: Discriminator values selecting which alternative to keep for discriminated unions,
+                e.g. 'transformation' for a WorkflowVersion task. Unions without a match keep all alternatives.
+        """
+        if not kind:
+            typer.echo("\n".join(self._qualified_name(crud) for crud in self._unique_cruds()))
+            return
+        crud = self._resolve_kinds([kind])[0]
+        schema = remove_titles(TypeAdapter(crud.yaml_cls).json_schema(by_alias=True))
+        if variants:
+            schema = select_variants(schema, variants)
+        file_path = (self._resource_dir(crud, Path()) / f"<name>.{crud.kind}.yaml").as_posix()
+        comment = f"File (relative to the module): {file_path}. API docs: {crud.doc_url()}"
+        typer.echo(json.dumps({"$comment": comment, **schema}, separators=(",", ":")))
+
     def _create_resource_yaml_file(
         self,
         resource_crud: type[ResourceIO],
@@ -315,9 +343,7 @@ class ResourcesCommand(ToolkitCommand):
         Creates a new resource YAML file in the specified module using the resource_crud.yaml_cls.
         Returns the prefix used (which doubles as the external_id for follow-up scaffold steps).
         """
-        resource_dir: Path = module_path / resource_crud.folder_name
-        if resource_crud.sub_folder_name:
-            resource_dir = resource_dir / resource_crud.sub_folder_name
+        resource_dir = self._resource_dir(resource_crud, module_path)
 
         if not resource_dir.exists():
             resource_dir.mkdir(parents=True, exist_ok=True)
