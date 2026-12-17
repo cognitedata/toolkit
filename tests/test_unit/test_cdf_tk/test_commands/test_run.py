@@ -177,6 +177,24 @@ class TestRunTransformationV2:
         with pytest.raises(ToolkitMissingResourceError, match="No transformations found"):
             RunTransformationV2Command().run_transformation(client, None, is_dry_run=False, wait=False)
 
+    def test_run_local(
+        self, toolkit_client_approval: ApprovalToolkitClient, env_vars_with_client: EnvironmentVariables
+    ) -> None:
+        run_query_preview = toolkit_client_approval.mock_client.transformations.run_query_preview
+        run_query_preview.return_value = SQLQueryResponse(
+            schema_=[Column(name="externalId", sql_type="STRING", type="STRING", nullable=True)],
+            results=[{"externalId": "my_asset"}],
+        )
+
+        result = RunTransformationV2Command().run_local(
+            env_vars_with_client, RUN_DATA, "dev", "tr_assets", config_yaml=RUN_DATA / "config.dev.yaml"
+        )
+
+        assert result is True
+        run_query_preview.assert_called_once_with(
+            "SELECT externalId, name FROM `oid`.`assets`\n", convert_to_string=False, limit=100, source_limit=100
+        )
+
 
 @pytest.fixture(scope="session")
 def function_build_folder() -> BuildLineage:

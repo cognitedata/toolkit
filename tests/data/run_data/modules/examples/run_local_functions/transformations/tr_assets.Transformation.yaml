@@ -1,0 +1,7 @@
+externalId: tr_assets
+name: Assets
+destination:
+  type: assets
+ignoreNullFields: true
+isPublic: true
+conflictMode: upsert
