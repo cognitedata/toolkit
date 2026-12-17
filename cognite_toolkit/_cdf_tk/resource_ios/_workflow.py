@@ -22,7 +22,7 @@ from typing import Any, Literal, final
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client._resource_base import Identifier
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
-from cognite_toolkit._cdf_tk.client.identifiers import ExternalId, WorkflowVersionId
+from cognite_toolkit._cdf_tk.client.identifiers import ContainerId, ExternalId, ViewId, WorkflowVersionId
 from cognite_toolkit._cdf_tk.client.request_classes.filters import WorkflowFilter, WorkflowFilterItem
 from cognite_toolkit._cdf_tk.client.resource_classes.group import (
     AclType,
@@ -66,17 +66,25 @@ from cognite_toolkit._cdf_tk.utils.collection import chunker_sequence
 from cognite_toolkit._cdf_tk.utils.diff_list import diff_list_hashable, diff_list_identifiable
 from cognite_toolkit._cdf_tk.yaml_classes import WorkflowTriggerYAML, WorkflowVersionYAML, WorkflowYAML
 from cognite_toolkit._cdf_tk.yaml_classes.workflow_version import (
+    ContainerDataStore,
     DataAwareFunctionAppTask,
     FunctionAppTask,
     FunctionTask,
+    MatchCombinerTask,
+    MatchFields,
+    MlMatchingTask,
+    PropertyCollectionSpec,
+    SimpleMatchingTask,
     SimulationTask,
     SubworkflowInlineTasks,
     SubworkflowTask,
     Task,
     TransformationTask,
+    ViewReference,
 )
 
 from ._data_organization import DataSetsIO
+from ._datamodel import ContainerIO, ViewIO
 from ._function import FunctionIO
 from ._simulators import SimulatorRoutineIO
 from ._streams import StreamIO
@@ -195,7 +203,7 @@ class WorkflowVersionIO(
     resource_cls = WorkflowVersionResponse
     resource_write_cls = WorkflowVersionRequest
     kind = "WorkflowVersion"
-    dependencies = frozenset({WorkflowIO, FunctionIO, TransformationIO, SimulatorRoutineIO})
+    dependencies = frozenset({WorkflowIO, FunctionIO, TransformationIO, SimulatorRoutineIO, ViewIO, ContainerIO})
     parent_resource = frozenset({WorkflowIO})
     yaml_cls = WorkflowVersionYAML
 
@@ -381,6 +389,16 @@ class WorkflowVersionIO(
                 routine_external_id = task.parameters.simulation.routine_external_id
                 if not _is_workflow_runtime_reference(routine_external_id):
                     yield SimulatorRoutineIO, ExternalId(external_id=routine_external_id)
+            elif isinstance(task, SimpleMatchingTask):
+                simple_matching = task.parameters.simple_matching
+                yield from cls._yield_view_reference_dependency(simple_matching.target_view)
+                if isinstance(simple_matching.match_fields, MatchFields):
+                    yield from cls._yield_property_path_dependency(simple_matching.match_fields.source)
+                    yield from cls._yield_property_path_dependency(simple_matching.match_fields.target)
+            elif isinstance(task, MlMatchingTask):
+                yield from cls._yield_view_reference_dependency(task.parameters.ml_matching.target_view)
+            elif isinstance(task, MatchCombinerTask):
+                yield from cls._yield_property_path_dependency(task.parameters.match_combiner.source_property_to_set)
             elif isinstance(task, SubworkflowTask):
                 subworkflow = task.parameters.subworkflow
                 # Subworkflows can be either inline tasks or a reference to a workflow version.
@@ -395,10 +413,46 @@ class WorkflowVersionIO(
                         ),
                     )
 
+    @staticmethod
+    def _yield_view_reference_dependency(
+        view: ViewReference | str,
+    ) -> Iterable[tuple[type[ResourceIO], Identifier]]:
+        # A str target view is a runtime reference, e.g. ${workflow.input.targetView}.
+        if isinstance(view, ViewReference):
+            yield ViewIO, ViewId(space=view.space, external_id=view.external_id, version=view.version)
+
+    @staticmethod
+    def _yield_property_path_dependency(path: list[str]) -> Iterable[tuple[type[ResourceIO], Identifier]]:
+        # Property paths have the form [space, 'viewExternalId/version', property].
+        if len(path) != 3:
+            return
+        space, view_and_version, _ = path
+        if _is_workflow_runtime_reference(space) or _is_workflow_runtime_reference(view_and_version):
+            return
+        view_external_id, sep, version = view_and_version.partition("/")
+        if sep and view_external_id and version:
+            yield ViewIO, ViewId(space=space, external_id=view_external_id, version=version)
+
     @classmethod
     def get_dependencies(cls, resource: WorkflowVersionYAML) -> Iterable[tuple[type[ResourceIO], Identifier]]:
         yield WorkflowIO, ExternalId(external_id=resource.workflow_external_id)
         yield from cls._yield_task_dependencies(resource.workflow_definition.tasks)
+        if data := resource.workflow_definition.data:
+            for source in data.sources:
+                yield from cls._yield_data_store_dependencies(source.data_selector.sources)
+            for target in data.targets:
+                yield from cls._yield_data_store_dependencies(target.data_spec.properties)
+
+    @classmethod
+    def _yield_data_store_dependencies(
+        cls, specs: list[PropertyCollectionSpec]
+    ) -> Iterable[tuple[type[ResourceIO], Identifier]]:
+        for spec in specs:
+            store = spec.data_store
+            if isinstance(store, ContainerDataStore):
+                yield ContainerIO, ContainerId(space=store.space, external_id=store.external_id)
+            else:
+                yield from cls._yield_view_reference_dependency(store)
 
     @classmethod
     def check_item(cls, item: dict, filepath: Path, element_no: int | None) -> list[ToolkitWarning]:
