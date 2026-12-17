@@ -834,7 +834,7 @@ class RunTransformationV2Command(ToolkitCommand):
             print(f"[bold red]ERROR:[/] Could not run query of transformation {transformation_external_id}.")
             print(e)
             return False
-        self._print_query_result(transformation_external_id, result)
+        self._print_query_result(transformation_external_id, result, "Local")
         return True
 
     @staticmethod
@@ -885,18 +885,18 @@ class RunTransformationV2Command(ToolkitCommand):
         )
 
     @classmethod
-    def _print_query_result(cls, external_id: str, result: SQLQueryResponse) -> None:
+    def _print_query_result(cls, external_id: str, result: SQLQueryResponse, operation: str = "Dry-run") -> None:
         columns = [column.name for column in result.schema_]
         if not columns:
-            print(f"Dry-run of {external_id} returned {len(result.results)} row(s).")
+            print(f"{operation} of {external_id} returned {len(result.results)} row(s).")
             return
-        table = Table(title=f"Dry-run result for {external_id}")
+        table = Table(title=f"{operation} result for {external_id}")
         for column in columns:
             table.add_column(column)
         for row in result.results:
             table.add_row(*(str(row.get(column, "")) for column in columns))
         print(table)
-        print(f"Dry-run of {external_id} returned {len(result.results)} row(s).")
+        print(f"{operation} of {external_id} returned {len(result.results)} row(s).")
 
     def _wait_for_job(self, client: ToolkitClient, job: TransformationJobResponse) -> TransformationJobResponse:
         sleep_time = 1.0
