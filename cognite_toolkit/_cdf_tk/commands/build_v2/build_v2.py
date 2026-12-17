@@ -12,6 +12,7 @@ from typing import Any, ClassVar, Literal, cast
 import questionary
 import yaml
 from pydantic import ValidationError
+from pydantic.alias_generators import to_camel
 from questionary import Choice
 from rich.console import Console, Group, RenderableType
 from rich.markup import escape
@@ -1916,14 +1917,17 @@ class BuildV2Command(ToolkitCommand):
         resources = [resource for module in build_folder.built_modules for resource in module.resources]
         max_severity = max((type(insight).severity for insight in insights), default=0)
         return {
-            "build_dir": relative_to_if_possible(build_folder.build_dir).as_posix(),
+            "buildDir": relative_to_if_possible(build_folder.build_dir).as_posix(),
             "recommendation": cls._deploy_recommendation(max_severity),
-            "module_count": len(build_folder.built_modules),
-            "resource_count": len(resources),
-            "resource_type_count": len({resource.type for resource in resources}),
-            "insights_summary": insights.summary,
-            "insights": InsightListAdapter.dump_python(list(insights), mode="json"),
-            "validator_exceptions": [
+            "moduleCount": len(build_folder.built_modules),
+            "resourceCount": len(resources),
+            "resourceTypeCount": len({resource.type for resource in resources}),
+            "insightsSummary": insights.summary,
+            "insights": [
+                {to_camel(key): value for key, value in insight.items()}
+                for insight in InsightListAdapter.dump_python(list(insights), mode="json")
+            ],
+            "validatorExceptions": [
                 {"validator": result.name, "message": error.message}
                 for result in validation_results
                 for error in result.errors

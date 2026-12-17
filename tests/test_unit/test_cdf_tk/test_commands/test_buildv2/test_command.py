@@ -258,15 +258,17 @@ name: My Space
         summary = json.loads(stdout)
         assert {
             "recommendation": summary["recommendation"],
-            "module_count": summary["module_count"],
-            "resource_count": summary["resource_count"],
+            "module_count": summary["moduleCount"],
+            "resource_count": summary["resourceCount"],
             "insight_codes": {insight["code"] for insight in summary["insights"]},
+            "has_camel_case_insight_keys": all("insightType" in insight for insight in summary["insights"]),
             "is_single_line": stdout.count("\n") == 1,
         } == {
             "recommendation": "do-not-deploy",
             "module_count": 1,
             "resource_count": 1,
             "insight_codes": {"INVALID-FIELD"},
+            "has_camel_case_insight_keys": True,
             "is_single_line": output_format is OutputFormat.json_compact,
         }
 

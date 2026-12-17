@@ -840,21 +840,10 @@ class RunTransformationV2Command(ToolkitCommand):
                     f"Could not run query of transformation {transformation_external_id!r}: {e!s}"
                 ) from e
         if output_format.is_json:
-            output_format.write(self._query_result_as_json(transformation_external_id, result))
+            output_format.write({"externalId": transformation_external_id, **result.dump()})
         else:
             self._print_query_result(transformation_external_id, result, "Local")
         return True
-
-    @staticmethod
-    def _query_result_as_json(external_id: str, result: SQLQueryResponse) -> dict[str, Any]:
-        return {
-            "external_id": external_id,
-            "columns": [
-                {"name": column.name, "type": column.sql_type, "nullable": column.nullable} for column in result.schema_
-            ],
-            "rows": result.results,
-            "row_count": len(result.results),
-        }
 
     @staticmethod
     def _get_transformation(external_id: str | None, build_folder: BuildLineage) -> ResourceLineageItem:

@@ -216,8 +216,8 @@ class TestRunTransformationV2:
         )
 
         assert capsys.readouterr().out == (
-            '{"external_id":"tr_assets","columns":[{"name":"externalId","type":"STRING","nullable":true}],'
-            '"rows":[{"externalId":"my_asset"}],"row_count":1}\n'
+            '{"externalId":"tr_assets","schema":[{"name":"externalId","sqlType":"STRING","type":"STRING",'
+            '"nullable":true}],"results":[{"externalId":"my_asset"}]}\n'
         )
 
 
