@@ -1,3 +1,4 @@
+import json
 import shutil
 from io import StringIO
 from pathlib import Path
@@ -25,6 +26,7 @@ from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._module import (
     SuccessfulReadYAMLFile,
 )
 from cognite_toolkit._cdf_tk.constants import MODULES
+from cognite_toolkit._cdf_tk.data_classes import CommandDisplay, OutputFormat
 from cognite_toolkit._cdf_tk.data_classes._insights import BuildWarning, InsightList
 from cognite_toolkit._cdf_tk.data_classes._types import RelativeDirPath
 from cognite_toolkit._cdf_tk.exceptions import ToolkitError, ToolkitValueError
@@ -239,6 +241,36 @@ name: My Space
         assert [ignored.filepath for ignored in my_module.ignored_files] == [unrelated_file]
         missing_suffix = [i.source_file for i in folder.module_insights if i.code == "MISSING-FILE-SUFFIX"]
         assert missing_suffix == [unrelated_file]
+
+    @pytest.mark.parametrize("output_format", [OutputFormat.json, OutputFormat.json_compact, OutputFormat.json_pretty])
+    def test_build_json_output(
+        self, tmp_path: Path, output_format: OutputFormat, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        org = tmp_path / "org"
+        create_resource_file(org, SpaceIO, "space: my#space\nname: My Space\n")
+        parameters = BuildParameters(
+            organization_dir=org, build_dir=tmp_path / "build", user_selected_modules=[f"{MODULES}/"]
+        )
+
+        BuildV2Command().build(parameters, client=None, display=CommandDisplay(output_format=output_format))
+
+        stdout = capsys.readouterr().out
+        summary = json.loads(stdout)
+        assert {
+            "recommendation": summary["recommendation"],
+            "module_count": summary["moduleCount"],
+            "resource_count": summary["resourceCount"],
+            "insight_codes": {insight["code"] for insight in summary["insights"]},
+            "has_camel_case_insight_keys": all("insightType" in insight for insight in summary["insights"]),
+            "is_single_line": stdout.count("\n") == 1,
+        } == {
+            "recommendation": "do-not-deploy",
+            "module_count": 1,
+            "resource_count": 1,
+            "insight_codes": {"INVALID-FIELD"},
+            "has_camel_case_insight_keys": True,
+            "is_single_line": output_format is OutputFormat.json_compact,
+        }
 
 
 class TestMultiConfigBuild:

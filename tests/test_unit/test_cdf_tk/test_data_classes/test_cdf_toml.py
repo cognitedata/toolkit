@@ -76,12 +76,23 @@ class TestCDFToml:
                 """,
                 "Invalid library configuration for 'invalid_zip': URL must point to a .zip file.",
             ),
+            # Invalid: unknown default output format
+            (
+                """
+                [cdf]
+                default_output_format = "yaml"
+                [modules]
+                version = "0.0.0"
+                """,
+                "Invalid 'default_output_format' 'yaml' in the 'cdf' section.",
+            ),
         ],
         ids=[
             "unknown_package_type",
             "missing_url",
             "invalid_url",
             "invalid_zip",
+            "invalid_default_output_format",
         ],
     )
     def test_load_invalid_toml_content(self, tmp_path: Path, invalid_toml_content: str, expected_error_message: str):
