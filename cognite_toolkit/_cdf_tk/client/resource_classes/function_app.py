@@ -4,6 +4,7 @@ Based on the API specification at:
 https://api-docs.cognite.com/20230101-beta/tag/Function-Apps
 """
 
+from pathlib import Path
 from typing import Literal, TypeAlias
 
 from pydantic import Field, JsonValue
@@ -45,6 +46,11 @@ class FunctionAppRequest(FunctionAppBase, RequestResource):
 
     index_url: str | None = None
     extra_index_urls: list[str] | None = None
+    # Not part of the request payload. Used to check which ACLs are needed to deploy the function code.
+    data_set_id: int | None = Field(None, exclude=True)
+    space: str | None = Field(None, exclude=True)
+    # Local directory with the function code. Not part of the request payload.
+    function_code: Path | None = Field(None, exclude=True)
 
 
 class FunctionAppResponse(FunctionAppBase, ResponseResource[FunctionAppRequest]):

@@ -10,10 +10,11 @@ from cognite_toolkit._cdf_tk.cdf_toml import CDFToml
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client._resource_base import Identifier
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
-from cognite_toolkit._cdf_tk.client.identifiers import ExternalId, InternalId, NodeId, SpaceId
+from cognite_toolkit._cdf_tk.client.identifiers import ExternalId, InternalId, SpaceId
 from cognite_toolkit._cdf_tk.client.resource_classes.cognite_file import CogniteFileRequest
 from cognite_toolkit._cdf_tk.client.resource_classes.filemetadata import FileMetadataRequest
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest, FunctionResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.function_app import FunctionAppRequest, FunctionAppResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function_schedule import (
     FunctionScheduleId,
     FunctionScheduleRequest,
@@ -49,7 +50,7 @@ from cognite_toolkit._cdf_tk.utils.file import (
     sanitize_filename,
 )
 from cognite_toolkit._cdf_tk.utils.text import suffix_description
-from cognite_toolkit._cdf_tk.yaml_classes import FunctionScheduleYAML, FunctionsYAML
+from cognite_toolkit._cdf_tk.yaml_classes import FunctionAppYAML, FunctionScheduleYAML, FunctionsYAML
 
 from ._data_organization import DataSetsIO
 from ._datamodel import SpaceIO
@@ -77,6 +78,43 @@ _REDUNDANT_FUNCTION_ID = WarningRule(
     context="Deploy",
     reported_when="A function schedule sets functionId. The Cognite Toolkit ignores it.",
 )
+
+
+def _normalize_dumped_function(client: ToolkitClient, dumped: dict[str, Any], local: dict[str, Any]) -> None:
+    """Aligns a dumped function (classic or app) with the local definition to avoid false redeploys."""
+    for key in ["cpu", "memory", "runtime"]:
+        if key not in local:
+            # Server set default values
+            dumped.pop(key, None)
+        elif isinstance(local.get(key), int | float) and local[key] < dumped.get(key, 0):
+            # On Azure and AWS, the server sets the CPU and Memory to the default values if the user
+            # pass in lower values. We set this to match the local to avoid triggering a redeploy.
+            # Note the user will get a warning about this when the function is created.
+            if client.config.cloud_provider in ("azure", "aws"):
+                dumped[key] = local[key]
+            elif client.config.cloud_provider == "gcp" and key == "cpu" and local[key] < 1.0:
+                # GCP does not allow CPU to be set to below 1.0
+                dumped[key] = local[key]
+            elif client.config.cloud_provider == "gcp" and key == "memory" and local[key] < 1.5:
+                # GCP does not allow Memory to be set to below 1.5
+                dumped[key] = local[key]
+
+    for key in ["indexUrl", "extraIndexUrls"]:
+        # Only in write (request) format of the function
+        if key in local:
+            dumped[key] = local[key]
+    if "secrets" in dumped and "secrets" not in local:
+        # Secrets are masked in the response.
+        dumped.pop("secrets")
+    elif "secrets" in dumped and "secrets" in local:
+        # Note this will be misleading as the secrets might not be the same as the ones in the API.
+        # It will be caught by the hash comparison, but can cause confusion for the user if they
+        # compare the dumped file with the API.
+        dumped["secrets"] = local["secrets"]
+
+    if dumped.get("functionPath") == HANDLER_FILE_NAME and "functionPath" not in local:
+        # Remove the default value of the functionPath
+        dumped.pop("functionPath", None)
 
 
 @final
@@ -136,7 +174,7 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
         return "functions"
 
     @classmethod
-    def get_minimum_scope(cls, items: Sequence[FunctionRequest]) -> ScopeDefinition | None:
+    def get_minimum_scope(cls, items: Sequence[FunctionRequest | FunctionAppRequest]) -> ScopeDefinition | None:
         scopes = list(cls.get_minimum_scopes(items))
         if len(scopes) == 0:
             return None
@@ -145,7 +183,7 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
         raise ToolkitValueError("Toolkit does not support deploying functions with both dataset and space scoping.")
 
     @classmethod
-    def get_minimum_scopes(cls, items: Sequence[FunctionRequest]) -> Iterable[ScopeDefinition]:
+    def get_minimum_scopes(cls, items: Sequence[FunctionRequest | FunctionAppRequest]) -> Iterable[ScopeDefinition]:
         data_set_ids: set[int] = set()
         spaces: set[str] = set()
         for item in items:
@@ -256,48 +294,8 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
             return dumped
         dumped = resource.as_request_resource().dump()
         local = local or {}
-        for key in ["cpu", "memory", "runtime"]:
-            if key not in local:
-                # Server set default values
-                dumped.pop(key, None)
-            elif isinstance(local.get(key), float) and local[key] < dumped.get(key, 0):
-                # On Azure and AWS, the server sets the CPU and Memory to the default values if the user
-                # pass in lower values. We set this to match the local to avoid triggering a redeploy.
-                # Note the user will get a warning about this when the function is created.
-                if self.client.config.cloud_provider in ("azure", "aws"):
-                    dumped[key] = local[key]
-                elif self.client.config.cloud_provider == "gcp" and key == "cpu" and local[key] < 1.0:
-                    # GCP does not allow CPU to be set to below 1.0
-                    dumped[key] = local[key]
-                elif self.client.config.cloud_provider == "gcp" and key == "memory" and local[key] < 1.5:
-                    # GCP does not allow Memory to be set to below 1.5
-                    dumped[key] = local[key]
-
-        for key in ["indexUrl", "extraIndexUrls"]:
-            # Only in write (request) format of the function
-            if key in local:
-                dumped[key] = local[key]
-        if "secrets" in dumped and "secrets" not in local:
-            # Secrets are masked in the response.
-            dumped.pop("secrets")
-        elif "secrets" in dumped and "secrets" in local:
-            # Note this will be misleading as the secrets might not be the same as the ones in the API.
-            # It will be caught by the hash comparison, but can cause confusion for the user if they
-            # compare the dumped file with the API.
-            dumped["secrets"] = local["secrets"]
-
-        if file_id := dumped.pop("fileId", None):
-            # The fileId is not part of the write object.
-            retrieved_files = self.client.filemetadata.retrieve([InternalId(id=file_id)], ignore_unknown_ids=True)
-            function_zip_file = retrieved_files[0] if retrieved_files else None
-            if function_zip_file and (data_set_id := function_zip_file.data_set_id):
-                dumped["dataSetExternalId"] = self.client.lookup.data_sets.external_id(data_set_id)
-            if function_zip_file and function_zip_file.instance_id is not None:
-                dumped["space"] = function_zip_file.instance_id.space
-
-        if dumped.get("functionPath") == HANDLER_FILE_NAME and "functionPath" not in local:
-            # Remove the default value of the functionPath
-            dumped.pop("functionPath", None)
+        _normalize_dumped_function(self.client, dumped, local)
+        self._code_bundle.dump_code_location(dumped)
 
         # The Function API removes none-like values when processing the request.
         # Ref https://github.com/cognitedata/infrastructure/blob/7459a8f6959af89240c3250f9133c079a19d57c5/services/context/context_api/utils/schema_helpers.py#L8
@@ -348,23 +346,9 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
         created: list[FunctionResponse] = []
         for item in items:
             external_id = item.as_id().external_id
-            file_id = file_id_by_external_id.get(external_id)
-            if file_id is None:
-                raise ResourceCreationError(
-                    f"Failed to find uploaded file for function {external_id}. This is required to create the function. "
-                    "Wait and try again.\nIf the problem persists, please contact Cognite support."
-                )
-            failed_upload, elapsed_time = self.client.filemetadata.await_file_uploaded(
-                [file_id], timeout_seconds=self._file_upload_timeout_seconds
+            file_id = self._code_bundle.await_uploaded(
+                file_id_by_external_id, external_id, self._file_upload_timeout_seconds
             )
-            if file_id in failed_upload:
-                raise ResourceCreationError(
-                    f"Failed to create function {external_id}. CDF API timed out after {elapsed_time:.0f} "
-                    "seconds while waiting for the function code to be uploaded. Wait and try again.\nIf the"
-                    " problem persists, please contact Cognite support."
-                    "You can increase the timeout by setting the 'file_upload_timeout_seconds' parameter in "
-                    f"the CDF TOML configuration file. Current value: {self._file_upload_timeout_seconds} seconds."
-                )
 
             # Create a copy with the file_id set
             item_to_create = item.model_copy(update={"fileId": file_id.id})
@@ -484,23 +468,7 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
         functions = self.retrieve(ids)
 
         self.client.functions.delete(list(ids), ignore_unknown_ids=True)
-        file_ids = {func.file_id for func in functions if func.file_id}
-        files = self.client.filemetadata.retrieve(
-            [InternalId(id=file_id) for file_id in file_ids], ignore_unknown_ids=True
-        )
-        dm_file_nodes: set[NodeId] = set()
-        classic_file_ids: set[int] = set()
-        for file in files:
-            if file.instance_id is not None:
-                dm_file_nodes.add(NodeId(space=file.instance_id.space, external_id=file.instance_id.external_id))
-            else:
-                classic_file_ids.add(file.id)
-        if classic_file_ids:
-            self.client.filemetadata.delete(
-                [InternalId(id=file_id) for file_id in classic_file_ids], ignore_unknown_ids=True
-            )
-        if dm_file_nodes:
-            self.client.instances.delete(list(dm_file_nodes))
+        self._code_bundle.delete_code_files({func.file_id for func in functions if func.file_id})
         return list(ids)
 
     def _iterate(
@@ -511,6 +479,151 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
     ) -> Iterable[FunctionResponse]:
         for functions in self.client.functions.iterate(limit=None):
             yield from functions
+
+
+@final
+class FunctionAppIO(ResourceIO[ExternalId, FunctionAppRequest, FunctionAppResponse, FunctionAppYAML]):
+    """Function apps are Cognite Functions that serve HTTP endpoints.
+
+    They use the same YAML format and code bundling as classic functions.
+    """
+
+    support_drop = True
+    folder_name = "functions"
+    resource_cls = FunctionAppResponse
+    resource_write_cls = FunctionAppRequest
+    kind = "FunctionApp"
+    yaml_cls = FunctionAppYAML
+    dependencies = frozenset({DataSetsIO, SpaceIO})
+    _doc_base_url = "https://api-docs.cognite.com/20230101-beta/tag/"
+    _doc_url = "Function-Apps"
+    support_update = False
+    extra_kinds = frozenset({FileMetadataIO.kind, CogniteFileIO.kind})
+
+    def __init__(
+        self,
+        client: ToolkitClient,
+        file_upload_timeout_seconds: float = CDF_TOML.cdf.file_upload_timeout_seconds,
+        on_warning: WarningHandler | None = None,
+    ):
+        super().__init__(client, on_warning=on_warning)
+        self._code_bundle = FunctionCodeBundle(client)
+        self._file_upload_timeout_seconds = file_upload_timeout_seconds
+
+    @property
+    def display_name(self) -> str:
+        return "function apps"
+
+    @classmethod
+    def get_minimum_scope(cls, items: Sequence[FunctionAppRequest]) -> ScopeDefinition | None:
+        return FunctionIO.get_minimum_scope(items)
+
+    @classmethod
+    def get_minimum_scopes(cls, items: Sequence[FunctionAppRequest]) -> Iterable[ScopeDefinition]:
+        return FunctionIO.get_minimum_scopes(items)
+
+    @classmethod
+    def create_acl(cls, actions: set[Literal["READ", "WRITE"]], scope: ScopeDefinition) -> Iterable[AclType]:
+        return FunctionIO.create_acl(actions, scope)
+
+    @classmethod
+    def get_id(cls, item: FunctionAppResponse | FunctionAppRequest | ExternalId | dict) -> ExternalId:
+        if isinstance(item, ExternalId):
+            return item
+        if isinstance(item, dict):
+            return ExternalId(external_id=item["externalId"])
+        return item.as_id()
+
+    @classmethod
+    def dump_id(cls, id: ExternalId) -> dict[str, Any]:
+        return id.dump()
+
+    @classmethod
+    def get_dependencies(cls, resource: FunctionAppYAML) -> Iterable[tuple[type[ResourceIO], Identifier]]:
+        return FunctionIO.get_dependencies(resource)
+
+    def load_resource_file(
+        self, filepath: Path, environment_variables: dict[str, str | None] | None = None
+    ) -> list[dict[str, Any]]:
+        raw_list = super().load_resource_file(filepath, environment_variables)
+        filestem = filepath.stem
+        if filestem.lower().endswith(self.kind.lower()):
+            filestem = filestem[: -len(self.kind)].rstrip(".")
+        for item in raw_list:
+            if "metadata" not in item:
+                item["metadata"] = {}
+            if "secrets" in item:
+                item["metadata"][FunctionIO._MetadataKey.secret_hash] = calculate_secure_hash(item["secrets"])
+            self._code_bundle.map_sidecar_paths(filepath, filestem, [self.get_id(item).external_id])
+        return raw_list
+
+    @classmethod
+    def get_extra_files(cls, filepath: Path, identifier: ExternalId, item: dict[str, Any]) -> Iterable[ReadExtra]:
+        yield from FunctionCodeBundle.get_extra_files(
+            filepath, identifier.external_id, item, FunctionIO._MetadataKey.function_hash
+        )
+
+    def load_resource(self, resource: dict[str, Any], is_dry_run: bool = False) -> FunctionAppRequest:
+        # The function apps API rejects owner, as it is set by the server.
+        resource.pop("owner", None)
+        if ds_external_id := resource.pop("dataSetExternalId", None):
+            if is_dry_run and not hasattr(self.client, "lookup"):
+                # Loading without a client, for example, when validating resources offline.
+                resource["dataSetId"] = DRY_RUN_ID
+            else:
+                resource["dataSetId"] = self.client.lookup.data_sets.id(ds_external_id, is_dry_run)
+        # The fileId is set in create() after the function code is uploaded.
+        if not isinstance(resource.get("fileId"), int):
+            resource["fileId"] = -1
+        return FunctionAppRequest.model_validate(resource)
+
+    def sensitive_strings(self, item: FunctionAppRequest) -> Iterable[str]:
+        if item.secrets:
+            yield from item.secrets.values()
+
+    def dump_resource(self, resource: FunctionAppResponse, local: dict[str, Any] | None = None) -> dict[str, Any]:
+        if resource.status == "failed":
+            dumped = self.dump_id(resource.as_id())
+            dumped["status"] = "failed"
+            return dumped
+        dumped = resource.as_request_resource().dump()
+        local = local or {}
+        _normalize_dumped_function(self.client, dumped, local)
+        self._code_bundle.dump_code_location(dumped)
+        if "owner" in local:
+            # Owner is not accepted by the function apps API, so it is never set in CDF.
+            dumped["owner"] = local["owner"]
+        return dumped
+
+    def create(self, items: Sequence[FunctionAppRequest]) -> list[FunctionAppResponse]:
+        cognite_files, filemetadata_files = self._code_bundle.as_file_by_external_id(item.external_id for item in items)
+        file_id_by_external_id = self._code_bundle.upload_files(cognite_files, filemetadata_files)
+        created: list[FunctionAppResponse] = []
+        for item in items:
+            file_id = self._code_bundle.await_uploaded(
+                file_id_by_external_id, item.external_id, self._file_upload_timeout_seconds
+            )
+            item_to_create = item.model_copy(update={"file_id": file_id.id})
+            created.extend(self.client.functions.apps.create([item_to_create]))
+        return created
+
+    def retrieve(self, ids: Sequence[ExternalId]) -> list[FunctionAppResponse]:
+        return self.client.functions.apps.retrieve(list(ids), ignore_unknown_ids=True)
+
+    def delete(self, ids: Sequence[ExternalId]) -> list[ExternalId]:
+        function_apps = self.retrieve(ids)
+        self.client.functions.apps.delete(list(ids), ignore_unknown_ids=True)
+        self._code_bundle.delete_code_files({app.file_id for app in function_apps if app.file_id})
+        return list(ids)
+
+    def _iterate(
+        self,
+        data_set_external_id: str | None = None,
+        space: str | None = None,
+        parent_ids: Sequence[Hashable] | None = None,
+    ) -> Iterable[FunctionAppResponse]:
+        for function_apps in self.client.functions.apps.iterate(limit=None):
+            yield from function_apps
 
 
 @final

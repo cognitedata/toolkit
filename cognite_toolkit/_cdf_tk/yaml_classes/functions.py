@@ -116,3 +116,14 @@ class FunctionsYAML(ToolkitResource):
 
     def as_id(self) -> ExternalId:
         return ExternalId(external_id=self.external_id)
+
+
+class FunctionAppYAML(FunctionsYAML):
+    @model_validator(mode="after")
+    def validate_no_owner(self) -> Self:
+        """The owner of a function app is set by the server to the deploying identity and cannot be set."""
+        if self.owner is not None:
+            raise ValueError(
+                "owner cannot be set for function apps. It is set by CDF to the identity that deploys the app."
+            )
+        return self
