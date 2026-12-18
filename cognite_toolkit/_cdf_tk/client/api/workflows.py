@@ -20,6 +20,7 @@ from .workflow_executions import WorkflowExecutionsAPI
 from .workflow_tasks import WorkflowTasksAPI
 from .workflow_triggers import WorkflowTriggersAPI
 from .workflow_versions import WorkflowVersionsAPI
+from .workflow_workers import WorkflowWorkersAPI
 
 
 class WorkflowsAPI(CDFResourceAPI[WorkflowResponse]):
@@ -37,6 +38,7 @@ class WorkflowsAPI(CDFResourceAPI[WorkflowResponse]):
         self.triggers = WorkflowTriggersAPI(http_client)
         self.executions = WorkflowExecutionsAPI(http_client)
         self.tasks = WorkflowTasksAPI(http_client)
+        self.workers = WorkflowWorkersAPI(http_client)
 
     def _validate_page_response(
         self, response: SuccessResponse | ItemsSuccessResponse

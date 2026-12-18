@@ -104,6 +104,7 @@ from cognite_toolkit._cdf_tk.client.api.workflow_executions import WorkflowExecu
 from cognite_toolkit._cdf_tk.client.api.workflow_tasks import WorkflowTasksAPI
 from cognite_toolkit._cdf_tk.client.api.workflow_triggers import WorkflowTriggersAPI
 from cognite_toolkit._cdf_tk.client.api.workflow_versions import WorkflowVersionsAPI
+from cognite_toolkit._cdf_tk.client.api.workflow_workers import WorkflowWorkersAPI
 from cognite_toolkit._cdf_tk.client.cdf_client.api import CDFResourceAPI, Endpoint
 from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, RequestMessage, SuccessResponse, ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import (
@@ -373,6 +374,8 @@ NOT_GENERIC_TESTED: Set[type[CDFResourceAPI]] = frozenset(
         WorkflowExecutionsAPI,
         # Tasks only exist inside a running workflow execution and only support update.
         WorkflowTasksAPI,
+        # Workers need a worker principal and running tasks.
+        WorkflowWorkersAPI,
         # The unit catalog is read-only and global, so it has no create, update, or delete.
         UnitsAPI,
         # 3D Models are expensive to create, and AssetMappings depend on existing models and assets/nodes.
@@ -1168,7 +1171,12 @@ def smoke_asset(toolkit_client: ToolkitClient) -> AssetResponse:
     asset_request = AssetRequest(name="smoke-test-asset", external_id=ASSET_EXTERNAL_ID)
     retrieved = toolkit_client.assets.retrieve([asset_request.as_id()], ignore_unknown_ids=True)
     if len(retrieved) == 0:
-        return toolkit_client.assets.create([asset_request])[0]
+        try:
+            return toolkit_client.assets.create([asset_request])[0]
+        except ToolkitAPIError as e:
+            if e.code == 403:
+                pytest.skip("Cannot run test due to missing access")
+            raise
     return retrieved[0]
 
 
@@ -1227,7 +1235,7 @@ def smoke_chart(toolkit_client: ToolkitClient) -> ChartResponse:
         raise EndpointAssertionError("/charts", f"Failed to retrieve or create chart for smoke tests: {e!s}") from e
 
 
-@pytest.mark.usefixtures("smoke_space", "smoke_asset", "smoke_event", "smoke_container", "smoke_view")
+@pytest.mark.usefixtures("smoke_space", "smoke_event", "smoke_container", "smoke_view")
 class TestCDFResourceAPI:
     def assert_endpoint_method(
         self, method: Callable[[], list[T_ResponseResource]], name: str, endpoint: Endpoint, id: Hashable | None = None
@@ -1247,6 +1255,7 @@ class TestCDFResourceAPI:
             raise EndpointAssertionError(endpoint.path, f"{name.title()} item's ID does not match the requested ID.")
         return response_id
 
+    @pytest.mark.usefixtures("smoke_asset")
     @pytest.mark.parametrize("example_data, response_cls, api_cls", crud_cdf_resource_apis())
     def test_crudl(
         self,
@@ -2161,6 +2170,34 @@ class TestCDFResourceAPI:
             self.cancel_running_executions(client, workflow_version_id)
             client.workflows.versions.delete([workflow_version_id])
             retry_api_call(lambda: client.workflows.delete([workflow_id]), timeout_seconds=10.0)
+
+    def test_workflow_workers(self, toolkit_client: ToolkitClient) -> None:
+        """Polling requires a running workflow with a worker task type, so this verifies that the endpoints respond,
+        that the poll response parses, and that unknown tasks are rejected."""
+        workers = toolkit_client.workflows.workers
+        poll_path = "/workflows/workers/tasks/poll"
+        try:
+            tasks = workers.poll(f"toolkit_smoke_unused_{uuid4().hex[:8]}", limit=1)
+        except ToolkitAPIError as e:
+            if e.code == 403:
+                pytest.skip("The smoke test principal is not allowed to act as a workflow worker")
+            raise EndpointAssertionError(poll_path, f"poll method failed with error: {e!s}") from e
+        if tasks:
+            raise EndpointAssertionError(poll_path, f"Expected no tasks for an unused task type, got {len(tasks)}")
+
+        unknown_task_id = str(uuid4())
+        calls: list[tuple[str, Callable[[], object]]] = [
+            ("/workflows/workers/tasks/extendlease", lambda: workers.extend_lease(unknown_task_id)),
+            ("/workflows/workers/tasks/update", lambda: workers.update(unknown_task_id, "COMPLETED")),
+        ]
+        for path, call in calls:
+            try:
+                call()
+            except ToolkitAPIError as e:
+                if e.code not in {400, 404, 409}:
+                    raise EndpointAssertionError(path, f"Unexpected error for an unknown task: {e!s}") from e
+            else:
+                raise EndpointAssertionError(path, "Expected an unknown task ID to be rejected")
 
     def test_organizations_read(self, toolkit_client: ToolkitClient) -> None:
         client = toolkit_client
