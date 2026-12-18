@@ -104,6 +104,8 @@ def test_no_cognite_sdk_imports() -> None:
             and not imp.module.startswith(
                 "cognite.client.credentials"  # We allow credential imports as we use the auth from the Cognite SDK in Toolkit.
             )
+            # CogniteAuthError is raised by the credential providers, so we need to catch it.
+            and not (imp.module == "cognite.client.exceptions" and imp.names == ("CogniteAuthError",))
         ):
             return imp.lineno, imp.format()
         return None
