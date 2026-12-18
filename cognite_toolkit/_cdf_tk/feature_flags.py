@@ -140,6 +140,11 @@ class Flags(Enum):
         visible=True,
         description="Enables support for Atlas AI agent project configuration (default agent and system agent extensions)",
     )
+    DATA_AWARE_WORKFLOWS = FlagMetadata(
+        visible=True,
+        description="Enables support for data-aware workflows (isDataAware, data and validation blocks, "
+        "and data-aware task types such as simpleMatching and matchCombiner)",
+    )
 
     def is_enabled(self) -> bool:
         if self == Flags.CDF_GROUP_EMAILS:
