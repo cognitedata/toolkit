@@ -40,7 +40,7 @@ from ._externaldata import ExternalDataSourceIO
 from ._extraction_pipeline import ExtractionPipelineConfigIO, ExtractionPipelineIO
 from ._fieldops import InFieldCDMLocationConfigIO, InFieldLocationConfigIO, InfieldV1IO
 from ._file import CogniteFileIO, FileMetadataIO
-from ._function import FunctionIO, FunctionScheduleIO
+from ._function import FunctionAppIO, FunctionIO, FunctionScheduleIO
 from ._group_scoped import GroupResourceScopedIO
 from ._hosted_extractors import (
     HostedExtractorDestinationIO,
@@ -102,6 +102,8 @@ if not FeatureFlag.is_enabled(Flags.POSTGRES_GATEWAY):
     _EXCLUDED_CRUDS.add(PostgresGatewayTableIO)
 if not FeatureFlag.is_enabled(Flags.AGENT_PROJECT_CONFIG):
     _EXCLUDED_CRUDS.add(AgentProjectConfigIO)
+if not FeatureFlag.is_enabled(Flags.FUNCTION_APPS):
+    _EXCLUDED_CRUDS.add(FunctionAppIO)
 if FeatureFlag.is_enabled(Flags.v010):
     # Will be considered data and only be supported in data plugin.
     _EXCLUDED_CRUDS.add(SequenceRowIO)
@@ -226,6 +228,7 @@ __all__ = [
     "ExtractionPipelineConfigIO",
     "ExtractionPipelineIO",
     "FileMetadataIO",
+    "FunctionAppIO",
     "FunctionIO",
     "FunctionScheduleIO",
     "GroupAllScopedIO",

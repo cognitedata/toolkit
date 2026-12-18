@@ -11,6 +11,7 @@ from ._deploy_results import (
     ResourceDeployResult,
 )
 from ._display import CommandDisplay
+from ._output_format import OutputFormat
 from ._packages import Package, Packages
 from ._tracking_info import CommandTracking, DeploymentTracking, TrackingEvent
 from ._yaml_comments import YAMLComments
@@ -26,6 +27,7 @@ __all__ = [
     "DeploymentTracking",
     "Environment",
     "InitConfigYAML",
+    "OutputFormat",
     "Package",
     "Packages",
     "ResourceDeployResult",

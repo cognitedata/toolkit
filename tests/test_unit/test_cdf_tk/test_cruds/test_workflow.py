@@ -6,7 +6,7 @@ import pytest
 from cognite.client.credentials import OAuthClientCredentials
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
-from cognite_toolkit._cdf_tk.client.identifiers import ExternalId, WorkflowVersionId
+from cognite_toolkit._cdf_tk.client.identifiers import ContainerId, ExternalId, ViewId, WorkflowVersionId
 from cognite_toolkit._cdf_tk.client.resource_classes.session import (
     ClientCredentialsSessionRequest,
     SessionCreateResponse,
@@ -31,9 +31,11 @@ from cognite_toolkit._cdf_tk.client.testing import monkeypatch_toolkit_client
 from cognite_toolkit._cdf_tk.exceptions import ToolkitCycleError, ToolkitRequiredValueError
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
 from cognite_toolkit._cdf_tk.resource_ios import (
+    ContainerIO,
     FunctionIO,
     SimulatorRoutineIO,
     TransformationIO,
+    ViewIO,
     WorkflowIO,
     WorkflowTriggerIO,
     WorkflowVersionIO,
@@ -182,7 +184,7 @@ authentication:
         getattr(client.workflows.triggers, other).assert_not_called()
         assert created == [response]
 
-    def test_dump_resource_keeps_is_paused(self, toolkit_client_cheap: ToolkitClient) -> None:
+    def test_dump_resource_keeps_is_paused_and_drops_session_id(self, toolkit_client_cheap: ToolkitClient) -> None:
         dumped = WorkflowTriggerIO(toolkit_client_cheap).dump_resource(
             WorkflowTriggerResponse(
                 external_id="daily-8am-utc",
@@ -192,6 +194,7 @@ authentication:
                 created_time=0,
                 last_updated_time=0,
                 is_paused=True,
+                session_id=123,
             )
         )
         assert dumped == {
@@ -308,6 +311,135 @@ class TestWorkflowVersionIODependencies:
         assert actual == [
             (WorkflowIO, ExternalId(external_id="wf_main")),
             (FunctionIO, ExternalId(external_id="nested-function")),
+        ]
+
+    def test_get_dependencies_yields_data_aware_task_view_references(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: flag is Flags.DATA_AWARE_WORKFLOWS)
+        target_view = {"type": "view", "space": "cdf_cdm", "externalId": "CogniteAsset", "version": "v1"}
+        resource = WorkflowVersionYAML.model_validate(
+            {
+                "workflowExternalId": "wf_main",
+                "version": "v1",
+                "workflowDefinition": {
+                    "tasks": [
+                        {
+                            "externalId": "simple",
+                            "type": "simpleMatching",
+                            "parameters": {
+                                "simpleMatching": {
+                                    "targetView": target_view,
+                                    "targetFilter": {},
+                                    "matchFields": {
+                                        "source": ["my_space", "MyTimeSeries/v1", "name"],
+                                        "target": ["${workflow.input.space}", "CogniteAsset/v1", "name"],
+                                    },
+                                }
+                            },
+                        },
+                        {
+                            "externalId": "ml",
+                            "type": "mlMatching",
+                            "parameters": {
+                                "mlMatching": {"modelId": 123, "targetView": "${workflow.input.targetView}"}
+                            },
+                        },
+                        {
+                            "externalId": "combine",
+                            "type": "matchCombiner",
+                            "parameters": {
+                                "matchCombiner": {
+                                    "combinationStrategy": {"type": "highestScore"},
+                                    "sourcePropertyToSet": ["my_space", "MyTimeSeries/v1", "assets"],
+                                }
+                            },
+                        },
+                        {
+                            "externalId": "app",
+                            "type": "dataAwareFunctionApp",
+                            "parameters": {"functionApp": {"externalId": "my-app", "path": "/run"}},
+                        },
+                    ]
+                },
+            }
+        )
+
+        actual = list(WorkflowVersionIO.get_dependencies(resource))
+
+        my_view = ViewId(space="my_space", external_id="MyTimeSeries", version="v1")
+        assert actual == [
+            (WorkflowIO, ExternalId(external_id="wf_main")),
+            (ViewIO, ViewId(space="cdf_cdm", external_id="CogniteAsset", version="v1")),
+            (ViewIO, my_view),
+            (ViewIO, my_view),
+            (FunctionIO, ExternalId(external_id="my-app")),
+        ]
+
+    def test_get_dependencies_yields_data_definition_references(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: flag is Flags.DATA_AWARE_WORKFLOWS)
+        resource = WorkflowVersionYAML.model_validate(
+            {
+                "workflowExternalId": "wf_main",
+                "version": "v1",
+                "workflowDefinition": {
+                    "tasks": [
+                        {
+                            "externalId": "run_fn",
+                            "type": "function",
+                            "parameters": {"function": {"externalId": "my-function"}},
+                        }
+                    ],
+                    "data": {
+                        "sources": [
+                            {
+                                "externalId": "src",
+                                "type": "nodes",
+                                "dataSelector": {
+                                    "filter": {},
+                                    "sources": [
+                                        {
+                                            "dataStore": {
+                                                "type": "view",
+                                                "space": "my_space",
+                                                "externalId": "MyView",
+                                                "version": "v1",
+                                            },
+                                            "properties": ["name"],
+                                        }
+                                    ],
+                                },
+                            }
+                        ],
+                        "targets": [
+                            {
+                                "externalId": "tgt",
+                                "type": "nodes",
+                                "dependsOn": [{"externalId": "run_fn"}],
+                                "dataSpec": {
+                                    "properties": [
+                                        {
+                                            "dataStore": {
+                                                "type": "container",
+                                                "space": "my_space",
+                                                "externalId": "MyContainer",
+                                            },
+                                            "properties": ["assets"],
+                                        }
+                                    ]
+                                },
+                            }
+                        ],
+                    },
+                },
+            }
+        )
+
+        actual = list(WorkflowVersionIO.get_dependencies(resource))
+
+        assert actual == [
+            (WorkflowIO, ExternalId(external_id="wf_main")),
+            (FunctionIO, ExternalId(external_id="my-function")),
+            (ViewIO, ViewId(space="my_space", external_id="MyView", version="v1")),
+            (ContainerIO, ContainerId(space="my_space", external_id="MyContainer")),
         ]
 
 

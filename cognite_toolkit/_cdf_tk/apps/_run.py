@@ -15,7 +15,7 @@ from cognite_toolkit._cdf_tk.commands import (
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
 
-from ._helpers import print_help_if_no_subcommand
+from ._helpers import OUTPUT_FORMAT_ARG, OUTPUT_FORMAT_DEFAULT, print_help_if_no_subcommand
 
 CDF_TOML = CDFToml.load_module_context(Path.cwd())
 
@@ -32,6 +32,8 @@ class RunApp(typer.Typer):
         super().__init__(*args, **kwargs)
         self.callback(invoke_without_command=True)(self.main)
         self.command("transformation")(self.run_transformation)
+        if Flags.v010.is_enabled():
+            self.command("transformation-local")(self.run_transformation_local)
         self.command("workflow")(self.run_workflow)
         self.add_typer(RunFunctionApp(*args, **kwargs), name="function")
         if FeatureFlag.is_enabled(Flags.FUNCTION_APPS):
@@ -192,6 +194,78 @@ class RunApp(typer.Typer):
         client = EnvironmentVariables.create_from_environment().get_client()
         cmd2 = RunTransformationV2Command(client=client)
         cmd2.run(lambda: cmd2.run_transformation(client, external_id, dry_run, wait))
+
+    @staticmethod
+    def run_transformation_local(
+        external_id: Annotated[
+            str | None,
+            typer.Argument(
+                help="External id of the transformation to run. If not provided, "
+                "the transformation will be selected interactively.",
+            ),
+        ] = None,
+        organization_dir: Annotated[
+            Path,
+            typer.Option(
+                "--organization-dir",
+                "-o",
+                help="Path to organization directory with the modules. This is used to search for available transformations.",
+            ),
+        ] = CDF_TOML.cdf.default_organization_dir,
+        config_yaml: Annotated[
+            Path | None,
+            typer.Option(
+                "--config-yaml",
+                "-c",
+                exists=True,
+                file_okay=True,
+                dir_okay=False,
+                help="Path to the config YAML file (for example config.<env>.yaml under the organization directory).",
+            ),
+        ] = Path(CDF_TOML.cdf.default_config_yaml) if CDF_TOML.cdf.default_config_yaml else None,
+        limit: Annotated[
+            int,
+            typer.Option(
+                "--limit",
+                "-l",
+                help="Maximum number of rows to return.",
+            ),
+        ] = 100,
+        source_limit: Annotated[
+            int,
+            typer.Option(
+                "--source-limit",
+                help="Maximum number of rows to read from each data source.",
+            ),
+        ] = 100,
+        output_format: OUTPUT_FORMAT_ARG = OUTPUT_FORMAT_DEFAULT,
+    ) -> None:
+        """Run the query of a transformation defined in your local modules as a preview in CDF.
+
+        The modules are built, and the query of the selected transformation is run with the query preview
+        endpoint. No data is written to CDF.
+
+        \b
+        Examples:
+          Run the query of the transformation my_transformation:
+          cdf dev run transformation-local my_transformation
+
+          Select the transformation interactively:
+          cdf dev run transformation-local
+        """
+        env_vars = EnvironmentVariables.create_from_environment()
+        cmd = RunTransformationV2Command(client=env_vars.get_client(console=output_format.create_console()))
+        cmd.run(
+            lambda: cmd.run_local(
+                env_vars,
+                organization_dir,
+                external_id,
+                config_yaml=config_yaml,
+                limit=limit,
+                source_limit=source_limit,
+                output_format=output_format,
+            )
+        )
 
     @staticmethod
     def run_workflow(

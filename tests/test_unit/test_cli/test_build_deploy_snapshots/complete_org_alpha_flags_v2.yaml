@@ -169,6 +169,12 @@ ExternalDataSourceResponse:
       workspaceId: 00000000-0000-0000-0000-000000000003
 FileMetadataResponse:
 - dataSetId: 7982613576047462211
+  externalId: fn_function_app
+  metadata:
+    cognite-toolkit-hash: zipfil-hash-not-supported
+  mimeType: application/zip
+  name: My_Function_App.zip
+- dataSetId: 7982613576047462211
   externalId: fn_multi_file_function
   metadata:
     cognite-toolkit-hash: zipfil-hash-not-supported
@@ -192,6 +198,15 @@ FileMetadataResponse:
   mimeType: application/yaml
   name: config_shop.yaml
   source: doctrino
+FunctionAppResponse:
+- description: A function app serving HTTP endpoints.
+  externalId: fn_function_app
+  fileId: 7844503476535321335
+  metadata:
+    cognite-toolkit-hash: /=c2309569;handler.py=c1b8161a;requirements.txt=5c63a0c2
+    version: '1'
+  name: My Function App
+  runtime: py311
 FunctionResponse:
 - description: Uses multiple modules.
   externalId: fn_multi_file_function
