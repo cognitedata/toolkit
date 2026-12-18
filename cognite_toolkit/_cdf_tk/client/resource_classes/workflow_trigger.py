@@ -100,6 +100,7 @@ class WorkflowTriggerResponse(WorkflowTrigger, ResponseResource[WorkflowTriggerR
     created_time: int
     last_updated_time: int
     is_paused: bool
+    session_id: int | None = None
 
     @classmethod
     def request_cls(cls) -> type[WorkflowTriggerRequest]:

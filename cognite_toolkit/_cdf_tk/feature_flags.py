@@ -145,6 +145,11 @@ class Flags(Enum):
         description="Enables the --output-format/-f option for selecting human-readable or JSON output, "
         "and 'default_output_format' in the 'cdf' section of cdf.toml",
     )
+    DATA_AWARE_WORKFLOWS = FlagMetadata(
+        visible=True,
+        description="Enables support for data-aware workflows (isDataAware, data and validation blocks, "
+        "and data-aware task types such as simpleMatching and matchCombiner)",
+    )
 
     def is_enabled(self) -> bool:
         if self == Flags.CDF_GROUP_EMAILS:

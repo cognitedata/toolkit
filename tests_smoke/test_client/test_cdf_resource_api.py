@@ -187,6 +187,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.extraction_pipeline_config 
 from cognite_toolkit._cdf_tk.client.resource_classes.extractor import ExtractorReleaseResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.filemetadata import FileMetadataRequest, FileMetadataResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest, FunctionResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.function_app import FunctionAppRequest
 from cognite_toolkit._cdf_tk.client.resource_classes.function_call import FunctionCallResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function_schedule import (
     FunctionScheduleRequest,
@@ -2655,14 +2656,47 @@ class TestCDFResourceAPI:
                 f"Expected listed calls to include {function_call.id}, got {[item.id for item in listed_calls]}",
             )
 
-    def test_function_apps_list(self, toolkit_client: ToolkitClient) -> None:
-        list_endpoint = toolkit_client.functions.apps._method_endpoint_map["list"]
+    def test_function_apps_crudl(self, toolkit_client: ToolkitClient, function_code: FileMetadataResponse) -> None:
+        apps = toolkit_client.functions.apps
+        request = FunctionAppRequest(
+            external_id="smoke_test_function_app", name="Smoke test function app", file_id=function_code.id
+        )
+        app_id = request.as_id()
+        # Remove leftovers from a previous failed run.
+        best_effort_cleanup(lambda: apps.delete([app_id], ignore_unknown_ids=True))
         try:
-            toolkit_client.functions.apps.list(limit=1)
-        except ToolkitAPIError as e:
-            if e.code in (403, 404):
-                pytest.skip(f"Function apps are not available in this project: {e!s}")
-            raise EndpointAssertionError(list_endpoint.path, f"Listing function apps failed: {e!s}") from e
+            create_endpoint = apps._method_endpoint_map["create"]
+            try:
+                created = apps.create([request])
+            except ToolkitAPIError as e:
+                # 403: API flag off, missing ACL, or no user identity. 404: the create flag is off.
+                if e.code in (403, 404):
+                    pytest.skip(f"Creating function apps is not available in this project: {e!s}")
+                raise EndpointAssertionError(create_endpoint.path, f"Creating function app failed: {e!s}") from e
+            if len(created) != 1 or created[0].as_id() != app_id:
+                raise EndpointAssertionError(create_endpoint.path, f"Expected 1 created function app with ID {app_id}")
+
+            self.assert_endpoint_method(
+                lambda: apps.retrieve([app_id]), "retrieve", apps._method_endpoint_map["retrieve"], app_id
+            )
+
+            list_endpoint = apps._method_endpoint_map["list"]
+            try:
+                listed = apps.list()
+            except ToolkitAPIError as e:
+                raise EndpointAssertionError(list_endpoint.path, f"Listing function apps failed: {e!s}") from e
+            if not any(item.as_id() == app_id for item in listed):
+                raise EndpointAssertionError(list_endpoint.path, f"Expected listed function apps to include {app_id}")
+
+            delete_endpoint = apps._method_endpoint_map["delete"]
+            try:
+                apps.delete([app_id])
+            except ToolkitAPIError as e:
+                raise EndpointAssertionError(delete_endpoint.path, f"Deleting function app failed: {e!s}") from e
+            if apps.retrieve([app_id], ignore_unknown_ids=True):
+                raise EndpointAssertionError(delete_endpoint.path, "Function app still exists after delete.")
+        finally:
+            best_effort_cleanup(lambda: apps.delete([app_id], ignore_unknown_ids=True))
 
     def test_search_config_crudls(self, toolkit_client: ToolkitClient) -> None:
         # Search Config does not support delete.
