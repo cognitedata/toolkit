@@ -99,7 +99,7 @@ def invalid_workflow_version_test_cases() -> Iterable:
         {
             "Invalid value at workflowDefinition.tasks[1]: Input tag 'unknownType' found using 'type' "
             "does not match any of the expected tags: 'function', 'transformation', "
-            "'cdf', 'dynamic', 'subworkflow', 'simulation', 'functionApp'"
+            "'cdf', 'dynamic', 'subworkflow', 'simulation', 'functionApp', 'icebergSync'"
         },
         id="Invalid task type",
     )
@@ -247,6 +247,62 @@ class TestWorkflowVersionYAML:
                             "cdfRequest": {
                                 "resourcePath": "/timeseries/list",
                                 "method": "GET",
+                            }
+                        },
+                    }
+                ]
+            },
+        }
+        warning_list = validate_resource_yaml_pydantic(data, WorkflowVersionYAML, Path("some_file.yaml"))
+        assert len(warning_list) == 0, f"Expected no warnings, got: {warning_list}"
+
+        loaded = WorkflowVersionYAML.model_validate(data)
+        assert loaded.model_dump(exclude_unset=True, by_alias=True) == data
+
+    def test_iceberg_sync_task_type(self) -> None:
+        data = {
+            "workflowExternalId": "cdf_zero-copy-sync-dp-1.0.0",
+            "version": "1",
+            "workflowDefinition": {
+                "tasks": [
+                    {
+                        "externalId": "sync-view",
+                        "type": "icebergSync",
+                        "parameters": {
+                            "icebergSync": {
+                                "dataProductExternalId": "my-dp",
+                                "space": "${workflow.input.space}",
+                                "viewExternalId": "${workflow.input.viewExternalId}",
+                                "viewVersion": "${workflow.input.viewVersion}",
+                            }
+                        },
+                    }
+                ]
+            },
+        }
+        warning_list = validate_resource_yaml_pydantic(data, WorkflowVersionYAML, Path("some_file.yaml"))
+        assert len(warning_list) == 0, f"Expected no warnings, got: {warning_list}"
+
+        loaded = WorkflowVersionYAML.model_validate(data)
+        assert loaded.model_dump(exclude_unset=True, by_alias=True) == data
+
+    def test_iceberg_sync_task_with_project_and_partition_field(self) -> None:
+        data = {
+            "workflowExternalId": "cdf_zero-copy-sync-dp-1.0.0",
+            "version": "1",
+            "workflowDefinition": {
+                "tasks": [
+                    {
+                        "externalId": "sync-view",
+                        "type": "icebergSync",
+                        "parameters": {
+                            "icebergSync": {
+                                "project": "my-project",
+                                "dataProductExternalId": "my-dp",
+                                "space": "my_space",
+                                "viewExternalId": "Equipment",
+                                "viewVersion": "v1",
+                                "partitionField": "site",
                             }
                         },
                     }

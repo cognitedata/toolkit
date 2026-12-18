@@ -13,7 +13,7 @@ from cognite_toolkit._cdf_tk.client.identifiers import WorkflowVersionId
 from cognite_toolkit._cdf_tk.utils._auxiliary import get_concrete_subclasses
 
 TaskType: TypeAlias = Literal[
-    "function", "transformation", "cdf", "dynamic", "subworkflow", "simulation", "functionApp"
+    "function", "transformation", "cdf", "dynamic", "subworkflow", "simulation", "functionApp", "icebergSync"
 ]
 
 
@@ -121,6 +121,20 @@ class FunctionAppTaskParameters(TaskParameterDefinition):
     function_app: FunctionAppRef
 
 
+class IcebergSyncParameters(BaseModelObject):
+    project: str | None = None
+    data_product_external_id: str
+    space: str
+    view_external_id: str
+    view_version: str
+    partition_field: str | None = None
+
+
+class IcebergSyncTaskParameters(TaskParameterDefinition):
+    type: Literal["icebergSync"] = Field("icebergSync", exclude=True)
+    iceberg_sync: IcebergSyncParameters
+
+
 class UnknownTaskParameters(TaskParameterDefinition):
     model_config = ConfigDict(extra="allow")
     type: str = Field(exclude=True)
@@ -150,6 +164,7 @@ Parameter = Annotated[
     | SubworkflowTaskParameters
     | SimulationTaskParameters
     | FunctionAppTaskParameters
+    | IcebergSyncTaskParameters
     | UnknownTaskParameters,
     BeforeValidator(_handle_unknown_parameter),
 ]
