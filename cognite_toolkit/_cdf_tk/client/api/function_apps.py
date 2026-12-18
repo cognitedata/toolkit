@@ -1,4 +1,4 @@
-"""Function apps API for reading Cognite Functions that serve HTTP endpoints.
+"""Function apps API for managing Cognite Functions that serve HTTP endpoints.
 
 Based on the API specification at:
 https://api-docs.cognite.com/20230101-beta/tag/Function-Apps
@@ -20,11 +20,11 @@ from cognite_toolkit._cdf_tk.client.http_client import (
     SuccessResponse,
 )
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
-from cognite_toolkit._cdf_tk.client.resource_classes.function_app import FunctionAppResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.function_app import FunctionAppRequest, FunctionAppResponse
 
 
 class FunctionAppsAPI(CDFResourceAPI[FunctionAppResponse]):
-    """API for reading function apps.
+    """API for managing function apps.
 
     The list endpoint has no cursor, so 1000 is the most functions ``list(limit=None)`` can return.
     """
@@ -33,6 +33,8 @@ class FunctionAppsAPI(CDFResourceAPI[FunctionAppResponse]):
         super().__init__(
             http_client=http_client,
             method_endpoint_map={
+                "create": Endpoint(method="POST", path="/function-apps", item_limit=1),
+                "delete": Endpoint(method="POST", path="/function-apps/delete", item_limit=10),
                 "retrieve": Endpoint(method="GET", path="/function-apps/{functionExternalId}", item_limit=1),
                 "list": Endpoint(method="GET", path="/function-apps", item_limit=1000),
             },
@@ -44,6 +46,29 @@ class FunctionAppsAPI(CDFResourceAPI[FunctionAppResponse]):
         self, response: SuccessResponse | ItemsSuccessResponse
     ) -> PagedResponse[FunctionAppResponse]:
         return PagedResponse[FunctionAppResponse].model_validate_json(response.body)
+
+    def create(self, items: Sequence[FunctionAppRequest]) -> builtins.list[FunctionAppResponse]:
+        """Create function apps. Each app is sent in its own request.
+
+        Deployment is asynchronous, so poll ``retrieve`` until the status is ``ready`` or ``failed``.
+        A 404 response means creating function apps is not enabled for the project.
+
+        Args:
+            items: The function apps to create.
+
+        Returns:
+            The created function apps, usually with status ``queued``.
+        """
+        return self._request_item_response(items, "create")
+
+    def delete(self, items: Sequence[ExternalId], ignore_unknown_ids: bool = False) -> None:
+        """Soft-delete function apps. At most 10 apps are sent per request.
+
+        Args:
+            items: External IDs of the function apps to delete.
+            ignore_unknown_ids: Whether to skip unknown, already deleted, and classic functions.
+        """
+        self._request_no_response(items, "delete", extra_body={"ignoreUnknownIds": ignore_unknown_ids})
 
     def retrieve(
         self, items: Sequence[ExternalId], ignore_unknown_ids: bool = False

@@ -50,7 +50,12 @@ from cognite_toolkit._cdf_tk.exceptions import (
 )
 from cognite_toolkit._cdf_tk.utils import humanize_collection, safe_write, sanitize_filename
 from cognite_toolkit._cdf_tk.utils.collection import chunker_sequence
-from cognite_toolkit._cdf_tk.utils.file import add_top_level_comment_in_yaml, create_logfile_stem, yaml_safe_dump
+from cognite_toolkit._cdf_tk.utils.file import (
+    add_top_level_comment_in_yaml,
+    create_logfile_stem,
+    ensure_ignored,
+    yaml_safe_dump,
+)
 from cognite_toolkit._cdf_tk.utils.fileio import NDJsonWriter, Uncompressed
 from cognite_toolkit._cdf_tk.utils.producer_worker import ProducerWorkerExecutor
 
@@ -82,6 +87,7 @@ class MigrationCommand(ToolkitCommand):
     ) -> dict[str, list[ItemsResult]]:
         self.validate_migration_model_available(data.client)
         log_dir.mkdir(parents=True, exist_ok=True)
+        ensure_ignored(log_dir)
         log_filestem = create_logfile_stem(log_dir, user_log_filestem or data.KIND)
 
         console = data.client.console

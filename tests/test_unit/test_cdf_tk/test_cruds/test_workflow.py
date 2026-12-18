@@ -184,7 +184,7 @@ authentication:
         getattr(client.workflows.triggers, other).assert_not_called()
         assert created == [response]
 
-    def test_dump_resource_keeps_is_paused(self, toolkit_client_cheap: ToolkitClient) -> None:
+    def test_dump_resource_keeps_is_paused_and_drops_session_id(self, toolkit_client_cheap: ToolkitClient) -> None:
         dumped = WorkflowTriggerIO(toolkit_client_cheap).dump_resource(
             WorkflowTriggerResponse(
                 external_id="daily-8am-utc",
@@ -194,6 +194,7 @@ authentication:
                 created_time=0,
                 last_updated_time=0,
                 is_paused=True,
+                session_id=123,
             )
         )
         assert dumped == {

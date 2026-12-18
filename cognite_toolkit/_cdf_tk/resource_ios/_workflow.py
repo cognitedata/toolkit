@@ -715,6 +715,7 @@ class WorkflowTriggerIO(ResourceIO[ExternalId, WorkflowTriggerRequest, WorkflowT
         # Remove response-only fields
         dumped.pop("createdTime", None)
         dumped.pop("lastUpdatedTime", None)
+        dumped.pop("sessionId", None)
         if local and "isPaused" not in local and resource.is_paused is False:
             # Remove isPaused as it is set to the default value from the serves.
             dumped.pop("isPaused", None)
