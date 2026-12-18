@@ -47,7 +47,14 @@ from cognite_toolkit._cdf_tk.commands.deploy_v2.module_lock import (
 )
 from cognite_toolkit._cdf_tk.constants import DRY_RUN_ID, HINT_LEAD_TEXT
 from cognite_toolkit._cdf_tk.data_classes import CommandDisplay
-from cognite_toolkit._cdf_tk.data_classes._insights import DeployWarning, Insight, InsightCode, InsightList
+from cognite_toolkit._cdf_tk.data_classes._insights import (
+    BuildError,
+    BuildWarning,
+    DeployWarning,
+    Insight,
+    InsightCode,
+    InsightList,
+)
 from cognite_toolkit._cdf_tk.data_classes._tracking_info import DeploymentTracking, ResourceDeploymentStat
 from cognite_toolkit._cdf_tk.dataio.selectors import RawTableSelector, SelectedTable, Selector
 from cognite_toolkit._cdf_tk.exceptions import (
@@ -1415,31 +1422,32 @@ class DeployV2Command(ToolkitCommand):
                 for string in crud.sensitive_strings(item):
                     json_str = json_str.replace(string, "********")
             filepath.write_text(json_str, encoding="utf-8")
+
+        api_error = f"Failed to {action} {crud.display_name} due to API error: {error.message}."
         if skipped_cruds:
             error_message = (
-                f"Failed to {action} {crud.display_name}. This is likely due to missing dependencies on "
+                f"{api_error}\n    This is likely due to missing dependencies on "
                 f"{humanize_collection([crud.display_name for crud in skipped_cruds])} which were "
                 f"skipped based on the include filter.{suffix}"
             )
         elif insights_by_resource and (
-            related_insights := cls._get_related_insights(
+            related_insights := cls._get_related_error_or_warnings(
                 insights_by_resource, list(resources.get_ids(crud, action)), crud.as_resource_type()
             )
         ):
             cls._display_related_insights(crud.client.console, related_insights, action, crud.display_name)
             error_message = (
-                f"Failed to {action} {crud.display_name}. Likely causes detected during"
-                f"build are shown in the panel above.{suffix}"
+                f"{api_error}\n    Likely causes detected during build are shown in the panel above.{suffix}"
             )
         else:
-            error_message = f"Failed to {action} {crud.display_name} due to API error: {error.message}.{suffix}"
+            error_message = f"{api_error}{suffix}"
         raise cls._get_resource_exception(action)(error_message) from error
 
     @classmethod
     def _display_related_insights(
         cls,
         console: Console,
-        related_insights: list[Insight],
+        related_insights: list[BuildError | BuildWarning],
         action: str,
         display_name: str,
     ) -> None:
@@ -1482,19 +1490,19 @@ class DeployV2Command(ToolkitCommand):
         )
 
     @classmethod
-    def _get_related_insights(
+    def _get_related_error_or_warnings(
         cls,
         insights_by_resource: InsightsByResource,
         identifier: list[Identifier],
         resource_type: ResourceType,
-    ) -> list[Insight]:
+    ) -> list[BuildError | BuildWarning]:
         seen: set[int] = set()
-        related_insights: list[Insight] = []
+        related_insights: list[BuildError | BuildWarning] = []
         for resource_id in identifier:
             key = (resource_type, resource_id)
             if key in insights_by_resource:
                 for insight in insights_by_resource[key]:
-                    if id(insight) not in seen:
+                    if id(insight) not in seen and isinstance(insight, BuildError | BuildWarning):
                         seen.add(id(insight))
                         related_insights.append(insight)
         return related_insights
