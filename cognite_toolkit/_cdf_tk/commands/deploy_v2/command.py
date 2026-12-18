@@ -878,7 +878,7 @@ class DeployV2Command(ToolkitCommand):
                 progress.update(task_id, description=f"Reading {resource_name}")
 
                 if step.files:
-                    resource_by_id = cls._read_resource_files(crud, step.files, options)
+                    resource_by_id = cls._read_resource_files(crud, step.files, options, is_delete=is_delete)
                 else:
                     resource_by_id = {}
                 resource_by_id.update(
@@ -1001,6 +1001,7 @@ class DeployV2Command(ToolkitCommand):
         crud: ResourceIO[T_Identifier, T_RequestResource, T_ResponseResource, Any],
         filepaths: list[Path],
         options: DeployOptions,
+        is_delete: bool = False,
     ) -> dict[T_Identifier, ReadResource[T_RequestResource]]:
         """# Load all resources from files, get ids, and remove duplicates."""
         to_deploy_by_id: dict[T_Identifier, ReadResource[T_RequestResource]] = {}
@@ -1013,8 +1014,12 @@ class DeployV2Command(ToolkitCommand):
                     raise ToolkitYAMLFormatError(f"YAML validation error for {filepath.as_posix()}: {e}")
             for resource_dict in resource_list:
                 try:
+                    # When deleting, only the identifier is needed. Resources referenced by external ID, for example,
+                    # data sets in group scopes, may not exist yet as they are created in the subsequent deploy pass.
+                    # Thus, we use dry-run lookups which return a placeholder ID instead of None.
+                    is_dry_run = options.dry_run or is_delete
                     # The load resource modifies the resource_dict, so we deepcopy it to avoid side effects.
-                    request_resource = crud.load_resource(deepcopy(resource_dict), options.dry_run)
+                    request_resource = crud.load_resource(deepcopy(resource_dict), is_dry_run)
                 except ToolkitWrongResourceError:
                     # The ToolkitWrongResourceError is a special exception that as of 21/12/24 is used by
                     # the GroupAllScopedLoader and GroupResourceScopedLoader to signal that the resource
