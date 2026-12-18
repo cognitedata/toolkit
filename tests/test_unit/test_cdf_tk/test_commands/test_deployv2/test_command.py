@@ -82,6 +82,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     FunctionIO,
     FunctionScheduleIO,
     GroupAllScopedIO,
+    GroupResourceScopedIO,
     LabelIO,
     RawDatabaseIO,
     RawTableIO,
@@ -1164,6 +1165,37 @@ class TestDeployAccessControlErrors:
             ),
             "create_called": False,
         }
+
+
+class TestReadResourceFilesForDelete:
+    @pytest.mark.usefixtures("disable_gzip", "disable_pypi_check")
+    def test_group_referencing_missing_data_set_can_be_read_for_delete(
+        self, toolkit_config: ToolkitClientConfig, tmp_path: Path, respx_mock: respx.MockRouter
+    ) -> None:
+        # The delete pass of 'deploy --drop' runs before the data set is created,
+        # so the referenced data set does not exist in CDF yet.
+        yaml_file = tmp_path / "my.Group.yaml"
+        yaml_file.write_text(
+            "name: my_group\n"
+            "sourceId: abc\n"
+            "capabilities:\n"
+            "- timeSeriesAcl:\n"
+            "    actions: [READ]\n"
+            "    scope:\n"
+            "      datasetScope:\n"
+            "        ids: [ds_missing]\n"
+        )
+        respx_mock.post(toolkit_config.create_api_url("/datasets/byids")).respond(json={"items": []})
+        client = ToolkitClient(config=toolkit_config)
+        crud = GroupResourceScopedIO(client)
+
+        resource_by_id = DeployV2Command._read_resource_files(
+            crud, [yaml_file], DeployOptions(dry_run=False), is_delete=True
+        )
+
+        assert len(resource_by_id) == 1
+        # The missing data set must not be cached as None, as it is created in the subsequent deploy pass.
+        assert "ds_missing" not in client.lookup.data_sets._cache
 
 
 def _render_results(results: Sequence[DeploymentResult], *, verbose: bool, width: int = 100) -> str:
