@@ -158,7 +158,7 @@ _NONCE_BINDING_FAILED = WarningRule(
 )
 _DUPLICATED_SCHEDULE = WarningRule(
     code="DUPLICATED-IDENTIFIER",
-    resource_types=("TransformationSchedule",),
+    resource_types=("Transformation schedule",),
     context="Deploy",
     reported_when="Transformation schedules already exist in CDF. The Cognite Toolkit skips them.",
 )

@@ -60,7 +60,7 @@ from cognite_toolkit._cdf_tk.yaml_classes.hosted_extractor_job import CustomForm
 
 _MQTT_SOURCE_NOT_CREATED = WarningRule(
     code="UNSUPPORTED-RESOURCE-CREATION",
-    resource_types=("HostedExtractorSource",),
+    resource_types=("Hosted extractor source",),
     context="Deploy",
     reported_when="The Cognite Toolkit doesn't create MQTT broker sources. Create them through the CDF API.",
 )
