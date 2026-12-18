@@ -8,17 +8,74 @@ from typing import Literal, TypeAlias
 
 from pydantic import Field, JsonValue
 
-from cognite_toolkit._cdf_tk.client._resource_base import BaseModelObject
-from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionResponse
+from cognite_toolkit._cdf_tk.client._resource_base import BaseModelObject, RequestResource, ResponseResource
+from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
+from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRuntime
 
 FunctionType: TypeAlias = Literal["classic", "functionApp"]
+FunctionAppStatus: TypeAlias = Literal["queued", "deploying", "ready", "failed"]
+FunctionAppRuntimeStatus: TypeAlias = Literal["running", "completed", "failed", "timeout", "concurrency_limit_exceeded"]
 FunctionAppCallRuntimeStatus: TypeAlias = Literal["Completed", "Failed", "Timeout"]
 
 
-class FunctionAppResponse(FunctionResponse):
+class FunctionAppBase(BaseModelObject):
+    """Fields shared by the function app request and response."""
+
+    external_id: str
+    name: str
+    file_id: int
+    description: str | None = None
+    function_path: str | None = None
+    runtime: FunctionRuntime | str | None = None
+    cpu: float | None = None
+    memory: float | None = None
+    env_vars: dict[str, str] | None = None
+    secrets: dict[str, str] | None = None
+    metadata: dict[str, JsonValue] | None = None
+
+    def as_id(self) -> ExternalId:
+        return ExternalId(external_id=self.external_id)
+
+
+class FunctionAppRequest(FunctionAppBase, RequestResource):
+    """Request for creating a function app.
+
+    The API rejects unknown fields, such as ``owner`` and ``functionType``, which are set by the server.
+    """
+
+    index_url: str | None = None
+    extra_index_urls: list[str] | None = None
+
+
+class FunctionAppResponse(FunctionAppBase, ResponseResource[FunctionAppRequest]):
     """A function as returned by the function apps endpoints."""
 
-    function_type: FunctionType | str
+    id: int
+    status: FunctionAppStatus | str
+    created_time: int
+    created_by: str | None = None
+    runtime_version: str | None = None
+    error: dict[str, JsonValue] | None = None
+    last_called: int | None = None
+    function_type: FunctionType | str | None = None
+
+    @classmethod
+    def request_cls(cls) -> type[FunctionAppRequest]:
+        return FunctionAppRequest
+
+
+class FunctionAppCallResponse(BaseModelObject):
+    """A function app call as returned by the retrieve call endpoint."""
+
+    id: int
+    function_id: int
+    function_external_id: str
+    runtime_status: FunctionAppRuntimeStatus | str
+    start_time: int
+    end_time: int | None = None
+    response: JsonValue = None
+    # A plain string message, unlike the CogniteError object returned when creating a call.
+    error: str | None = None
 
 
 class FunctionAppCallPayload(BaseModelObject):
