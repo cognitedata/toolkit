@@ -11,7 +11,7 @@ from cognite_toolkit._cdf_tk.commands.build_v2.build_v2 import BuildV2Command
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes import BuildFolder, BuildParameters, PostBuildParameters
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import ValidationResultList
 from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult, DeployOptions, DeployV2Command
-from cognite_toolkit._cdf_tk.data_classes import CommandDisplay
+from cognite_toolkit._cdf_tk.data_classes import CommandDisplay, OutputFormat
 from cognite_toolkit._cdf_tk.exceptions import ToolkitValueError
 
 
@@ -24,6 +24,7 @@ class BuildDeployValidateCommand(ToolkitCommand):
         post_build: PostBuildParameters,
         validation: Literal["syntax-only", "local", "remote", "capacity", "auto"] = "auto",
         client: ToolkitClient | None = None,
+        output_format: OutputFormat = OutputFormat.human,
     ) -> tuple[BuildFolder, ValidationResultList]:
         if validation in ("remote", "capacity") and not client:
             raise ToolkitValueError("Client must be provided for remote or capacity validation.")
@@ -40,9 +41,13 @@ class BuildDeployValidateCommand(ToolkitCommand):
             print_warning=self.print_warning,
         )
 
-        console = build_cmd.create_console(client)
+        console = build_cmd.create_console(client, output_format)
         is_build_only = validation in ("none", "syntax-only")
-        with Progress(console=console) as progress:
+        # With JSON output, the progress bar is transient, so it is not part of the final output.
+        with (
+            output_format.human_output_to_stderr(),
+            Progress(console=console, transient=output_format.is_json) as progress,
+        ):
             build_folder = build_cmd.build(
                 parameters,
                 context="integrated",
@@ -51,6 +56,7 @@ class BuildDeployValidateCommand(ToolkitCommand):
                     header=True,
                     progress=progress,
                     results=is_build_only,
+                    output_format=output_format,
                 ),
                 post_parameters=post_build,
             )
@@ -88,8 +94,10 @@ class BuildDeployValidateCommand(ToolkitCommand):
             validation_results,
             client=client,
             parameters=post_build,
+            console=console,
             display=True,
             verbose=parameters.verbose,
+            output_format=output_format,
         )
 
         return build_folder, validation_results

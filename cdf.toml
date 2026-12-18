@@ -36,6 +36,7 @@ build-validate = true
 agent-evals = true
 agent-project-config = true
 function-apps = true
+output-format = true
 data-aware-workflows = true
 
 [plugins]
