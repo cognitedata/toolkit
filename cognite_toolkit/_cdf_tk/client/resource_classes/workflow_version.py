@@ -13,7 +13,17 @@ from cognite_toolkit._cdf_tk.client.identifiers import WorkflowVersionId
 from cognite_toolkit._cdf_tk.utils._auxiliary import get_concrete_subclasses
 
 TaskType: TypeAlias = Literal[
-    "function", "transformation", "cdf", "dynamic", "subworkflow", "simulation", "functionApp"
+    "function",
+    "transformation",
+    "cdf",
+    "dynamic",
+    "subworkflow",
+    "simulation",
+    "functionApp",
+    "simpleMatching",
+    "mlMatching",
+    "matchCombiner",
+    "dataAwareFunctionApp",
 ]
 
 
@@ -121,6 +131,59 @@ class FunctionAppTaskParameters(TaskParameterDefinition):
     function_app: FunctionAppRef
 
 
+class DataAwareFunctionAppTaskParameters(TaskParameterDefinition):
+    type: Literal["dataAwareFunctionApp"] = Field("dataAwareFunctionApp", exclude=True)
+    function_app: FunctionAppRef
+
+
+class ViewReference(BaseModelObject):
+    type: Literal["view"] = "view"
+    space: str
+    external_id: str
+    version: str
+
+
+class MatchFields(BaseModelObject):
+    source: list[str]
+    target: list[str]
+
+
+class SimpleMatchingRef(BaseModelObject):
+    target_view: ViewReference | str
+    target_filter: JsonValue
+    min_substring_length: int | str | None = None
+    num_matches: int | str | None = None
+    match_fields: MatchFields | str
+
+
+class SimpleMatchingTaskParameters(TaskParameterDefinition):
+    type: Literal["simpleMatching"] = Field("simpleMatching", exclude=True)
+    simple_matching: SimpleMatchingRef
+
+
+class MlMatchingRef(BaseModelObject):
+    num_matches: int | str | None = None
+    model_id: int | str
+    target_view: ViewReference | str
+    target_filter: JsonValue | None = None
+
+
+class MlMatchingTaskParameters(TaskParameterDefinition):
+    type: Literal["mlMatching"] = Field("mlMatching", exclude=True)
+    ml_matching: MlMatchingRef
+
+
+class MatchCombinerRef(BaseModelObject):
+    # Loosely typed, as the strategy is a discriminated union on 'type' that may get new members.
+    combination_strategy: dict[str, JsonValue]
+    source_property_to_set: list[str]
+
+
+class MatchCombinerTaskParameters(TaskParameterDefinition):
+    type: Literal["matchCombiner"] = Field("matchCombiner", exclude=True)
+    match_combiner: MatchCombinerRef
+
+
 class UnknownTaskParameters(TaskParameterDefinition):
     model_config = ConfigDict(extra="allow")
     type: str = Field(exclude=True)
@@ -150,6 +213,10 @@ Parameter = Annotated[
     | SubworkflowTaskParameters
     | SimulationTaskParameters
     | FunctionAppTaskParameters
+    | DataAwareFunctionAppTaskParameters
+    | SimpleMatchingTaskParameters
+    | MlMatchingTaskParameters
+    | MatchCombinerTaskParameters
     | UnknownTaskParameters,
     BeforeValidator(_handle_unknown_parameter),
 ]
@@ -195,9 +262,53 @@ class Task(BaseModelObject):
         return self.parameters.type
 
 
+class ContainerDataStore(BaseModelObject):
+    type: Literal["container"] = "container"
+    space: str
+    external_id: str
+
+
+DataStore: TypeAlias = Annotated[ContainerDataStore | ViewReference, Field(discriminator="type")]
+
+
+class PropertyCollectionSpec(BaseModelObject):
+    data_store: DataStore
+    properties: list[str]
+
+
+class DataSelector(BaseModelObject):
+    filter: JsonValue
+    sources: list[PropertyCollectionSpec]
+
+
+class DataSpec(BaseModelObject):
+    properties: list[PropertyCollectionSpec]
+
+
+class SourceDataNode(BaseModelObject):
+    external_id: str
+    type: str
+    data_selector: DataSelector
+
+
+class TargetDataNode(BaseModelObject):
+    external_id: str
+    type: str
+    depends_on: list[TaskId]
+    data_spec: DataSpec
+
+
+class DataDefinition(BaseModelObject):
+    sources: list[SourceDataNode]
+    targets: list[TargetDataNode]
+
+
 class WorkflowDefinition(BaseModelObject):
     description: str | None = None
     tasks: list[Task]
+    data: DataDefinition | None = None
+    # The API spec and the server disagree on the format of validation, so we keep it loosely typed.
+    validation: JsonValue | None = None
 
 
 class WorkflowVersion(BaseModelObject):

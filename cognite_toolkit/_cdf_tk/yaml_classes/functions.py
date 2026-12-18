@@ -146,3 +146,40 @@ FunctionsYAML = Annotated[
     ),
     BeforeValidator(_check_code_storage),
 ]
+
+
+def _validate_no_owner(data: Any) -> Any:
+    """The owner of a function app is set by the server to the deploying identity and cannot be set."""
+    if isinstance(data, dict) and data.get("owner") is not None:
+        raise ValueError(
+            "owner cannot be set for function apps. It is set by CDF to the identity that deploys the app."
+        )
+    return data
+
+
+class ClassicFunctionAppYAML(ClassicFunctionsYAML):
+    """Function app where the code is stored as a classic file in a data set."""
+
+
+class DMFunctionAppYAML(DMFunctionsYAML):
+    """Function app where the code is stored as a CogniteFile in a space."""
+
+
+def _discriminate_function_app_type(data: Any) -> str | None:
+    if isinstance(data, ClassicFunctionAppYAML):
+        return "classic"
+    if isinstance(data, DMFunctionAppYAML):
+        return "dm"
+    return _discriminate_function_type(data)
+
+
+FunctionAppYAML = Annotated[
+    Annotated[ClassicFunctionAppYAML, Tag("classic")] | Annotated[DMFunctionAppYAML, Tag("dm")],
+    Discriminator(
+        _discriminate_function_app_type,
+        custom_error_type="missing_code_storage",
+        custom_error_message="Either dataSetExternalId or space must be set, to store the function code.",
+    ),
+    BeforeValidator(_check_code_storage),
+    BeforeValidator(_validate_no_owner),
+]

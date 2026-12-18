@@ -1,0 +1,10 @@
+# The dir with the function app code should have the same name
+# as the externalId of the function app.
+name: My Function App
+externalId: fn_function_app
+description: A function app serving HTTP endpoints.
+metadata:
+  version: '1'
+runtime: 'py311'
+# Data set id for the zip file with the code that is uploaded.
+dataSetExternalId: ds_complete_org
