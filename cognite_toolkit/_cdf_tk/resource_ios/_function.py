@@ -50,7 +50,7 @@ from cognite_toolkit._cdf_tk.utils.file import (
     sanitize_filename,
 )
 from cognite_toolkit._cdf_tk.utils.text import suffix_description
-from cognite_toolkit._cdf_tk.yaml_classes import FunctionScheduleYAML, FunctionsYAML
+from cognite_toolkit._cdf_tk.yaml_classes import FunctionAppYAML, FunctionScheduleYAML, FunctionsYAML
 
 from ._data_organization import DataSetsIO
 from ._datamodel import SpaceIO
@@ -482,7 +482,7 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
 
 
 @final
-class FunctionAppIO(ResourceIO[ExternalId, FunctionAppRequest, FunctionAppResponse, FunctionsYAML]):
+class FunctionAppIO(ResourceIO[ExternalId, FunctionAppRequest, FunctionAppResponse, FunctionAppYAML]):
     """Function apps are Cognite Functions that serve HTTP endpoints.
 
     They use the same YAML format and code bundling as classic functions.
@@ -493,7 +493,7 @@ class FunctionAppIO(ResourceIO[ExternalId, FunctionAppRequest, FunctionAppRespon
     resource_cls = FunctionAppResponse
     resource_write_cls = FunctionAppRequest
     kind = "FunctionApp"
-    yaml_cls = FunctionsYAML
+    yaml_cls = FunctionAppYAML
     dependencies = frozenset({DataSetsIO, SpaceIO})
     _doc_base_url = "https://api-docs.cognite.com/20230101-beta/tag/"
     _doc_url = "Function-Apps"
@@ -539,7 +539,7 @@ class FunctionAppIO(ResourceIO[ExternalId, FunctionAppRequest, FunctionAppRespon
         return id.dump()
 
     @classmethod
-    def get_dependencies(cls, resource: FunctionsYAML) -> Iterable[tuple[type[ResourceIO], Identifier]]:
+    def get_dependencies(cls, resource: FunctionAppYAML) -> Iterable[tuple[type[ResourceIO], Identifier]]:
         return FunctionIO.get_dependencies(resource)
 
     def load_resource_file(
