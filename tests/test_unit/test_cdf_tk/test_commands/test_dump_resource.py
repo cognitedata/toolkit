@@ -1036,6 +1036,24 @@ class TestDumpDataSets:
         expected = sorted([loader.dump_resource(ds) for ds in three_datasets[1:]], key=lambda d: d["externalId"])
         assert items == expected
 
+    def test_dump_warns_on_partially_missing_resources(
+        self, three_datasets: list[DataSetResponse], tmp_path: Path
+    ) -> None:
+        with monkeypatch_toolkit_client() as client:
+            # CDF ignores unknown ids, so only the existing dataset is returned.
+            client.datasets.retrieve.return_value = [three_datasets[1]]
+
+            cmd = DumpResourceCommand(silent=True)
+            cmd.dump_to_yamls(
+                DataSetFinder(client, ("datasetB", "doesNotExist")),
+                output_dir=tmp_path,
+                clean=False,
+                verbose=False,
+            )
+
+        assert len(list(DataSetsIO(client).find_files(tmp_path))) == 1
+        assert any("doesNotExist" in str(warning) for warning in cmd.warning_list)
+
 
 @pytest.fixture()
 def three_streamlit_apps() -> list[StreamlitResponse]:

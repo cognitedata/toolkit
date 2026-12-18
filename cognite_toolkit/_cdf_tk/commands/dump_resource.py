@@ -569,6 +569,11 @@ class LocationFilterFinder(ResourceFinder[tuple[str, ...]]):
         filters = [f for f in self.all_filters if f.external_id in identifiers]
         if not filters:
             raise ToolkitResourceMissingError(f"Location filters {identifiers} not found", str(identifiers))
+        found = {f.external_id for f in filters}
+        if missing := [identifier for identifier in identifiers if identifier not in found]:
+            MediumSeverityWarning(
+                f"Location filter(s) {humanize_collection(missing)} not found. Skipping."
+            ).print_warning()
         return filters
 
     def __iter__(
@@ -718,7 +723,7 @@ class DataSetFinder(ResourceFinder[tuple[str, ...]]):
                 None,
             )
         else:
-            yield list(self.identifier), None, loader, None
+            yield [ExternalId(external_id=external_id) for external_id in self.identifier], None, loader, None
 
 
 class FunctionFinder(ResourceFinder[tuple[str, ...]]):
@@ -1116,6 +1121,9 @@ class DumpResourceCommand(ToolkitCommand):
                     raise ToolkitResourceMissingError(
                         f"Resource(s) {humanize_collection(identifiers)} not found", str(identifiers)
                     )
+                retrieved_ids = {loader.get_id(resource) for resource in resources}
+                if missing := [identifier for identifier in identifiers if identifier not in retrieved_ids]:
+                    self.warn(MediumSeverityWarning(f"Resource(s) {humanize_collection(missing)} not found. Skipping."))
 
             finder.update(resources)
             resource_folder = output_dir / loader.folder_name
