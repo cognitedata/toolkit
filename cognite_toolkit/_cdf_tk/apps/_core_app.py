@@ -12,7 +12,6 @@ from typing import Annotated, TypeAlias
 import typer
 from dotenv import dotenv_values, load_dotenv
 from rich import print
-from rich.console import Console
 from rich.panel import Panel
 
 from cognite_toolkit._cdf_tk.cdf_toml import CDFToml
@@ -36,7 +35,7 @@ from cognite_toolkit._cdf_tk.utils import humanize_collection
 from cognite_toolkit._cdf_tk.utils.file import relative_to_if_possible
 from cognite_toolkit._version import __version__ as current_version
 
-from ._helpers import warn_if_missing_credentials
+from ._helpers import OUTPUT_FORMAT_ARG, OUTPUT_FORMAT_DEFAULT, warn_if_missing_credentials
 
 
 # Common parameters handled in common callback
@@ -280,10 +279,11 @@ class CoreApp(typer.Typer):
                 help="Turn on to get more verbose output when running the command",
             ),
         ] = False,
+        output_format: OUTPUT_FORMAT_ARG = OUTPUT_FORMAT_DEFAULT,
     ) -> None:
         """Build configuration files from the modules to the build directory."""
         client: ToolkitClient | None = None
-        console = Console(markup=True)
+        console = output_format.create_console()
         with contextlib.redirect_stdout(None), contextlib.suppress(Exception):
             # Remove the Error message from failing to load the config
             # This is verified in check_auth
@@ -296,7 +296,7 @@ class CoreApp(typer.Typer):
                 feature="the --env / -e option in cdf build or default_env in cdf.toml",
                 alternative="--config-yaml / -c or default_config_yaml in cdf.toml with the path to your config file "
                 "(for example <organization-dir>/config.<env>.yaml)",
-            ).print_warning()
+            ).print_warning(console=console)
             if config_yaml is None:
                 config_yaml = organization_dir / ConfigYAML.get_filename(build_env_name)
 
@@ -331,6 +331,7 @@ class CoreApp(typer.Typer):
                 post_build=post_parameters,
                 validation=validate.value,
                 client=client,
+                output_format=output_format,
             )
         )
 

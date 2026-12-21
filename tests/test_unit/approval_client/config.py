@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentRequest, AgentResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_project_config import (
+    AgentProjectConfigRequest,
+    AgentProjectConfigResponse,
+)
 from cognite_toolkit._cdf_tk.client.resource_classes.apm_config_v1 import (
     APMConfigRequest,
     APMConfigResponse,
@@ -52,6 +56,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.extraction_pipeline_config 
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.filemetadata import FileMetadataRequest, FileMetadataResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest, FunctionResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.function_app import FunctionAppRequest, FunctionAppResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function_schedule import (
     FunctionScheduleRequest,
     FunctionScheduleResponse,
@@ -689,6 +694,17 @@ API_RESOURCES = [
         },
     ),
     APIResource(
+        api_name="functions.apps",
+        resource_cls=FunctionAppResponse,
+        _write_cls=FunctionAppRequest,
+        methods={
+            "create": [Method(api_class_method="create", mock_class_method="create")],
+            "retrieve": [
+                Method(api_class_method="retrieve", mock_class_method="retrieve"),
+            ],
+        },
+    ),
+    APIResource(
         api_name="functions.schedules",
         resource_cls=FunctionScheduleResponse,
         _write_cls=FunctionScheduleRequest,
@@ -706,6 +722,15 @@ API_RESOURCES = [
         methods={
             "create": [Method(api_class_method="create", mock_class_method="create")],
             "retrieve": [Method(api_class_method="retrieve", mock_class_method="retrieve")],
+        },
+    ),
+    APIResource(
+        api_name="agent_project_config",
+        resource_cls=AgentProjectConfigResponse,
+        _write_cls=AgentProjectConfigRequest,
+        methods={
+            "create": [Method(api_class_method="upsert", mock_class_method="upsert_agent_project_config")],
+            "retrieve": [Method(api_class_method="retrieve", mock_class_method="retrieve_agent_project_config")],
         },
     ),
     APIResource(

@@ -3,14 +3,22 @@ from pathlib import Path
 from typing import Any
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient
-from cognite_toolkit._cdf_tk.client.identifiers import InstanceId, InternalId
+from cognite_toolkit._cdf_tk.client.identifiers import InstanceId, InternalId, NodeId
 from cognite_toolkit._cdf_tk.exceptions import ResourceCreationError
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import FailedReadExtra, ReadExtra, SuccessExtra
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.utils import calculate_directory_hash, calculate_hash, humanize_collection
 from cognite_toolkit._cdf_tk.utils.file import create_zip_in_memory, sanitize_filename, yaml_safe_dump
 from cognite_toolkit._cdf_tk.yaml_classes import CogniteFileYAML, FileMetadataYAML
 
 from ._file import CogniteFileIO, FileMetadataIO
+
+_MISSING_DIRECTORY = ErrorRule(
+    code="MISSING-REFERENCED-DIRECTORY",
+    resource_types=("Function",),
+    context="Build",
+    reported_when="The function code directory is missing.",
+)
 
 
 class FunctionCodeBundle:
@@ -65,7 +73,7 @@ class FunctionCodeBundle:
         function_rootdir = cls.get_code_implicitly(filepath, external_id)
         if not function_rootdir.is_dir():
             yield FailedReadExtra(
-                code="MISSING-REFERENCED-DIRECTORY",
+                rule=_MISSING_DIRECTORY,
                 error=f"Cannot find function code for function {external_id!r} in {filepath.as_posix()}. Expected function code directory {function_rootdir.as_posix()} to exist. ",
                 source_path=function_rootdir,
             )
@@ -166,3 +174,56 @@ class FunctionCodeBundle:
             )
             file_id_by_external_id.update(zip(cognite_files.values(), (InternalId(id=f.id) for f in dm_fileresponse)))
         return file_id_by_external_id
+
+    def await_uploaded(
+        self, file_id_by_external_id: dict[str, InternalId], external_id: str, timeout_seconds: float
+    ) -> InternalId:
+        """Returns the ID of the uploaded code file of the function, waiting for the upload to complete."""
+        file_id = file_id_by_external_id.get(external_id)
+        if file_id is None:
+            raise ResourceCreationError(
+                f"Failed to find uploaded file for function {external_id}. This is required to create the function. "
+                "Wait and try again.\nIf the problem persists, please contact Cognite support."
+            )
+        failed_upload, elapsed_time = self.client.filemetadata.await_file_uploaded(
+            [file_id], timeout_seconds=timeout_seconds
+        )
+        if file_id in failed_upload:
+            raise ResourceCreationError(
+                f"Failed to create function {external_id}. CDF API timed out after {elapsed_time:.0f} "
+                "seconds while waiting for the function code to be uploaded. Wait and try again.\nIf the"
+                " problem persists, please contact Cognite support."
+                "You can increase the timeout by setting the 'file_upload_timeout_seconds' parameter in "
+                f"the CDF TOML configuration file. Current value: {timeout_seconds} seconds."
+            )
+        return file_id
+
+    def delete_code_files(self, file_ids: Iterable[int]) -> None:
+        """Deletes the code files of functions, both classic files and CogniteFile nodes."""
+        files = self.client.filemetadata.retrieve(
+            [InternalId(id=file_id) for file_id in file_ids], ignore_unknown_ids=True
+        )
+        dm_file_nodes: set[NodeId] = set()
+        classic_file_ids: set[int] = set()
+        for file in files:
+            if file.instance_id is not None:
+                dm_file_nodes.add(NodeId(space=file.instance_id.space, external_id=file.instance_id.external_id))
+            else:
+                classic_file_ids.add(file.id)
+        if classic_file_ids:
+            self.client.filemetadata.delete(
+                [InternalId(id=file_id) for file_id in classic_file_ids], ignore_unknown_ids=True
+            )
+        if dm_file_nodes:
+            self.client.instances.delete(list(dm_file_nodes))
+
+    def dump_code_location(self, dumped: dict[str, Any]) -> None:
+        """Replaces the fileId in a dumped function with the dataSetExternalId or space of the code file."""
+        if not (file_id := dumped.pop("fileId", None)):
+            return
+        retrieved_files = self.client.filemetadata.retrieve([InternalId(id=file_id)], ignore_unknown_ids=True)
+        function_zip_file = retrieved_files[0] if retrieved_files else None
+        if function_zip_file and (data_set_id := function_zip_file.data_set_id):
+            dumped["dataSetExternalId"] = self.client.lookup.data_sets.external_id(data_set_id)
+        if function_zip_file and function_zip_file.instance_id is not None:
+            dumped["space"] = function_zip_file.instance_id.space

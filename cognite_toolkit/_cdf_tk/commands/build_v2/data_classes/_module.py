@@ -16,6 +16,7 @@ from cognite_toolkit._cdf_tk.data_classes._insights import BuildError, BuildWarn
 from cognite_toolkit._cdf_tk.data_classes._types import AbsoluteFilePath, RelativeDirPath, RelativeFilePath
 from cognite_toolkit._cdf_tk.resource_ios import ResourceTypes
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import ReadExtra, ResourceType
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, InsightCode, WarningRule
 from cognite_toolkit._cdf_tk.yaml_classes.base import T_Resource, ToolkitResource
 
 from ._config import VariableSource
@@ -329,15 +330,14 @@ class ReadYAMLFile(BaseModel):
 
 
 class FailedReadYAMLFile(ReadYAMLFile):
-    code: Literal[
-        "MISSING-FILE-SUFFIX",
-        "INVALID-FILE-SUFFIX",
-        "UNREADABLE-FILE",
-        "INVALID-FILE-CONTENT",
-    ]
+    rule: ErrorRule
     error: str
     line: int | None = None
     column: int | None = None
+
+    @property
+    def code(self) -> InsightCode:
+        return self.rule.code
 
 
 class ReadResource(BaseModel, Generic[T_Resource]):
@@ -360,9 +360,13 @@ class SuccessfulReadYAMLFile(ReadYAMLFile):
 
 class IgnoredFile(BaseModel):
     filepath: Path
-    code: Literal["MISSING-FILE-SUFFIX"] = "MISSING-FILE-SUFFIX"
+    rule: WarningRule
     reason: str
     fix: str
+
+    @property
+    def code(self) -> InsightCode:
+        return self.rule.code
 
 
 class Module(BaseModel):

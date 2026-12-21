@@ -405,6 +405,9 @@ class InfieldCDMConfigCreator(MigrationCreator):
         }
         origin_space_ids = [SpaceId(space=space_name) for space_name in origin_space_names]
         origin_spaces = {s.space: s for s in self.client.spaces.retrieve(origin_space_ids)}
+        legacy_toggles_by_root = self._lookup_legacy_feature_toggles(
+            config.feature_configuration.root_location_configurations or []
+        )
 
         for index, root_location_config in enumerate(config.feature_configuration.root_location_configurations or []):
             identifier = root_location_config.external_id or root_location_config.asset_external_id or f"index {index}"
@@ -414,6 +417,8 @@ class InfieldCDMConfigCreator(MigrationCreator):
                     config.feature_configuration.disciplines,
                     index,
                     shared_legacy_spaces,
+                    legacy_toggles_by_root.get(root_location_config.external_id or "")
+                    or legacy_toggles_by_root.get(root_location_config.asset_external_id or ""),
                 )
             except ToolkitMigrationError as error:
                 skipped_external_ids_by_label.setdefault("Missing required fields", []).append(identifier)
@@ -487,6 +492,25 @@ class InfieldCDMConfigCreator(MigrationCreator):
         if items:
             display_item_results(items, title="InField Location Configs", console=self.client.console)
 
+    def _lookup_legacy_feature_toggles(
+        self, root_configs: list[RootLocationConfiguration]
+    ) -> dict[str, dict[str, JsonValue]]:
+        """The InField settings page stores feature toggles on InFieldLocationConfig nodes, not in APM_Config."""
+        root_ids = [
+            identifier
+            for root in root_configs
+            for identifier in [root.external_id, root.asset_external_id]
+            if identifier is not None
+        ]
+        if not root_ids:
+            return {}
+        legacy_configs = self.client.infield.config.list_by_root_location(root_ids)
+        return {
+            legacy.root_location_external_id: legacy.feature_toggles
+            for legacy in legacy_configs
+            if legacy.root_location_external_id and legacy.feature_toggles
+        }
+
     def _create_location_filter(self, config: RootLocationConfiguration) -> LocationFilterRequest:
         original_external_id = config.external_id or config.asset_external_id or str(uuid.uuid4())
         external_id = f"loc_{original_external_id}"
@@ -514,6 +538,7 @@ class InfieldCDMConfigCreator(MigrationCreator):
         disciplines: list[Discipline] | None,
         index: int,
         shared_legacy_spaces: set[str],
+        legacy_feature_toggles: dict[str, JsonValue] | None = None,
     ) -> InFieldCDMLocationConfigRequest:
         if (
             config.asset_external_id is None
@@ -541,6 +566,7 @@ class InfieldCDMConfigCreator(MigrationCreator):
                 feature_toggles["observations"] = config.feature_toggles.observations.is_enabled
         else:
             # featureToggles was not set in the old location; default all toggles to True
+            #   and look up any legacy feature toggles in the InFieldLocationConfig nodes.
             feature_toggles = {
                 "threeD": True,
                 "trends": True,
@@ -553,6 +579,11 @@ class InfieldCDMConfigCreator(MigrationCreator):
                 "observations": True,
                 "copilot": True,
             }
+
+        for key, value in (legacy_feature_toggles or {}).items():
+            if isinstance(value, dict) and "isEnabled" in value:
+                value = value["isEnabled"]
+            feature_toggles[key] = value
 
         access_management: dict[str, JsonValue] = {}
         if config.template_admins:

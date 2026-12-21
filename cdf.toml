@@ -16,6 +16,7 @@ import-cmd = true
 infield = true
 migrate = true
 create = true
+schema = true
 data-products = true
 custom-apps = true
 api = true
@@ -33,6 +34,10 @@ postgres-gateway = true
 check = true
 build-validate = true
 agent-evals = true
+agent-project-config = true
+function-apps = true
+output-format = true
+data-aware-workflows = true
 
 [plugins]
 run = true

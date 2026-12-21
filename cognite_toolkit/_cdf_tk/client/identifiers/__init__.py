@@ -24,12 +24,15 @@ from ._data_modeling import (
     ViewUntypedId,
 )
 from ._identifiers import (
+    AgentProjectConfigId,
+    ApplicationId,
     AppVersionId,
     DataProductRoleId,
     DataProductVersionId,
     DataSetId,
     ExternalId,
     ExtractionPipelineConfigId,
+    ExtractorReleaseId,
     IntegrationConfigId,
     InternalId,
     InternalOrExternalId,
@@ -37,6 +40,7 @@ from ._identifiers import (
     LimitId,
     MeterId,
     NameId,
+    OrgId,
     PostgresGatewayTableId,
     PostgresGatewayUserId,
     PrincipalId,
@@ -59,7 +63,9 @@ from ._identifiers import (
 from ._migration import AssetCentricExternalId
 
 __all__ = [
+    "AgentProjectConfigId",
     "AppVersionId",
+    "ApplicationId",
     "AssetCentricExternalId",
     "ContainerConstraintId",
     "ContainerDirectId",
@@ -78,6 +84,7 @@ __all__ = [
     "EdgeUntypedId",
     "ExternalId",
     "ExtractionPipelineConfigId",
+    "ExtractorReleaseId",
     "InstanceDefinitionId",
     "InstanceId",
     "IntegrationConfigId",
@@ -89,6 +96,7 @@ __all__ = [
     "NameId",
     "NodeId",
     "NodeUntypedId",
+    "OrgId",
     "PostgresGatewayTableId",
     "PostgresGatewayUserId",
     "PrincipalId",

@@ -7,18 +7,34 @@ from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import ViewId
 from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling._view import ViewResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.infield import InFieldCDMLocationConfigRequest
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildError,
-    Insight,
-    InternalValidatorException,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException
 from cognite_toolkit._cdf_tk.data_classes._types import AbsoluteFilePath
 from cognite_toolkit._cdf_tk.resource_ios import InFieldCDMLocationConfigIO
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.rules._base import RuleSetStatus, ToolkitRuleSet, ValidationInput, with_position
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 from cognite_toolkit._cdf_tk.yaml_classes import InFieldCDMLocationConfigYAML
 from cognite_toolkit._cdf_tk.yaml_classes.infield_cdm_location_config import INFIELD_CDM_CARD_VIEW_ATTRS
 from cognite_toolkit._cdf_tk.yaml_classes.view_field_definitions import ViewReference
+
+_LEGACY_APP_INSTANCE_SPACE = ErrorRule(
+    code="INVALID-VALUE",
+    resource_types=("InField location config",),
+    context="Build with CDF",
+    reported_when="`dataStorage.appInstanceSpace` is already used by legacy InField (`APM_Config`).",
+)
+_INVALID_CARD_VIEW = ErrorRule(
+    code="INVALID-REFERENCED-RESOURCE",
+    resource_types=("InField location config",),
+    context="Build with CDF",
+    reported_when="A view used by a card is missing required properties.",
+)
+_MISSING_VIEW_PROPERTY = ErrorRule(
+    code="MISSING-REFERENCED-PROPERTY",
+    resource_types=("InField location config",),
+    context="Build with CDF",
+    reported_when="A field configuration references properties that the view doesn't have.",
+)
 
 _REQUIRED_PROPERTIES: dict[str, frozenset[str]] = {
     "assetActivitiesCardView": frozenset(
@@ -159,8 +175,7 @@ class InFieldCDMRuleSet(ToolkitRuleSet):
             if app_instance_space not in legacy_instance_spaces:
                 continue
             yield with_position(
-                BuildError(
-                    code="INVALID-VALUE",
+                _LEGACY_APP_INSTANCE_SPACE.create(
                     message=(
                         f"The appInstanceSpace {app_instance_space!r} is already used by legacy InField (APM_Config). "
                         "Writing InField on CDM data to it will corrupt the data in legacy InField, "
@@ -188,8 +203,7 @@ class InFieldCDMRuleSet(ToolkitRuleSet):
         if missing:
             quoted_missing = humanize_collection([f"{property_name!r}" for property_name in missing])
             yield with_position(
-                BuildError(
-                    code="INVALID-REFERENCED-RESOURCE",
+                _INVALID_CARD_VIEW.create(
                     message=(
                         f"View {view_id!s} used as {card_key!r} is missing required properties: {quoted_missing}."
                     ),
@@ -215,8 +229,7 @@ class InFieldCDMRuleSet(ToolkitRuleSet):
         if unknown:
             quoted_unknown = humanize_collection([f"{property_name!r}" for property_name in unknown])
             yield with_position(
-                BuildError(
-                    code="MISSING-REFERENCED-PROPERTY",
+                _MISSING_VIEW_PROPERTY.create(
                     message=(f"View {view_id!s} used for {config_key!r} does not have properties: {quoted_unknown}."),
                     fix=f"Use property names that exist on the view: {quoted_unknown}.",
                     source_file=source_path,

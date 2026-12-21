@@ -65,6 +65,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.securitycategory import (
 from cognite_toolkit._cdf_tk.exceptions import ToolkitMissingResourceError, ToolkitWrongResourceError
 from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import ResourceIO, WarningHandler
+from cognite_toolkit._cdf_tk.rule_registry import WarningRule
 from cognite_toolkit._cdf_tk.utils import humanize_collection
 from cognite_toolkit._cdf_tk.utils.diff_list import diff_list_hashable, diff_list_identifiable, hash_dict
 from cognite_toolkit._cdf_tk.yaml_classes import GroupYAML, SecurityCategoriesYAML
@@ -73,6 +74,26 @@ from cognite_toolkit._cdf_tk.yaml_classes.capabilities import UnknownCapability
 from cognite_toolkit._cdf_tk.yaml_classes.groups import GroupMember, UserMember
 
 _GROUP_MEMBER_ADAPTER: TypeAdapter[GroupMember] = TypeAdapter(GroupMember)
+
+
+_FAILED_REQUEST = WarningRule(
+    code="FAILED-REQUEST",
+    resource_types=("Group",),
+    context="Deploy",
+    reported_when="Creating or deleting a group failed. Delete the remaining groups manually.",
+)
+_DUPLICATED_NAME = WarningRule(
+    code="DUPLICATED-IDENTIFIER",
+    resource_types=("Group",),
+    context="Deploy",
+    reported_when="Several groups in CDF share a name. The Cognite Toolkit deletes all of them.",
+)
+_UNSUPPORTED_REMOVAL = WarningRule(
+    code="UNSUPPORTED-RESOURCE-REMOVAL",
+    resource_types=("Group",),
+    context="Deploy",
+    reported_when="The group is used by the current service account, so the Cognite Toolkit doesn't delete it.",
+)
 
 
 @dataclass
@@ -437,7 +458,7 @@ class GroupIO(ResourceIO[NameId, GroupRequest, GroupResponse, GroupYAML]):
                     created = self.client.groups.create([item])
                 except ToolkitAPIError as e:
                     self._warn(
-                        "FAILED-REQUEST",
+                        _FAILED_REQUEST,
                         f"Failed to {action} group {item.name}. Error: {e!s}",
                         source_url=self.client.groups.endpoint_url("create"),
                     )
@@ -474,7 +495,7 @@ class GroupIO(ResourceIO[NameId, GroupRequest, GroupResponse, GroupYAML]):
         for group in delete_candidates:
             if group.source_id in my_source_ids:
                 self._warn(
-                    "UNSUPPORTED-RESOURCE-REMOVAL",
+                    _UNSUPPORTED_REMOVAL,
                     f"Not deleting group {group.name} with sourceId {group.source_id} as it is used by "
                     "the current service principal. If you want to delete this group, you must do it manually.",
                     source_url=self.client.groups.endpoint_url("delete"),
@@ -485,7 +506,7 @@ class GroupIO(ResourceIO[NameId, GroupRequest, GroupResponse, GroupYAML]):
                 counts_by_name[group.name] += 1
         if duplicates := {name for name, count in counts_by_name.items() if count > 1}:
             self._warn(
-                "DUPLICATED-IDENTIFIER",
+                _DUPLICATED_NAME,
                 f"The following names are used by multiple groups (all will be deleted): {humanize_collection(duplicates)}",
                 source_url=self.client.groups.endpoint_url("delete"),
             )
@@ -511,7 +532,7 @@ class GroupIO(ResourceIO[NameId, GroupRequest, GroupResponse, GroupYAML]):
                 failed_deletes.extend(to_delete)
         if failed_deletes:
             self._warn(
-                "FAILED-REQUEST",
+                _FAILED_REQUEST,
                 f"Failed to delete groups: {humanize_collection(to_delete)}. "
                 f"These must be deleted manually in the Fusion UI. Error: {error_str}",
                 source_url=self.client.groups.endpoint_url("delete"),
