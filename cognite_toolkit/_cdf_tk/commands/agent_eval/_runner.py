@@ -1,8 +1,4 @@
-"""Runs eval cases against an agent: chats with the agent turn by turn and scores the answers.
-
-The chat loop, the parsing of agent responses and the pass/fail rules match `cognite agents eval`
-in @cognite/cli.
-"""
+"""Runs eval cases against an agent: chats with the agent turn by turn and scores the answers."""
 
 import time
 from collections.abc import Callable, Sequence
@@ -30,7 +26,7 @@ from ._service import EvalService
 from ._suite import EvalCase
 
 WarnFn: TypeAlias = Callable[[str, str | None], None]
-# The most chat requests for one turn: the user message plus the answers to the agent's actions, as in the CLI.
+# The most chat requests for one turn: the user message plus the answers to the agent's actions.
 MAX_ROUND_TRIPS = 8
 
 PendingAction: TypeAlias = AgentChatToolConfirmationRequest | AgentChatUserSessionRequest
@@ -152,7 +148,7 @@ def _merge_tool_calls(existing: list[ToolCall], new: Sequence[ToolCall]) -> None
 
 
 def _pick_action(actions: Sequence[object]) -> PendingAction | None:
-    """The action to answer next: a tool confirmation before a user session, as in the CLI."""
+    """The action to answer next: a tool confirmation before a user session."""
     for action_type in (AgentChatToolConfirmationRequest, AgentChatUserSessionRequest):
         for action in actions:
             if isinstance(action, action_type):
@@ -240,7 +236,11 @@ class EvalRunner:
         # The cursor of this turn's last action. The cursor passed in belongs to the previous turn.
         action_cursor: str | None = None
         for _ in range(MAX_ROUND_TRIPS):
-            reply = self._as_reply(self._service.post_agent_chat(messages, cursor=cursor))
+            # The agent does not keep the context between requests, so it is sent with the answers to actions too.
+            response = self._service.post_agent_chat(
+                messages, cursor=cursor, context_information=case.context_information
+            )
+            reply = self._as_reply(response)
             _merge_tool_calls(tool_calls, reply.tool_calls)
             # An action message can have no text, so keep the last text the agent gave in this turn.
             output = reply.output or output

@@ -2,16 +2,18 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
 
 from cognite_toolkit._cdf_tk.tk_warnings.fileread import ResourceFormatWarning
 from cognite_toolkit._cdf_tk.validation import validate_resource_yaml_pydantic
 from cognite_toolkit._cdf_tk.yaml_classes import FunctionsYAML
+from cognite_toolkit._cdf_tk.yaml_classes.functions import ClassicFunctionsYAML, DMFunctionsYAML
 from tests.test_unit.utils import find_resources
 
 
 def invalid_function_test_cases() -> Iterable:
     yield pytest.param(
-        {"name": "my_function"},
+        {"name": "my_function", "space": "some_space"},
         {"Missing required field: 'externalId'"},
         id="Missing externalId",
     )
@@ -19,12 +21,18 @@ def invalid_function_test_cases() -> Iterable:
         {
             "externalId": "my_function",
             "name": "my_function",
+            "space": "some_space",
             "secrets": {f"secret-name{i}": f"super_secret{i}" for i in range(31)},
         },
         {
             "Invalid value for secrets: Dictionary should have at most 30 items after validation, not 31",
         },
         id="Too many secrets",
+    )
+    yield pytest.param(
+        {"externalId": "my_function", "name": "my_function", "dataSetExternalId": "ds", "space": "some_space"},
+        {"Only one of dataSetExternalId or space can be set, to store the function code."},
+        id="Both dataSetExternalId and space",
     )
     yield pytest.param(
         {"externalId": "my_function", "name": "my_function"},
@@ -64,9 +72,21 @@ def invalid_function_test_cases() -> Iterable:
 class TestFunctionsYAML:
     @pytest.mark.parametrize("data", list(find_resources("function")))
     def test_load_valid_function(self, data: dict[str, object]) -> None:
-        loaded = FunctionsYAML.model_validate(data)
+        loaded = TypeAdapter(FunctionsYAML).validate_python(data)
 
         assert loaded.model_dump(exclude_unset=True, by_alias=True) == data
+
+    @pytest.mark.parametrize(
+        "extra, expected_cls",
+        [
+            pytest.param({"dataSetExternalId": "ds"}, ClassicFunctionsYAML, id="classic"),
+            pytest.param({"space": "some_space"}, DMFunctionsYAML, id="dm"),
+        ],
+    )
+    def test_function_type_discrimination(self, extra: dict[str, str], expected_cls: type) -> None:
+        loaded = TypeAdapter(FunctionsYAML).validate_python({"externalId": "fn", "name": "fn", **extra})
+
+        assert type(loaded) is expected_cls
 
     @pytest.mark.parametrize("data, expected_errors", list(invalid_function_test_cases()))
     def test_invalid_function_error_messages(self, data: dict | list, expected_errors: set[str]) -> None:

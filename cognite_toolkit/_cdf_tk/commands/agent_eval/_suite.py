@@ -1,8 +1,7 @@
 """Eval suite files (`eval.yaml` and the files it includes) and how they are loaded into eval cases.
 
-The schema and the loading rules match `cognite agents eval` in @cognite/cli, so that the same suite can be run
-with either tool. Supported so far: suite lookup, `include` files, multi-turn cases, the four scorers, tags,
-`expectPass`, and `tools` on the root, an included file, a case, or a scorer. Session context is not supported yet.
+The root file, an included file and a case can set `tools` and the session context (see `_context.py`), and
+the most specific level wins.
 """
 
 import os
@@ -14,9 +13,11 @@ from typing import Annotated, Any, TypeVar
 from pydantic import BaseModel, Field, StrictBool, ValidationError
 from yaml import YAMLError
 
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import AgentChatContextInformation
 from cognite_toolkit._cdf_tk.utils.file import read_yaml_content
 from cognite_toolkit._cdf_tk.validation import humanize_validation_error
 
+from ._context import ExtensionReader, LevelContext, SessionContextFields, cascade, to_context_information
 from ._errors import AgentEvalError
 from ._models import EvalModel, EvalTool, ToolList
 from ._scorers import Scorer, ToolScorer
@@ -36,7 +37,7 @@ class EvalTurn(EvalModel):
     scorers: Annotated[list[Scorer], Field(min_length=1)] | None = None
 
 
-class EvalCaseYAML(EvalModel):
+class EvalCaseYAML(SessionContextFields):
     id: str = Field(min_length=1)
     tags: Tags | None = None
     # False for a negative test: the case meets expectations when its scorers fail.
@@ -45,7 +46,7 @@ class EvalCaseYAML(EvalModel):
     turns: list[EvalTurn] = Field(min_length=1)
 
 
-class EvalSuiteYAML(EvalModel):
+class EvalSuiteYAML(SessionContextFields):
     """The root eval suite file, `eval.yaml`."""
 
     include: list[Annotated[str, Field(min_length=1)]] | None = None
@@ -53,7 +54,7 @@ class EvalSuiteYAML(EvalModel):
     cases: list[EvalCaseYAML] | None = None
 
 
-class EvalSuiteFileYAML(EvalModel):
+class EvalSuiteFileYAML(SessionContextFields):
     """A file listed under `include` in the root eval suite file."""
 
     tags: Tags | None = None
@@ -72,6 +73,10 @@ class EvalCase:
     expect_pass: bool = True
     tags: list[str] | None = None
     tools: list[EvalTool] | None = None
+    # Sent with each chat request of the case.
+    context_information: AgentChatContextInformation | None = None
+    # The case's subagents, if they came from a published system agent extension.
+    published_subagents: list[str] | None = None
 
 
 def display_source(directory: Path, path: Path) -> str:
@@ -137,13 +142,18 @@ def load_eval_cases(directory: Path) -> list[EvalCase]:
     """Load the eval cases of the suite in a directory, including the cases of the files it includes."""
     eval_dir, root_path = resolve_eval_suite(directory)
     root_source = display_source(directory, root_path)
+    extensions = ExtensionReader(eval_dir)
     root = _validate(EvalSuiteYAML, root_path)
-    cases = [_build_case(case, root_source, root.tools) for case in root.cases or []]
+    root_context = extensions.resolve(root)
+    cases = [_build_case(case, root_source, extensions, root, root_context) for case in root.cases or []]
     for include in root.include or []:
         path = eval_dir / include
         file = _validate(EvalSuiteFileYAML, path)
         source = display_source(directory, path)
-        cases.extend(_build_case(case, source, root.tools, file.tools, file.tags) for case in file.cases)
+        file_context = extensions.resolve(file)
+        cases.extend(
+            _build_case(case, source, extensions, root, root_context, file, file_context) for case in file.cases
+        )
 
     if not cases:
         raise AgentEvalError("No eval cases found.", hint=f"Add a cases list or an include field to {root_source}.")
@@ -161,7 +171,7 @@ TModel = TypeVar("TModel", bound=BaseModel)
 
 
 def _validate(model: type[TModel], path: Path) -> TModel:
-    # A path that is a directory is reported as not found, as in the CLI.
+    # A path that is a directory is reported as not found.
     if not path.is_file():
         raise AgentEvalError(
             f"Eval file not found:\n  {path}", hint="Check the include paths, which are relative to the eval.yaml."
@@ -186,14 +196,28 @@ def _validate(model: type[TModel], path: Path) -> TModel:
 def _build_case(
     case: EvalCaseYAML,
     source: str,
-    root_tools: list[EvalTool] | None,
-    file_tools: list[EvalTool] | None = None,
-    file_tags: list[str] | None = None,
+    extensions: ExtensionReader,
+    root: EvalSuiteYAML,
+    root_context: LevelContext,
+    file: EvalSuiteFileYAML | None = None,
+    file_context: LevelContext | None = None,
 ) -> EvalCase:
     # The cases of an included file get the file's tags, before their own.
+    file_tags = file.tags if file else None
     tags = list(dict.fromkeys([*file_tags, *(case.tags or [])])) if file_tags else case.tags
-    tools = next((tools for tools in (case.tools, file_tools, root_tools) if tools is not None), None)
-    return EvalCase(id=case.id, turns=case.turns, source=source, expect_pass=case.expect_pass, tags=tags, tools=tools)
+    file_tools = file.tools if file else None
+    tools = next((tools for tools in (case.tools, file_tools, root.tools) if tools is not None), None)
+    context = cascade(root_context, file_context, extensions.resolve(case))
+    return EvalCase(
+        id=case.id,
+        turns=case.turns,
+        source=source,
+        expect_pass=case.expect_pass,
+        tags=tags,
+        tools=tools,
+        context_information=to_context_information(context, case.id),
+        published_subagents=context.published_subagents or None,
+    )
 
 
 def _check_unique_case_ids(cases: Sequence[EvalCase]) -> None:

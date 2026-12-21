@@ -1,6 +1,6 @@
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, Field, model_validator
+from pydantic import AfterValidator, BeforeValidator, Discriminator, Field, Tag
 
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.constants import SPACE_FORMAT_PATTERN
@@ -40,7 +40,7 @@ EnvVarKey = Annotated[
 ]
 
 
-class FunctionsYAML(ToolkitResource):
+class BaseFunctionsYAML(ToolkitResource):
     external_id: str = Field(
         description="The external ID provided by the client.",
         max_length=255,
@@ -92,27 +92,94 @@ class FunctionsYAML(ToolkitResource):
         default=None,
         description=" Extra package index URLs to use when building the function, allowing for packages published in private repositories.",
     )
-    data_set_external_id: str | None = Field(
-        default=None,
+
+    def as_id(self) -> ExternalId:
+        return ExternalId(external_id=self.external_id)
+
+
+class ClassicFunctionsYAML(BaseFunctionsYAML):
+    """Function where the code is stored as a classic file in a data set."""
+
+    data_set_external_id: str = Field(
         description="Target dataset external ID for the file where the function code is stored.",
         max_length=255,
     )
-    space: str | None = Field(
-        default=None,
+
+
+class DMFunctionsYAML(BaseFunctionsYAML):
+    """Function where the code is stored as a CogniteFile in a space."""
+
+    space: str = Field(
         description="The space for the CogniteFile where the function code is stored.",
         min_length=1,
         max_length=43,
         pattern=SPACE_FORMAT_PATTERN,
     )
 
-    @model_validator(mode="after")
-    def validate_code_storage(self) -> Self:
-        """The function code is uploaded as a file, which must be stored in either a data set or a space."""
-        if self.data_set_external_id is None and self.space is None:
-            raise ValueError("Either dataSetExternalId or space must be set, to store the function code.")
-        if self.data_set_external_id is not None and self.space is not None:
-            raise ValueError("Only one of dataSetExternalId or space can be set, to store the function code.")
-        return self
 
-    def as_id(self) -> ExternalId:
-        return ExternalId(external_id=self.external_id)
+def _check_code_storage(data: Any) -> Any:
+    if isinstance(data, dict) and data.get("dataSetExternalId") is not None and data.get("space") is not None:
+        raise ValueError("Only one of dataSetExternalId or space can be set, to store the function code.")
+    return data
+
+
+def _discriminate_function_type(data: Any) -> str | None:
+    """The function type is determined by where the function code is stored: data set (classic) or space (DM)."""
+    if isinstance(data, ClassicFunctionsYAML):
+        return "classic"
+    if isinstance(data, DMFunctionsYAML):
+        return "dm"
+    if isinstance(data, dict):
+        if data.get("dataSetExternalId") is not None:
+            return "classic"
+        if data.get("space") is not None:
+            return "dm"
+    return None
+
+
+FunctionsYAML = Annotated[
+    Annotated[ClassicFunctionsYAML, Tag("classic")] | Annotated[DMFunctionsYAML, Tag("dm")],
+    Discriminator(
+        _discriminate_function_type,
+        custom_error_type="missing_code_storage",
+        custom_error_message="Either dataSetExternalId or space must be set, to store the function code.",
+    ),
+    BeforeValidator(_check_code_storage),
+]
+
+
+def _validate_no_owner(data: Any) -> Any:
+    """The owner of a function app is set by the server to the deploying identity and cannot be set."""
+    if isinstance(data, dict) and data.get("owner") is not None:
+        raise ValueError(
+            "owner cannot be set for function apps. It is set by CDF to the identity that deploys the app."
+        )
+    return data
+
+
+class ClassicFunctionAppYAML(ClassicFunctionsYAML):
+    """Function app where the code is stored as a classic file in a data set."""
+
+
+class DMFunctionAppYAML(DMFunctionsYAML):
+    """Function app where the code is stored as a CogniteFile in a space."""
+
+
+def _discriminate_function_app_type(data: Any) -> str | None:
+    if isinstance(data, ClassicFunctionAppYAML):
+        return "classic"
+    if isinstance(data, DMFunctionAppYAML):
+        return "dm"
+    return _discriminate_function_type(data)
+
+
+FunctionAppYAML = Annotated[
+    Annotated[ClassicFunctionAppYAML, Tag("classic")] | Annotated[DMFunctionAppYAML, Tag("dm")],
+    Discriminator(
+        _discriminate_function_app_type,
+        custom_error_type="missing_code_storage",
+        custom_error_message="Either dataSetExternalId or space must be set, to store the function code.",
+    ),
+    BeforeValidator(_check_code_storage),
+    BeforeValidator(_validate_no_owner),
+]

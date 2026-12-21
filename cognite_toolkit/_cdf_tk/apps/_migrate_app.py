@@ -1753,7 +1753,7 @@ class MigrateApp(typer.Typer):
             lambda: cmd.migrate(
                 continue_on_error=continue_on_error,
                 selectors=selectors,
-                data=InstanceIO(client),
+                data=InstanceIO(client, register={"nodes"}),
                 mapper=mapper,
                 log_dir=log_dir,
                 dry_run=dry_run,
@@ -1848,7 +1848,7 @@ class MigrateApp(typer.Typer):
             lambda: cmd.migrate(
                 continue_on_error=continue_on_error,
                 selectors=selectors,
-                data=InstanceIO(client),
+                data=InstanceIO(client, register={"nodes"}),
                 mapper=mapper,
                 log_dir=log_dir,
                 dry_run=dry_run,

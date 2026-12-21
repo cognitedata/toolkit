@@ -1,4 +1,4 @@
-"""The eval report, `report.json`, in the format of `cognite agents eval --report-dir`."""
+"""The eval report, `report.json`, written to the directory given with `--report-dir`."""
 
 import json
 from pathlib import Path
@@ -31,6 +31,8 @@ def _serialize_case(result: CaseResult) -> dict[str, Any]:
     output["expectPass"] = case.expect_pass
     output["scorersPassed"] = result.passed
     output["verdictPassed"] = case_verdict_passed(result)
+    if case.context_information is not None:
+        output["contextInformation"] = case.context_information.dump()
     if result.run is not None:
         output["turns"] = [
             {

@@ -30,5 +30,6 @@ def get_rules_library() -> list[RuleDefinition]:
             contexts.index(rule.context),
             severities.index(rule.severity),
             rule.resource_types,
+            rule.reported_when,
         ),
     )

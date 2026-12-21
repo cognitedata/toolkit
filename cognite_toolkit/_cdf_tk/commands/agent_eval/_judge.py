@@ -1,8 +1,8 @@
 """The LLM judge that scores agent answers.
 
-@cognite/cli scores with the Phoenix evaluators (@arizeai/phoenix-evals) and sends the judge prompt to CDF
-chat completions. This module sends the same prompt: a system message that asks for a JSON object
-with `explanation` and `label`, followed by the Phoenix prompt template with the case's values filled in.
+The judge prompt is sent to CDF chat completions: a system message that asks for a JSON object with
+`explanation` and `label`, followed by a Phoenix prompt template (see `_judge_templates.py`) with the case's
+values filled in.
 """
 
 import json

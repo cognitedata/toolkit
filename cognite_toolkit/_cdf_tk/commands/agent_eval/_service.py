@@ -5,7 +5,11 @@ from collections.abc import Sequence
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import InternalId
-from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import AgentChatMessage, AgentChatResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
+    AgentChatContextInformation,
+    AgentChatMessage,
+    AgentChatResponse,
+)
 from cognite_toolkit._cdf_tk.client.resource_classes.openai import ChatCompletionRequest, ChatCompletionResponse
 
 from ._errors import AgentEvalError
@@ -20,9 +24,16 @@ class EvalService:
         # Sessions created for `userSession` actions, revoked when the case is done.
         self._session_ids: list[int] = []
 
-    def post_agent_chat(self, messages: Sequence[AgentChatMessage], cursor: str | None = None) -> AgentChatResponse:
+    def post_agent_chat(
+        self,
+        messages: Sequence[AgentChatMessage],
+        cursor: str | None = None,
+        context_information: AgentChatContextInformation | None = None,
+    ) -> AgentChatResponse:
         try:
-            return self.client.agents.chat(self.agent_external_id, messages, cursor=cursor)
+            return self.client.agents.chat(
+                self.agent_external_id, messages, cursor=cursor, context_information=context_information
+            )
         except ToolkitAPIError as error:
             raise wrap_api_error(error, "Agent chat") from error
 
