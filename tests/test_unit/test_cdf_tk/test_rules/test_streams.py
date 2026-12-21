@@ -104,14 +104,18 @@ def _deployment(created: list[ExternalId], deleted: list[ExternalId] | None = No
 
 class TestStreamRuleSetStatus:
     @pytest.mark.parametrize(
-        "has_client, has_results, expected",
+        "has_client, has_results, alpha, expected",
         [
-            pytest.param(False, True, "skip", id="no-client"),
-            pytest.param(True, False, "skip", id="no-results"),
-            pytest.param(True, True, "ready", id="client-and-results"),
+            pytest.param(False, True, True, "skip", id="no-client"),
+            pytest.param(True, False, False, "skip", id="no-results"),
+            pytest.param(True, False, True, "ready", id="no-results-alpha-template-check"),
+            pytest.param(True, True, False, "ready", id="client-and-results"),
         ],
     )
-    def test_get_status(self, has_client: bool, has_results: bool, expected: str) -> None:
+    def test_get_status(
+        self, monkeypatch: pytest.MonkeyPatch, has_client: bool, has_results: bool, alpha: bool, expected: str
+    ) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: alpha and flag is Flags.ALPHA_RULES)
         rule = StreamRuleSet(client=MagicMock() if has_client else None)
         data = ValidationInput(results=[_deployment([NEW_STREAM])] if has_results else ())
         assert rule.get_status(data).code == expected
@@ -160,6 +164,20 @@ class TestStreamTemplateName:
         )
 
         assert (list(rule.validate(data)), client.streams.list_templates.called) == ([], False)
+
+    def test_checked_without_results_for_new_streams(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: flag is Flags.ALPHA_RULES)
+        client = _client(_limits(), _existing("BasicArchive"), _templates("BasicArchive"))
+        rule = StreamRuleSet(client=client)
+        new = _stream_resource(tmp_path, NEW_STREAM.external_id, "NotATemplate")
+        existing = _stream_resource(tmp_path, "existing-0", "Deprecated")
+        data = ValidationInput(resources=[new, existing])
+
+        insights = [item for item in rule.validate(data) if isinstance(item, BuildError)]
+        assert ([(i.code, i.source_file) for i in insights], client.limits.list.called) == (
+            [("INVALID-VALUE", new.source_path)],
+            False,
+        )
 
 
 class TestStreamCapacity:

@@ -15,7 +15,7 @@ from cognite_toolkit._cdf_tk.commands import (
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
 
-from ._helpers import print_help_if_no_subcommand
+from ._helpers import OUTPUT_FORMAT_ARG, OUTPUT_FORMAT_DEFAULT, print_help_if_no_subcommand
 
 CDF_TOML = CDFToml.load_module_context(Path.cwd())
 
@@ -238,6 +238,7 @@ class RunApp(typer.Typer):
                 help="Maximum number of rows to read from each data source.",
             ),
         ] = 100,
+        output_format: OUTPUT_FORMAT_ARG = OUTPUT_FORMAT_DEFAULT,
     ) -> None:
         """Run the query of a transformation defined in your local modules as a preview in CDF.
 
@@ -253,7 +254,7 @@ class RunApp(typer.Typer):
           cdf dev run transformation-local
         """
         env_vars = EnvironmentVariables.create_from_environment()
-        cmd = RunTransformationV2Command(client=env_vars.get_client())
+        cmd = RunTransformationV2Command(client=env_vars.get_client(console=output_format.create_console()))
         cmd.run(
             lambda: cmd.run_local(
                 env_vars,
@@ -262,6 +263,7 @@ class RunApp(typer.Typer):
                 config_yaml=config_yaml,
                 limit=limit,
                 source_limit=source_limit,
+                output_format=output_format,
             )
         )
 
