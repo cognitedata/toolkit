@@ -63,7 +63,7 @@ from cognite_toolkit._cdf_tk.commands.deploy_v2.command import (
     Skipped,
 )
 from cognite_toolkit._cdf_tk.constants import DRY_RUN_ID, URL
-from cognite_toolkit._cdf_tk.data_classes._insights import BuildError, DeployWarning, InsightList
+from cognite_toolkit._cdf_tk.data_classes._insights import BuildError, DeployWarning, InsightList, Recommendation
 from cognite_toolkit._cdf_tk.exceptions import (
     AuthorizationError,
     ResourceCreationError,
@@ -955,17 +955,42 @@ class TestDeployResourcesRelatedInsights:
         client.console = Console(file=console_output, width=200)
         client.spaces.create.side_effect = ToolkitAPIError("API failed")
         crud = SpaceIO(client)
-        with pytest.raises(ResourceCreationError, match="Likely causes detected during"):
+        with pytest.raises(ResourceCreationError, match="Likely causes detected during") as exc_info:
             DeployV2Command.deploy_resources(
                 crud, resources, skipped_cruds=set(), insights_by_resource=insights_by_resource
             )
 
+        assert "due to API error: API failed" in str(exc_info.value)
         # The insight details are rendered in a prominent panel rather than the exception message.
         output = console_output.getvalue()
         assert "INVALID-VALUE" in output
         assert "Space is fine this is a test" in output
         assert "Suggested fix:" in output
         assert "Cannot be fixed as it is not an issue" in output
+
+    def test_api_error_ignores_related_recommendations(self, tmp_path: Path) -> None:
+        build_dir, lineage, insights, space_id = _space_lineage_with_insights(tmp_path, "json")
+        recommendations = InsightList(
+            [Recommendation(message="Just a recommendation", code="INVALID-VALUE", source_file=insights[0].source_file)]
+        )
+        (build_dir / "insights.json").write_text(recommendations.to_json(), encoding="utf-8")
+        insights_by_resource = DeployV2Command.read_insights_by_resource(build_dir, lineage)
+
+        resources = ResourceToDeploy[SpaceId, SpaceRequest]()
+        resources.to_create = [SpaceRequest(space=space_id.space)]
+        console_output = io.StringIO()
+        client = MagicMock()
+        client.console = Console(file=console_output, width=200)
+        client.spaces.create.side_effect = ToolkitAPIError("API failed")
+        crud = SpaceIO(client)
+        with pytest.raises(ResourceCreationError) as exc_info:
+            DeployV2Command.deploy_resources(
+                crud, resources, skipped_cruds=set(), insights_by_resource=insights_by_resource
+            )
+
+        assert "due to API error: API failed" in str(exc_info.value)
+        assert "Likely causes detected during" not in str(exc_info.value)
+        assert "Just a recommendation" not in console_output.getvalue()
 
 
 def _inspect_capability(acl: TimeSeriesAcl) -> dict[str, object]:
