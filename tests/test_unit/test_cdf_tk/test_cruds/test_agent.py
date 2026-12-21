@@ -11,7 +11,8 @@ from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentRequest, 
 from cognite_toolkit._cdf_tk.client.testing import ToolkitClientMock
 from cognite_toolkit._cdf_tk.exceptions import ToolkitCycleError
 from cognite_toolkit._cdf_tk.resource_ios import DataModelIO, FunctionIO
-from cognite_toolkit._cdf_tk.resource_ios._agent import AgentIO
+from cognite_toolkit._cdf_tk.resource_ios._agent import _MISSING_FILE, AgentIO
+from cognite_toolkit._cdf_tk.resource_ios._base_ios import FailedReadExtra
 from cognite_toolkit._cdf_tk.utils import calculate_hash
 from cognite_toolkit._cdf_tk.utils.file import yaml_safe_dump
 from cognite_toolkit._cdf_tk.yaml_classes import AgentYAML
@@ -355,9 +356,14 @@ class TestAgentIOExtraFiles:
             AgentIO.get_extra_files(yaml_path, ExternalId(external_id="my_agent"), {"instructionsFile": "missing.md"})
         )
 
-        assert len(extras) == 1
-        extra = extras[0]
-        assert extra.model_dump(exclude_unset=True)["code"] == "MISSING-REFERENCED-FILE"
+        missing_file = tmp_path / "missing.md"
+        assert extras == [
+            FailedReadExtra(
+                source_path=missing_file,
+                rule=_MISSING_FILE,
+                error=f"Instructions file {missing_file.as_posix()} not found or is not a file",
+            )
+        ]
 
     def test_split_resource_writes_markdown_and_tools(
         self, tmp_path: Path, toolkit_client_cheap: ToolkitClient

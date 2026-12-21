@@ -38,7 +38,7 @@ from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitRequiredValueError,
     ToolkitValueError,
 )
-from cognite_toolkit._cdf_tk.resource_ios._base_ios import CrudResource, ResourceFileIO, ResourceIO
+from cognite_toolkit._cdf_tk.resource_ios._base_ios import UNPARSABLE_VALUE, CrudResource, ResourceFileIO, ResourceIO
 from cognite_toolkit._cdf_tk.utils.acl_helper import dataset_scoped_resource
 from cognite_toolkit._cdf_tk.utils.diff_list import diff_list_force_hashable
 from cognite_toolkit._cdf_tk.validation import humanize_validation_error
@@ -286,10 +286,7 @@ class CatalogDataSetsIO(ResourceFileIO[ExternalId, CatalogDataSetYAML]):
             try:
                 validated = DataSetYAML.model_validate(crud_resource)
             except ValidationError as error:
-                from cognite_toolkit._cdf_tk.data_classes._insights import BuildError
-
-                yield BuildError(
-                    code="INVALID-VALUE",
+                yield UNPARSABLE_VALUE.create(
                     message=f"The {cls.kind} could not be converted to a valid {DataSetsIO.kind}:\n"
                     + "\n".join(humanize_validation_error(error, DataSetYAML)),
                     source_file=source_file,

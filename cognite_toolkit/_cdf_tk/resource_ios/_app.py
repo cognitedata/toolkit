@@ -18,15 +18,30 @@ from cognite_toolkit._cdf_tk.client.resource_classes.group import (
 )
 from cognite_toolkit._cdf_tk.exceptions import ToolkitRequiredValueError
 from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
+    INVALID_REFERENCED_FILE_CONTENT,
     FailedReadExtra,
     ReadExtra,
     ResourceIO,
     SuccessExtra,
     WarningHandler,
 )
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.utils.file import create_zip_in_memory
 from cognite_toolkit._cdf_tk.utils.hashing import calculate_directory_hash
 from cognite_toolkit._cdf_tk.yaml_classes import AppVersionYAML, AppYAML
+
+_MISSING_DIRECTORY = ErrorRule(
+    code="MISSING-REFERENCED-DIRECTORY",
+    resource_types=("App",),
+    context="Build",
+    reported_when="The app directory is missing, or the app is a web project that isn't built.",
+)
+_MISSING_FILE = ErrorRule(
+    code="MISSING-REFERENCED-FILE",
+    resource_types=("App",),
+    context="Build",
+    reported_when="The entry point, `package.json`, or `package-lock.json` is missing.",
+)
 
 
 @final
@@ -173,7 +188,7 @@ class AppVersionIO(ResourceIO[AppVersionId, AppVersionRequest, AppVersionRespons
 
         if not app_root.is_dir():
             yield FailedReadExtra(
-                code="MISSING-REFERENCED-DIRECTORY",
+                rule=_MISSING_DIRECTORY,
                 error=(
                     f"App directory not found for appExternalId {app_external_id!r}. "
                     f"Expected {app_root.as_posix()} to exist."
@@ -188,7 +203,7 @@ class AppVersionIO(ResourceIO[AppVersionId, AppVersionRequest, AppVersionRespons
             source_dir = dist_dir
         elif (app_root / "src").is_dir() and (app_root / "package.json").is_file():
             yield FailedReadExtra(
-                code="MISSING-REFERENCED-DIRECTORY",
+                rule=_MISSING_DIRECTORY,
                 error=(
                     f"App {app_external_id!r} looks like an unbuilt web project: "
                     f"Run `npm run build` (or your project's build command) in {app_root.as_posix()} "
@@ -201,7 +216,7 @@ class AppVersionIO(ResourceIO[AppVersionId, AppVersionRequest, AppVersionRespons
             source_dir = app_root
         else:
             yield FailedReadExtra(
-                code="MISSING-REFERENCED-FILE",
+                rule=_MISSING_FILE,
                 error=(
                     f"Could not locate entrypoint {entrypoint!r} for app {app_external_id!r}. "
                     f"Expected {(dist_dir / entrypoint).as_posix()} or "
@@ -214,7 +229,7 @@ class AppVersionIO(ResourceIO[AppVersionId, AppVersionRequest, AppVersionRespons
         package_json = app_root / "package.json"
         if not package_json.is_file():
             yield FailedReadExtra(
-                code="MISSING-REFERENCED-FILE",
+                rule=_MISSING_FILE,
                 error=(
                     f"App {app_external_id!r} is missing package.json at {app_root.as_posix()}. "
                     f"This file is required to deploy to the App Hosting service."
@@ -226,7 +241,7 @@ class AppVersionIO(ResourceIO[AppVersionId, AppVersionRequest, AppVersionRespons
         package_lock = app_root / "package-lock.json"
         if not package_lock.is_file():
             yield FailedReadExtra(
-                code="MISSING-REFERENCED-FILE",
+                rule=_MISSING_FILE,
                 error=(
                     f"App {app_external_id!r} is missing package-lock.json at {app_root.as_posix()}. "
                     f"This file is required to deploy to the App Hosting service."
@@ -241,7 +256,7 @@ class AppVersionIO(ResourceIO[AppVersionId, AppVersionRequest, AppVersionRespons
                 json.loads(manifest_json.read_text(encoding="utf-8"))
             except json.JSONDecodeError as error:
                 yield FailedReadExtra(
-                    code="INVALID-FILE-CONTENT",
+                    rule=INVALID_REFERENCED_FILE_CONTENT,
                     error=f"App {app_external_id!r} has an invalid manifest.json at {manifest_json.as_posix()}: {error}",
                     source_path=manifest_json,
                 )

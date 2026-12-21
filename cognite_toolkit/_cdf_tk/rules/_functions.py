@@ -4,13 +4,10 @@ from pathlib import Path
 from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionLimits, FunctionRequest
 from cognite_toolkit._cdf_tk.client.resource_classes.group import AllScope, FunctionsAcl
-from cognite_toolkit._cdf_tk.data_classes._insights import (
-    BuildError,
-    Insight,
-    InternalValidatorException,
-)
+from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException
 from cognite_toolkit._cdf_tk.exceptions import SandboxUnavailableError
 from cognite_toolkit._cdf_tk.resource_ios import FunctionIO
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.rules._base import (
     RuleSetStatus,
     ToolkitRuleSet,
@@ -19,6 +16,31 @@ from cognite_toolkit._cdf_tk.rules._base import (
     with_position,
 )
 from cognite_toolkit._cdf_tk.utils import humanize_collection, validate_requirements_with_pip
+
+_MISSING_READ_ACCESS = ErrorRule(
+    code="MISSING-READ-ACCESS",
+    resource_types=("Function",),
+    context="Build with CDF",
+    reported_when="The Cognite Toolkit can't read the function limits, because it lacks Functions READ access.",
+)
+_UNAVAILABLE_VALUE = ErrorRule(
+    code="INVALID-VALUE",
+    resource_types=("Function",),
+    context="Build with CDF",
+    reported_when="The runtime isn't available in the project, or Cognite Functions isn't activated.",
+)
+_INVALID_REQUIREMENTS = ErrorRule(
+    code="INVALID-REQUIREMENTS",
+    resource_types=("Function",),
+    context="Build",
+    reported_when="The requirements.txt file fails validation.",
+)
+_EXCEEDED_LIMIT = ErrorRule(
+    code="EXCEEDED-LIMIT",
+    resource_types=("Function",),
+    context="Build with CDF",
+    reported_when="CPU or memory is outside the limits of the project.",
+)
 
 
 class FunctionRuleSet(ToolkitRuleSet):
@@ -100,12 +122,11 @@ class FunctionRuleSet(ToolkitRuleSet):
             # Permissions cannot be inspected in a sandbox, so we skip this check.
             missing = []
         if missing:
-            yield BuildError(
+            yield _MISSING_READ_ACCESS.create(
                 message=(
                     f"Function limits validation requires READ access to Functions. "
                     f"The following ACLs are missing: {humanize_collection(missing)}."
                 ),
-                code="MISSING-READ-ACCESS",
                 fix="Ensure that the provided token has READ access to Functions.",
                 source_file=first_function,
             )
@@ -113,12 +134,11 @@ class FunctionRuleSet(ToolkitRuleSet):
 
         status = client.functions.status()
         if status.status != "activated":
-            yield BuildError(
+            yield _UNAVAILABLE_VALUE.create(
                 message=(
                     f"Function limits validation requires Cognite Functions to be activated. "
                     f"Current status: {status.status}."
                 ),
-                code="INVALID-VALUE",
                 fix="Activate Cognite Functions for the project. For example, by running `cdf auth verify`.",
                 source_file=first_function,
             )
@@ -150,9 +170,8 @@ class FunctionRuleSet(ToolkitRuleSet):
                 requirement_txt, function_def.index_url, function_def.extra_index_urls
             )
             if not pip_result.success:
-                yield BuildError(
+                yield _INVALID_REQUIREMENTS.create(
                     message=pip_result.create_message("Function", function_def.external_id or function_def.name),
-                    code="INVALID-REQUIREMENTS",
                     fix="Ensure that requirements.txt is valid.",
                     source_file=source_path,
                 )
@@ -166,12 +185,11 @@ class FunctionRuleSet(ToolkitRuleSet):
         if function_def.cpu is not None and limits:
             if function_def.cpu < limits.cpu_cores.min or function_def.cpu > limits.cpu_cores.max:
                 yield with_position(
-                    BuildError(
+                    _EXCEEDED_LIMIT.create(
                         message=(
                             f"Function '{function_def.external_id}' CPU cores ({function_def.cpu}) "
                             f"must be between {limits.cpu_cores.min} and {limits.cpu_cores.max}."
                         ),
-                        code="EXCEEDED-LIMIT",
                         fix=f"Ensure that CPU cores is between {limits.cpu_cores.min} and {limits.cpu_cores.max}.",
                         source_file=source_path,
                     ),
@@ -182,12 +200,11 @@ class FunctionRuleSet(ToolkitRuleSet):
         if function_def.memory is not None and limits:
             if function_def.memory < limits.memory_gb.min or function_def.memory > limits.memory_gb.max:
                 yield with_position(
-                    BuildError(
+                    _EXCEEDED_LIMIT.create(
                         message=(
                             f"Function '{function_def.external_id}' memory ({function_def.memory} GB) "
                             f"must be between {limits.memory_gb.min} and {limits.memory_gb.max} GB."
                         ),
-                        code="EXCEEDED-LIMIT",
                         fix=f"Ensure that memory is between {limits.memory_gb.min} and {limits.memory_gb.max} GB.",
                         source_file=source_path,
                     ),
@@ -199,13 +216,12 @@ class FunctionRuleSet(ToolkitRuleSet):
             if function_def.runtime not in limits.runtimes:
                 quoted_runtimes = humanize_collection([f"{runtime!r}" for runtime in limits.runtimes])
                 yield with_position(
-                    BuildError(
+                    _UNAVAILABLE_VALUE.create(
                         message=(
                             f"Function '{function_def.external_id}' runtime {function_def.runtime!r} is not "
                             f"available in this CDF project. "
                             f"Available runtimes: {quoted_runtimes}."
                         ),
-                        code="INVALID-VALUE",
                         fix=f"Use one of the available runtimes: {quoted_runtimes}.",
                         source_file=source_path,
                     ),

@@ -12,6 +12,7 @@ class Workflow(BaseModelObject):
     data_set_id: int | None = None
     data_domain_external_id: str | None = None
     max_concurrent_executions: int | None = None
+    is_data_aware: bool | None = None
 
     def as_id(self) -> ExternalId:
         return ExternalId(external_id=self.external_id)

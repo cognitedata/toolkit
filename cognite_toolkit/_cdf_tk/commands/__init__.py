@@ -1,3 +1,8 @@
+from cognite_toolkit._cdf_tk.commands.api_commands.extractors import ExtractorsCommand
+from cognite_toolkit._cdf_tk.commands.api_commands.functions_api import FunctionsAPICommand
+from cognite_toolkit._cdf_tk.commands.api_commands.instances import InstancesAPICommand
+from cognite_toolkit._cdf_tk.commands.api_commands.raw import RawCommand
+
 from ._build_deploy_validate import BuildDeployValidateCommand
 from ._check import CheckCommand, CheckType
 from ._download import DownloadCommand
@@ -17,9 +22,7 @@ from .build_v2.build_v2 import BuildV2Command
 from .deploy_v2.command import DeploymentStep, DeployOptions, DeployV2Command
 from .dump_resource import DumpResourceCommand
 from .functions import FunctionsCommand
-from .functions_api import FunctionsAPICommand
 from .init import InitCommand
-from .instances import InstancesAPICommand
 from .modules import ModulesCommand
 from .pull import PullV2Command
 from .repo import RepoCommand
@@ -44,6 +47,7 @@ __all__ = [
     "DeploymentStep",
     "DownloadCommand",
     "DumpResourceCommand",
+    "ExtractorsCommand",
     "FunctionsAPICommand",
     "FunctionsCommand",
     "InitCommand",
@@ -54,6 +58,7 @@ __all__ = [
     "ModulesCommand",
     "PullV2Command",
     "PurgeCommand",
+    "RawCommand",
     "RepoCommand",
     "ResourcesCommand",
     "RespaceCommand",

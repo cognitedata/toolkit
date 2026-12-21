@@ -15,7 +15,7 @@ from cognite.client.data_classes import (
 
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
-from cognite_toolkit._cdf_tk.client.identifiers import InternalId
+from cognite_toolkit._cdf_tk.client.identifiers import ExternalId, InternalId
 from cognite_toolkit._cdf_tk.client.resource_classes.filemetadata import FileMetadataResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest, FunctionResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function_schedule import (
@@ -306,6 +306,15 @@ secrets:
             pytest.raises(ResourceCreationError, match="timed out"),
         ):
             function_io.create([item])
+
+    def test_retrieve_does_not_activate_function_service(self) -> None:
+        with monkeypatch_toolkit_client() as client:
+            client.functions.status.return_value = MagicMock(status="inactive")
+            function_io = FunctionIO(client)
+
+            result = function_io.retrieve([ExternalId(external_id="my_func")])
+
+        assert (result, client.functions.activate.call_count) == ([], 0)
 
 
 class TestFunctionScheduleLoader:

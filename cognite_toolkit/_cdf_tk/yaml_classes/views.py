@@ -16,6 +16,7 @@ from cognite_toolkit._cdf_tk.constants import (
     SPACE_FORMAT_PATTERN,
 )
 from cognite_toolkit._cdf_tk.feature_flags import Flags
+from cognite_toolkit._cdf_tk.rule_registry import RecommendationRule, WarningRule
 from cognite_toolkit._cdf_tk.utils.collection import humanize_collection
 
 from .base import ToolkitResource
@@ -26,6 +27,22 @@ if TYPE_CHECKING:
     from cognite_toolkit._cdf_tk.resource_ios import ResourceType
 
 KEY_PATTERN = re.compile(CONTAINER_AND_VIEW_PROPERTIES_IDENTIFIER_PATTERN)
+
+
+_HAS_DATA_ON_VIEW = WarningRule(
+    code="ANTI-PATTERN",
+    resource_types=("View",),
+    context="Build",
+    reported_when="A hasData filter references a view instead of containers.",
+    alpha=True,
+)
+_NESTED_FILTER = RecommendationRule(
+    code="DEGRADED-PERFORMANCE",
+    resource_types=("View",),
+    context="Build",
+    reported_when="The view has a nested filter. Nested filters follow a direct relation for every queried instance.",
+    alpha=True,
+)
 
 
 class ViewYAML(ToolkitResource):
@@ -98,8 +115,7 @@ class ViewYAML(ToolkitResource):
         expressions = list(_filter_expressions(self.filter))
         insights: list[BuildWarning | Recommendation] = []
         if any(filter_type == "nested" for filter_type, _ in expressions):
-            recommendation = Recommendation(
-                code="DEGRADED-PERFORMANCE",
+            recommendation = _NESTED_FILTER.create(
                 message=(
                     f"View '{view_id}' has a nested filter. Nested filters follow a direct relation for every "
                     "instance queried through the view, and are not supported by the instances inspect endpoint."
@@ -109,7 +125,6 @@ class ViewYAML(ToolkitResource):
                     "for example, a hasData filter on containers or an equals filter on the node type."
                 ),
                 source_file=source_file,
-                alpha=True,
             )
             insights.append(with_position(recommendation, keys=["nested", "filter"]))
         view_labels = [
@@ -120,8 +135,7 @@ class ViewYAML(ToolkitResource):
         ]
         if view_labels:
             noun = "view" if len(view_labels) == 1 else "views"
-            warning = BuildWarning(
-                code="ANTI-PATTERN",
+            warning = _HAS_DATA_ON_VIEW.create(
                 message=(
                     f"View '{view_id}' has a hasData filter on the {noun} {humanize_collection(view_labels, sort=False)}. "
                     "A hasData filter on a view is resolved through the containers of that view, and CDF rejects "
@@ -129,7 +143,6 @@ class ViewYAML(ToolkitResource):
                 ),
                 fix="Use hasData on the containers of the referenced view, instead of the view itself.",
                 source_file=source_file,
-                alpha=True,
             )
             insights.append(with_position(warning, keys=["hasData", "filter"]))
         return insights

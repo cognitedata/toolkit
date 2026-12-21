@@ -52,6 +52,8 @@ class TestResourceCRUD:
         identifier_cls = classes[0]
         if not (isinstance(identifier_cls, type) and issubclass(identifier_cls, Identifier)):
             raise AssertionError(f"{resource_io_cls} identifier parameter is not an Identifier")
+        if not identifier_cls.model_fields:
+            pytest.skip(f"{resource_io_cls.__name__} is a singleton resource, there is no non-existing identifier.")
 
         non_existing_id = FakeCogniteResourceGenerator(
             seed=37, sample_from_string=string.ascii_letters, min_string_length=3, max_string_length=20
