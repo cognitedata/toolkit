@@ -34,11 +34,26 @@ def invalid_search_config_test_cases() -> Iterable:
         {"Unrecognized field: 'unknown_field'"},
         id="Unknown field",
     )
+    yield pytest.param(
+        {
+            "view": {"space": "my_space", "externalId": "my_view"},
+            "resultsView": "Table",
+        },
+        {"Unrecognized value for resultsView: Expected one of 'List', 'Hierarchy', 'Grid' or 'Grouped'. Got 'Table'."},
+        id="Invalid resultsView",
+    )
 
 
 class TestSearchConfigYAML:
     @pytest.mark.parametrize("data", list(find_resources("SearchConfig")))
     def test_load_valid_search_config(self, data: dict[str, object]) -> None:
+        loaded = SearchConfigYAML.model_validate(data)
+
+        assert loaded.model_dump(exclude_unset=True, by_alias=True) == data
+
+    def test_load_results_view(self) -> None:
+        data = {"view": {"space": "my_space", "externalId": "my_view"}, "resultsView": "Grid"}
+
         loaded = SearchConfigYAML.model_validate(data)
 
         assert loaded.model_dump(exclude_unset=True, by_alias=True) == data

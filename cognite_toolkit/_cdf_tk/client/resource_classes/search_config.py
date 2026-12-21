@@ -22,6 +22,7 @@ class SearchConfigBase(BaseModelObject):
     columns_layout: list[SearchConfigViewProperty] | None = None
     filter_layout: list[SearchConfigViewProperty] | None = None
     properties_layout: list[SearchConfigViewProperty] | None = None
+    results_view: str | None = None
 
     def as_id(self) -> ViewNoVersionId:
         return self.view
