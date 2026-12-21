@@ -51,6 +51,7 @@ from cognite_toolkit._cdf_tk.utils.file import (
 )
 from cognite_toolkit._cdf_tk.utils.text import suffix_description
 from cognite_toolkit._cdf_tk.yaml_classes import FunctionAppYAML, FunctionScheduleYAML, FunctionsYAML
+from cognite_toolkit._cdf_tk.yaml_classes.functions import ClassicFunctionsYAML, DMFunctionsYAML
 
 from ._data_organization import DataSetsIO
 from ._datamodel import SpaceIO
@@ -74,9 +75,9 @@ _NOT_CONFIGURABLE = WarningRule(
 )
 _REDUNDANT_FUNCTION_ID = WarningRule(
     code="REDUNDANT-PROPERTY",
-    resource_types=("FunctionSchedule",),
+    resource_types=("Function schedule",),
     context="Deploy",
-    reported_when="A function schedule sets functionId. The Cognite Toolkit ignores it.",
+    reported_when="The schedule sets `functionId`, which the Cognite Toolkit ignores.",
 )
 
 
@@ -227,9 +228,9 @@ class FunctionIO(ResourceIO[ExternalId, FunctionRequest, FunctionResponse, Funct
 
     @classmethod
     def get_dependencies(cls, resource: FunctionsYAML) -> Iterable[tuple[type[ResourceIO], Identifier]]:
-        if resource.data_set_external_id:
+        if isinstance(resource, ClassicFunctionsYAML):
             yield DataSetsIO, ExternalId(external_id=resource.data_set_external_id)
-        if resource.space:
+        elif isinstance(resource, DMFunctionsYAML):
             yield SpaceIO, SpaceId(space=resource.space)
 
     def load_resource_file(

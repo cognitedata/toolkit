@@ -148,19 +148,20 @@ _MISSING_QUERY = WarningRule(
     code="MISSING-VALUE",
     resource_types=("Transformation",),
     context="Deploy",
-    reported_when="A transformation has no query, neither inline nor in a SQL file.",
+    reported_when="The transformation has no query, inline or in a separate `.sql` file.",
 )
 _NONCE_BINDING_FAILED = WarningRule(
     code="FAILED-REQUEST",
     resource_types=("Transformation",),
     context="Deploy",
-    reported_when="Binding the session nonce failed when creating transformations in a batch.",
+    reported_when="Creating a batch of transformations failed with a nonce binding error. "
+    "The Cognite Toolkit retries them one by one.",
 )
 _DUPLICATED_SCHEDULE = WarningRule(
     code="DUPLICATED-IDENTIFIER",
-    resource_types=("TransformationSchedule",),
+    resource_types=("Transformation schedule",),
     context="Deploy",
-    reported_when="Transformation schedules already exist in CDF. The Cognite Toolkit skips them.",
+    reported_when="The schedule already exists in CDF.",
 )
 
 
