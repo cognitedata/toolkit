@@ -30,6 +30,7 @@ from cognite_toolkit._cdf_tk.client._resource_base import (
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import ContainerId, InternalId, RawTableId, SpaceId, ViewId
 from cognite_toolkit._cdf_tk.client.resource_classes.function import FunctionRequest
+from cognite_toolkit._cdf_tk.client.resource_classes.function_app import FunctionAppRequest
 from cognite_toolkit._cdf_tk.client.resource_classes.group import AclType, AllScope, DataSetsAcl, DataSetScope, IDScope
 from cognite_toolkit._cdf_tk.commands._base import ToolkitCommand
 from cognite_toolkit._cdf_tk.commands._utils import (
@@ -46,7 +47,14 @@ from cognite_toolkit._cdf_tk.commands.deploy_v2.module_lock import (
 )
 from cognite_toolkit._cdf_tk.constants import DRY_RUN_ID, HINT_LEAD_TEXT
 from cognite_toolkit._cdf_tk.data_classes import CommandDisplay
-from cognite_toolkit._cdf_tk.data_classes._insights import DeployWarning, Insight, InsightCode, InsightList
+from cognite_toolkit._cdf_tk.data_classes._insights import (
+    BuildError,
+    BuildWarning,
+    DeployWarning,
+    Insight,
+    InsightCode,
+    InsightList,
+)
 from cognite_toolkit._cdf_tk.data_classes._tracking_info import DeploymentTracking, ResourceDeploymentStat
 from cognite_toolkit._cdf_tk.dataio.selectors import RawTableSelector, SelectedTable, Selector
 from cognite_toolkit._cdf_tk.exceptions import (
@@ -69,6 +77,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     RESOURCE_IO_BY_FOLDER_NAME,
     ContainerIO,
     EdgeIO,
+    FunctionAppIO,
     FunctionIO,
     GroupAllScopedIO,
     NodeIO,
@@ -93,6 +102,7 @@ from cognite_toolkit._cdf_tk.ui import (
     hanging_indent,
 )
 from cognite_toolkit._cdf_tk.utils import humanize_collection, sanitize_filename, to_diff
+from cognite_toolkit._cdf_tk.utils.file import ensure_ignored
 from cognite_toolkit._cdf_tk.utils.git_helpers import Git
 from cognite_toolkit._version import __version__
 
@@ -875,7 +885,7 @@ class DeployV2Command(ToolkitCommand):
                 progress.update(task_id, description=f"Reading {resource_name}")
 
                 if step.files:
-                    resource_by_id = cls._read_resource_files(crud, step.files, options)
+                    resource_by_id = cls._read_resource_files(crud, step.files, options, is_delete=is_delete)
                 else:
                     resource_by_id = {}
                 resource_by_id.update(
@@ -998,6 +1008,7 @@ class DeployV2Command(ToolkitCommand):
         crud: ResourceIO[T_Identifier, T_RequestResource, T_ResponseResource, Any],
         filepaths: list[Path],
         options: DeployOptions,
+        is_delete: bool = False,
     ) -> dict[T_Identifier, ReadResource[T_RequestResource]]:
         """# Load all resources from files, get ids, and remove duplicates."""
         to_deploy_by_id: dict[T_Identifier, ReadResource[T_RequestResource]] = {}
@@ -1010,8 +1021,12 @@ class DeployV2Command(ToolkitCommand):
                     raise ToolkitYAMLFormatError(f"YAML validation error for {filepath.as_posix()}: {e}")
             for resource_dict in resource_list:
                 try:
+                    # When deleting, only the identifier is needed. Resources referenced by external ID, for example,
+                    # data sets in group scopes, may not exist yet as they are created in the subsequent deploy pass.
+                    # Thus, we use dry-run lookups which return a placeholder ID instead of None.
+                    is_dry_run = options.dry_run or is_delete
                     # The load resource modifies the resource_dict, so we deepcopy it to avoid side effects.
-                    request_resource = crud.load_resource(deepcopy(resource_dict), options.dry_run)
+                    request_resource = crud.load_resource(deepcopy(resource_dict), is_dry_run)
                 except ToolkitWrongResourceError:
                     # The ToolkitWrongResourceError is a special exception that as of 21/12/24 is used by
                     # the GroupAllScopedLoader and GroupResourceScopedLoader to signal that the resource
@@ -1068,16 +1083,18 @@ class DeployV2Command(ToolkitCommand):
             (Cognite sandbox).
         """
 
-        if not isinstance(crud, FunctionIO):
+        if not isinstance(crud, FunctionIO | FunctionAppIO):
             minimum_scope = crud.get_minimum_scope(resources)
             if minimum_scope is None:
                 return False, False, False
             minimum_scopes = [minimum_scope]
         else:
-            # Special case for FunctionIO, as a function can be scoped to either a dataset or spaces,
+            # Special case for functions, as a function can be scoped to either a dataset or spaces,
             # so we need to check both.
-            # We know that all the resources are FunctionRequest, so we can safely cast here.
-            minimum_scopes = list(crud.get_minimum_scopes(cast(list[FunctionRequest], resources)))
+            # We know that all the resources are function requests, so we can safely cast here.
+            minimum_scopes = list(
+                FunctionIO.get_minimum_scopes(cast(list[FunctionRequest | FunctionAppRequest], resources))
+            )
             if not minimum_scopes:
                 return False, False, False
 
@@ -1395,6 +1412,7 @@ class DeployV2Command(ToolkitCommand):
         suffix = ""
         if deploy_dir:
             deploy_dir.mkdir(parents=True, exist_ok=True)
+            ensure_ignored(deploy_dir)
             filepath = deploy_dir / f"{sanitize_filename(datetime.now(UTC).isoformat())}.json"
             suffix = (
                 f"\nThe request body and response has been written to {filepath.as_posix()} for debugging purposes."
@@ -1404,31 +1422,32 @@ class DeployV2Command(ToolkitCommand):
                 for string in crud.sensitive_strings(item):
                     json_str = json_str.replace(string, "********")
             filepath.write_text(json_str, encoding="utf-8")
+
+        api_error = f"Failed to {action} {crud.display_name} due to API error: {error.message}."
         if skipped_cruds:
             error_message = (
-                f"Failed to {action} {crud.display_name}. This is likely due to missing dependencies on "
+                f"{api_error}\n    This is likely due to missing dependencies on "
                 f"{humanize_collection([crud.display_name for crud in skipped_cruds])} which were "
                 f"skipped based on the include filter.{suffix}"
             )
         elif insights_by_resource and (
-            related_insights := cls._get_related_insights(
+            related_insights := cls._get_related_error_or_warnings(
                 insights_by_resource, list(resources.get_ids(crud, action)), crud.as_resource_type()
             )
         ):
             cls._display_related_insights(crud.client.console, related_insights, action, crud.display_name)
             error_message = (
-                f"Failed to {action} {crud.display_name}. Likely causes detected during"
-                f"build are shown in the panel above.{suffix}"
+                f"{api_error}\n    Likely causes detected during build are shown in the panel above.{suffix}"
             )
         else:
-            error_message = f"Failed to {action} {crud.display_name} due to API error: {error.message}.{suffix}"
+            error_message = f"{api_error}{suffix}"
         raise cls._get_resource_exception(action)(error_message) from error
 
     @classmethod
     def _display_related_insights(
         cls,
         console: Console,
-        related_insights: list[Insight],
+        related_insights: list[BuildError | BuildWarning],
         action: str,
         display_name: str,
     ) -> None:
@@ -1471,19 +1490,19 @@ class DeployV2Command(ToolkitCommand):
         )
 
     @classmethod
-    def _get_related_insights(
+    def _get_related_error_or_warnings(
         cls,
         insights_by_resource: InsightsByResource,
         identifier: list[Identifier],
         resource_type: ResourceType,
-    ) -> list[Insight]:
+    ) -> list[BuildError | BuildWarning]:
         seen: set[int] = set()
-        related_insights: list[Insight] = []
+        related_insights: list[BuildError | BuildWarning] = []
         for resource_id in identifier:
             key = (resource_type, resource_id)
             if key in insights_by_resource:
                 for insight in insights_by_resource[key]:
-                    if id(insight) not in seen:
+                    if id(insight) not in seen and isinstance(insight, BuildError | BuildWarning):
                         seen.add(id(insight))
                         related_insights.append(insight)
         return related_insights
@@ -1503,6 +1522,7 @@ class DeployV2Command(ToolkitCommand):
         suffix = ""
         if deploy_dir:
             deploy_dir.mkdir(parents=True, exist_ok=True)
+            ensure_ignored(deploy_dir)
             filepath = deploy_dir / f"{sanitize_filename(datetime.now(UTC).isoformat())}.json"
             suffix = f"\nThe error details has been written to {filepath.as_posix()} for debugging purposes."
             json_str = json.dumps(list(error.errors()), indent=2, sort_keys=False)

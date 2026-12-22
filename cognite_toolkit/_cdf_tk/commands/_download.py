@@ -22,7 +22,13 @@ from cognite_toolkit._cdf_tk.dataio import (
 )
 from cognite_toolkit._cdf_tk.dataio.logger import FileWithAggregationLogger, ItemsResult, display_item_results
 from cognite_toolkit._cdf_tk.exceptions import ToolkitValueError
-from cognite_toolkit._cdf_tk.utils.file import create_logfile_stem, safe_write, sanitize_filename, yaml_safe_dump
+from cognite_toolkit._cdf_tk.utils.file import (
+    create_logfile_stem,
+    ensure_ignored,
+    safe_write,
+    sanitize_filename,
+    yaml_safe_dump,
+)
 from cognite_toolkit._cdf_tk.utils.fileio import (
     TABLE_WRITE_CLS_BY_FORMAT,
     Compression,
@@ -141,6 +147,7 @@ class DownloadCommand(ToolkitCommand):
                     f"Downloading {step.selector.display_name} '{step.selector!s}' to {step.location.as_posix()!r}"
                 )
 
+            ensure_ignored(step.root_dir)
             if step.database is None:
                 # SQLite databases store the selector together with the table.
                 step.selector.dump_to_file(step.target_dir)

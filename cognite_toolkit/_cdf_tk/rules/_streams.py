@@ -1,6 +1,7 @@
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from typing import Self
+from pathlib import Path
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, ValidationError
 from pydantic.alias_generators import to_snake
@@ -9,12 +10,18 @@ from cognite_toolkit._cdf_tk.client import ToolkitClient
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.client.resource_classes.limits import LimitValueResponse
-from cognite_toolkit._cdf_tk.client.resource_classes.streams import StreamResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.streams import (
+    StreamRequest,
+    StreamResponse,
+    StreamTemplateResponse,
+)
 from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult
 from cognite_toolkit._cdf_tk.data_classes._insights import Insight, InternalValidatorException
+from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import StreamIO
 from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
-from cognite_toolkit._cdf_tk.rules._base import RuleSetStatus, ToolkitRuleSet, ValidationInput
+from cognite_toolkit._cdf_tk.rules._base import RuleSetStatus, ToolkitRuleSet, ValidationInput, with_position
+from cognite_toolkit._cdf_tk.utils import humanize_collection
 
 _EXCEEDED_STREAM_LIMIT = ErrorRule(
     code="EXCEEDED-LIMIT",
@@ -23,11 +30,19 @@ _EXCEEDED_STREAM_LIMIT = ErrorRule(
     reported_when="The deployment would take the number of active streams, in total or for a stream template, over the project limit.",
     alpha=True,
 )
+_UNAVAILABLE_STREAM_TEMPLATE = ErrorRule(
+    code="INVALID-VALUE",
+    resource_types=("Stream",),
+    context="Build with CDF",
+    reported_when="A stream to be created uses a template that isn't available in the project.",
+    alpha=True,
+)
 
 _STREAMS_LIMIT_PREFIX = "streams."
 _TEMPLATE_PREFIX = "template."
 _MAX_ACTIVE_STREAMS = "max_active_streams"
 _STREAMS_ENDPOINT = "/streams"
+_TEMPLATES_ENDPOINT = "/streams/templates"
 # The deployment result resource name, which is the StreamIO display name.
 _STREAMS_RESOURCE_NAME = "streams"
 
@@ -63,9 +78,11 @@ def _streams_phrase(count: int) -> str:
 
 
 class StreamRuleSet(ToolkitRuleSet):
-    """Validates that the project has capacity for the streams that deploying would create.
+    """Validates that the project has capacity for the streams that deploying would create, and, as an alpha rule,
+    that they use a template available in the project.
 
-    This requires deployment results, as they are the only way to know which streams would be created and deleted.
+    The capacity check requires deployment results, as they are the only way to know which streams would be created
+    and deleted. Without them, the template check is done for the local streams that don't exist in the project.
     """
 
     RESOURCE_TYPES = frozenset({StreamIO.as_resource_type()})
@@ -73,21 +90,44 @@ class StreamRuleSet(ToolkitRuleSet):
     DISPLAY_NAME = "Streams"
 
     def get_status(self, data: ValidationInput) -> RuleSetStatus:
-        if self.client is None or not data.results:
+        if self.client is None:
             return RuleSetStatus(
                 code="skip",
                 message=(
-                    "Stream capacity validation requires a client and deployment results. "
+                    "Stream validation requires a client. "
+                    "Run as part of a deploy to check that the project has room for new streams."
+                ),
+            )
+        if not data.results:
+            if Flags.ALPHA_RULES.is_enabled():
+                return RuleSetStatus(
+                    code="ready",
+                    message=(
+                        "Will validate that new streams use an available template. Stream capacity validation "
+                        "requires deployment results; run as part of a deploy to check it."
+                    ),
+                )
+            return RuleSetStatus(
+                code="skip",
+                message=(
+                    "Stream capacity validation requires deployment results. "
                     "Run as part of a deploy to check that the project has room for new streams."
                 ),
             )
         return RuleSetStatus(
             code="ready",
-            message="Will validate that the project has capacity for the streams to be created.",
+            message=(
+                "Will validate that the streams to be created use an available template "
+                "and that the project has capacity for them."
+            ),
         )
 
     def validate(self, data: ValidationInput) -> Iterable[Insight | InternalValidatorException]:
-        if self.client is None or not data.results:
+        if self.client is None:
+            return
+        if not data.results:
+            if Flags.ALPHA_RULES.is_enabled():
+                yield from self._validate_template_names_only(self.client, data)
             return
         created_ids, deleted_ids = self._deployed_stream_ids(data.results)
         if not created_ids:
@@ -95,14 +135,22 @@ class StreamRuleSet(ToolkitRuleSet):
         try:
             limits = StreamLimits.from_responses(self.client.limits.list(prefix=_STREAMS_LIMIT_PREFIX, limit=None))
             existing = self.client.streams.list()
+            templates = self.client.streams.list_templates() if Flags.ALPHA_RULES.is_enabled() else None
         except ToolkitAPIError as error:
             yield InternalValidatorException(
-                message=f"Failed to retrieve stream limits or streams: {error}", source="Streams"
+                message=f"Failed to retrieve stream limits, streams, or stream templates: {error}", source="Streams"
             )
             return
         except ValidationError as error:
-            yield InternalValidatorException(message=f"Failed to parse stream limits: {error}", source="Streams")
+            yield InternalValidatorException(
+                message=f"Failed to parse stream limits or stream templates: {error}", source="Streams"
+            )
             return
+        created_streams = self._created_streams(self.client, data, created_ids)
+        if templates is not None:
+            yield from self._check_template_names(
+                created_streams, templates, self.client.config.create_api_url(_TEMPLATES_ENDPOINT)
+            )
         deleted_existing = [stream for stream in existing if stream.as_id() in deleted_ids]
         endpoint_url = self.client.config.create_api_url(_STREAMS_ENDPOINT)
         yield from self._check_capacity(
@@ -113,9 +161,32 @@ class StreamRuleSet(ToolkitRuleSet):
             limit=limits.max_active_streams,
             endpoint_url=endpoint_url,
         )
-        yield from self._check_template_capacity(
-            limits, existing, deleted_existing, self._local_templates(self.client, data, created_ids), endpoint_url
-        )
+        created_templates = [request.settings.template.name for _, request in created_streams]
+        yield from self._check_template_capacity(limits, existing, deleted_existing, created_templates, endpoint_url)
+
+    @classmethod
+    def _validate_template_names_only(
+        cls, client: ToolkitClient, data: ValidationInput
+    ) -> Iterable[Insight | InternalValidatorException]:
+        """Checks the template of the local streams that don't exist in the project, as these would be created."""
+        local_streams = [
+            (validatable.source, validatable.request) for validatable in data.get_resource_of_type(StreamIO(client))
+        ]
+        if not local_streams:
+            return
+        try:
+            existing_ids = {stream.as_id() for stream in client.streams.list()}
+            templates = client.streams.list_templates()
+        except ToolkitAPIError as error:
+            yield InternalValidatorException(
+                message=f"Failed to retrieve streams or stream templates: {error}", source="Streams"
+            )
+            return
+        except ValidationError as error:
+            yield InternalValidatorException(message=f"Failed to parse stream templates: {error}", source="Streams")
+            return
+        new_streams = [(source, request) for source, request in local_streams if request.as_id() not in existing_ids]
+        yield from cls._check_template_names(new_streams, templates, client.config.create_api_url(_TEMPLATES_ENDPOINT))
 
     @staticmethod
     def _deployed_stream_ids(results: Sequence[DeploymentResult]) -> tuple[list[ExternalId], set[ExternalId]]:
@@ -129,14 +200,45 @@ class StreamRuleSet(ToolkitRuleSet):
         return created, deleted
 
     @staticmethod
-    def _local_templates(client: ToolkitClient, data: ValidationInput, created_ids: Sequence[ExternalId]) -> list[str]:
-        """The template of each stream that deploying would create, as configured locally."""
+    def _created_streams(
+        client: ToolkitClient, data: ValidationInput, created_ids: Sequence[ExternalId]
+    ) -> list[tuple[Path | Literal["cdf"], StreamRequest]]:
+        """The source and local configuration of each stream that deploying would create."""
         created = set(created_ids)
         return [
-            validatable.request.settings.template.name
+            (validatable.source, validatable.request)
             for validatable in data.get_resource_of_type(StreamIO(client))
             if validatable.request.as_id() in created
         ]
+
+    @staticmethod
+    def _check_template_names(
+        created_streams: Sequence[tuple[Path | Literal["cdf"], StreamRequest]],
+        templates: Sequence[StreamTemplateResponse],
+        templates_url: str,
+    ) -> Iterable[Insight]:
+        available = {template.name for template in templates}
+        for source, request in created_streams:
+            template = request.settings.template.name
+            if template in available:
+                continue
+            source_file = source if isinstance(source, Path) else None
+            yield with_position(
+                _UNAVAILABLE_STREAM_TEMPLATE.create(
+                    message=(
+                        f"Stream {request.external_id!r} uses the template {template!r}, "
+                        "which is not available in the project."
+                    ),
+                    fix=(
+                        f"Use one of the available templates: {humanize_collection(available, bind_word='or')}."
+                        if available
+                        else "The project has no stream templates available. Contact Cognite support."
+                    ),
+                    source_file=source_file,
+                    source_url=None if source_file else templates_url,
+                ),
+                values=[template],
+            )
 
     @classmethod
     def _check_template_capacity(

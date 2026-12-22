@@ -6,11 +6,17 @@ import pytest
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.client.resource_classes.limits import LimitValueResponse
-from cognite_toolkit._cdf_tk.client.resource_classes.streams import StreamResponse
+from cognite_toolkit._cdf_tk.client.resource_classes.streams import (
+    StreamResponse,
+    StreamTemplateMaxStreams,
+    StreamTemplateResponse,
+    StreamTemplateSettings,
+)
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import BuiltResource
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._module import ModuleId
 from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult
 from cognite_toolkit._cdf_tk.data_classes._insights import BuildError, InternalValidatorException
+from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
 from cognite_toolkit._cdf_tk.resource_ios import ResourceType, StreamIO
 from cognite_toolkit._cdf_tk.rules._base import ValidationInput
 from cognite_toolkit._cdf_tk.rules._streams import StreamLimits, StreamRuleSet
@@ -57,11 +63,30 @@ def _limits(max_active: float = 3.0, **by_template: float) -> list[LimitValueRes
     ]
 
 
-def _client(limits: list[LimitValueResponse], existing: list[StreamResponse]) -> MagicMock:
+def _templates(*names: str) -> list[StreamTemplateResponse]:
+    return [
+        StreamTemplateResponse(
+            name=name,
+            type="Mutable",
+            max_streams=StreamTemplateMaxStreams(provisioned=10),
+            settings=StreamTemplateSettings(limits={}, lifecycle={}),
+        )
+        for name in names
+    ]
+
+
+def _client(
+    limits: list[LimitValueResponse],
+    existing: list[StreamResponse],
+    templates: list[StreamTemplateResponse] | None = None,
+) -> MagicMock:
     client = MagicMock()
     client.config.create_api_url.side_effect = lambda endpoint: f"{API_URL}{endpoint}"
     client.limits.list.return_value = limits
     client.streams.list.return_value = existing
+    client.streams.list_templates.return_value = (
+        _templates("BasicArchive", "BasicLiveData") if templates is None else templates
+    )
     return client
 
 
@@ -79,14 +104,18 @@ def _deployment(created: list[ExternalId], deleted: list[ExternalId] | None = No
 
 class TestStreamRuleSetStatus:
     @pytest.mark.parametrize(
-        "has_client, has_results, expected",
+        "has_client, has_results, alpha, expected",
         [
-            pytest.param(False, True, "skip", id="no-client"),
-            pytest.param(True, False, "skip", id="no-results"),
-            pytest.param(True, True, "ready", id="client-and-results"),
+            pytest.param(False, True, True, "skip", id="no-client"),
+            pytest.param(True, False, False, "skip", id="no-results"),
+            pytest.param(True, False, True, "ready", id="no-results-alpha-template-check"),
+            pytest.param(True, True, False, "ready", id="client-and-results"),
         ],
     )
-    def test_get_status(self, has_client: bool, has_results: bool, expected: str) -> None:
+    def test_get_status(
+        self, monkeypatch: pytest.MonkeyPatch, has_client: bool, has_results: bool, alpha: bool, expected: str
+    ) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: alpha and flag is Flags.ALPHA_RULES)
         rule = StreamRuleSet(client=MagicMock() if has_client else None)
         data = ValidationInput(results=[_deployment([NEW_STREAM])] if has_results else ())
         assert rule.get_status(data).code == expected
@@ -102,6 +131,52 @@ class TestStreamLimits:
                 max_active_streams_by_template={"basic_archive": 2, "basic_live_data": 1},
             ),
             1,
+        )
+
+
+class TestStreamTemplateName:
+    def test_unknown_template_is_reported(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: flag is Flags.ALPHA_RULES)
+        rule = StreamRuleSet(client=_client(_limits(), [], _templates("BasicArchive", "BasicLiveData")))
+        resource = _stream_resource(tmp_path, NEW_STREAM.external_id, "NotATemplate")
+        data = ValidationInput(resources=[resource], results=[_deployment([NEW_STREAM])])
+
+        insights = [item for item in rule.validate(data) if isinstance(item, BuildError)]
+        assert [
+            (insight.code, insight.source_file, insight.line, insight.fix, insight.alpha) for insight in insights
+        ] == [
+            (
+                "INVALID-VALUE",
+                resource.source_path,
+                4,
+                "Use one of the available templates: BasicArchive or BasicLiveData.",
+                True,
+            )
+        ]
+
+    def test_skipped_without_alpha_rules(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: False)
+        client = _client(_limits(), [], _templates("BasicArchive"))
+        rule = StreamRuleSet(client=client)
+        data = ValidationInput(
+            resources=[_stream_resource(tmp_path, NEW_STREAM.external_id, "NotATemplate")],
+            results=[_deployment([NEW_STREAM])],
+        )
+
+        assert (list(rule.validate(data)), client.streams.list_templates.called) == ([], False)
+
+    def test_checked_without_results_for_new_streams(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: flag is Flags.ALPHA_RULES)
+        client = _client(_limits(), _existing("BasicArchive"), _templates("BasicArchive"))
+        rule = StreamRuleSet(client=client)
+        new = _stream_resource(tmp_path, NEW_STREAM.external_id, "NotATemplate")
+        existing = _stream_resource(tmp_path, "existing-0", "Deprecated")
+        data = ValidationInput(resources=[new, existing])
+
+        insights = [item for item in rule.validate(data) if isinstance(item, BuildError)]
+        assert ([(i.code, i.source_file) for i in insights], client.limits.list.called) == (
+            [("INVALID-VALUE", new.source_path)],
+            False,
         )
 
 

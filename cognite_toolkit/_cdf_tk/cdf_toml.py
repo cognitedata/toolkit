@@ -6,14 +6,14 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from tomllib import TOMLDecodeError
-from typing import Any, ClassVar, Self
+from typing import Any, ClassVar, Literal, Self, get_args
 
 from packaging.version import Version
 from rich import print
 from rich.console import Console
 
 from cognite_toolkit import _version
-from cognite_toolkit._cdf_tk.constants import RESOURCES_PATH, EnvType, clean_name
+from cognite_toolkit._cdf_tk.constants import RESOURCES_PATH, clean_name
 from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitError,
     ToolkitRequiredValueError,
@@ -22,12 +22,16 @@ from cognite_toolkit._cdf_tk.exceptions import (
 )
 from cognite_toolkit._cdf_tk.tk_warnings import MediumSeverityWarning
 
+# Must match the values of OutputFormat in cognite_toolkit/_cdf_tk/data_classes/_output_format.py
+OutputFormatName = Literal["human", "json", "json-compact", "json-pretty"]
+
 
 @dataclass
 class CLIConfig:
     default_organization_dir: Path
     default_env: str | None = None
     default_config_yaml: str | None = None
+    default_output_format: OutputFormatName = "human"
     file_encoding: str | None = None
     file_upload_timeout_seconds: int = 120
     has_user_set_default_org: bool = False
@@ -38,11 +42,18 @@ class CLIConfig:
         has_user_set_default_org = "default_organization_dir" in raw
         has_user_set_default_env = "default_env" in raw
         default_organization_dir = cwd / raw["default_organization_dir"] if has_user_set_default_org else Path.cwd()
+        default_output_format = raw.get("default_output_format", "human")
+        if default_output_format not in get_args(OutputFormatName):
+            raise ToolkitTOMLFormatError(
+                f"Invalid 'default_output_format' {default_output_format!r} in the 'cdf' section. "
+                f"Expected one of {', '.join(map(repr, get_args(OutputFormatName)))}."
+            )
 
         return cls(
             default_organization_dir=default_organization_dir,
             default_env=raw.get("default_env"),
             default_config_yaml=raw.get("default_config_yaml"),
+            default_output_format=default_output_format,
             file_encoding=raw.get("file_encoding"),
             has_user_set_default_org=has_user_set_default_org,
             has_user_set_default_env=has_user_set_default_env,
@@ -264,7 +275,7 @@ class CDFToml:
         return cls.load_module_context(cwd=RESOURCES_PATH, use_singleton=False)
 
     @classmethod
-    def write(cls, organization_dir: Path, env: EnvType = "dev", version: str = _version.__version__) -> None:
+    def write(cls, organization_dir: Path, env: str = "dev", version: str = _version.__version__) -> None:
         destination = Path.cwd() / CDFToml.file_name
         if destination.exists():
             print("cdf.toml file already exists. Skipping creation.")

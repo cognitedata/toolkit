@@ -14,6 +14,7 @@ from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI, Endpoint, 
 from cognite_toolkit._cdf_tk.client.http_client import HTTPClient, ItemsSuccessResponse, RequestMessage, SuccessResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.function_app import (
     FunctionAppCallPayload,
+    FunctionAppCallResponse,
     FunctionAppCallRuntimeResponse,
 )
 from cognite_toolkit._cdf_tk.client.resource_classes.function_call import (
@@ -35,6 +36,9 @@ class FunctionAppCallsAPI(CDFResourceAPI[FunctionCallResponse]):
             http_client=http_client,
             method_endpoint_map={
                 "create": Endpoint(method="POST", path="/function-apps/{functionExternalId}/calls", item_limit=1),
+                "retrieve": Endpoint(
+                    method="GET", path="/function-apps/{functionExternalId}/calls/{callId}", item_limit=1
+                ),
                 "list": Endpoint(method="GET", path="/function-apps/{functionExternalId}/calls", item_limit=1000),
             },
             api_version="beta",
@@ -73,6 +77,19 @@ class FunctionAppCallsAPI(CDFResourceAPI[FunctionCallResponse]):
         )
         response = self._http_client.request_single_retries(request).get_success_or_raise(request)
         return FunctionAppCallRuntimeResponse.model_validate_json(response.body)
+
+    def retrieve(self, function_external_id: str, call_id: int) -> FunctionAppCallResponse:
+        """Retrieve a function app call. Poll this until ``runtime_status`` is no longer ``running``.
+
+        Args:
+            function_external_id: External ID of the function app.
+            call_id: ID of the call.
+
+        Returns:
+            The call, with the response of the function app once the call has finished.
+        """
+        response = self._get(self._calls_path(function_external_id, f"/{call_id}"))
+        return FunctionAppCallResponse.model_validate_json(response.body)
 
     def paginate(self, function_external_id: str, limit: int = 100) -> PagedResponse[FunctionCallResponse]:
         """Get the calls of a function app. The endpoint has no cursor, so there is never a next page.

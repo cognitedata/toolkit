@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import Field
 
 from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import ViewNoVersionId
@@ -25,6 +27,7 @@ class SearchConfigYAML(ToolkitResource):
     columns_layout: list[PropertyConfig] | None = None
     filter_layout: list[PropertyConfig] | None = None
     properties_layout: list[PropertyConfig] | None = None
+    results_view: Literal["List", "Hierarchy", "Grid", "Grouped"] | None = None
 
     def as_id(self) -> ViewNoVersionId:
         return ViewNoVersionId(space=self.view.space, external_id=self.view.external_id)

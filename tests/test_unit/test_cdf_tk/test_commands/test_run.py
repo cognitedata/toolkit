@@ -47,6 +47,7 @@ from cognite_toolkit._cdf_tk.commands import (
 from cognite_toolkit._cdf_tk.commands.auth import EnvironmentVariables
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes import BuildLineage
 from cognite_toolkit._cdf_tk.commands.run import FunctionCallArgs, RunTransformationV2Command
+from cognite_toolkit._cdf_tk.data_classes import OutputFormat
 from cognite_toolkit._cdf_tk.exceptions import AuthorizationError, ToolkitMissingResourceError, ToolkitValueError
 from tests.data import RUN_DATA
 from tests.test_unit.approval_client import ApprovalToolkitClient
@@ -176,6 +177,48 @@ class TestRunTransformationV2:
 
         with pytest.raises(ToolkitMissingResourceError, match="No transformations found"):
             RunTransformationV2Command().run_transformation(client, None, is_dry_run=False, wait=False)
+
+    def test_run_local(
+        self, toolkit_client_approval: ApprovalToolkitClient, env_vars_with_client: EnvironmentVariables
+    ) -> None:
+        run_query_preview = toolkit_client_approval.mock_client.transformations.run_query_preview
+        run_query_preview.return_value = SQLQueryResponse(
+            schema_=[Column(name="externalId", sql_type="STRING", type="STRING", nullable=True)],
+            results=[{"externalId": "my_asset"}],
+        )
+
+        result = RunTransformationV2Command().run_local(
+            env_vars_with_client, RUN_DATA, "tr_assets", config_yaml=RUN_DATA / "config.dev.yaml"
+        )
+
+        assert result is True
+        run_query_preview.assert_called_once_with(
+            "SELECT externalId, name FROM `oid`.`assets`\n", convert_to_string=False, limit=100, source_limit=100
+        )
+
+    def test_run_local_json_output(
+        self,
+        toolkit_client_approval: ApprovalToolkitClient,
+        env_vars_with_client: EnvironmentVariables,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        toolkit_client_approval.mock_client.transformations.run_query_preview.return_value = SQLQueryResponse(
+            schema_=[Column(name="externalId", sql_type="STRING", type="STRING", nullable=True)],
+            results=[{"externalId": "my_asset"}],
+        )
+
+        RunTransformationV2Command().run_local(
+            env_vars_with_client,
+            RUN_DATA,
+            "tr_assets",
+            config_yaml=RUN_DATA / "config.dev.yaml",
+            output_format=OutputFormat.json_compact,
+        )
+
+        assert capsys.readouterr().out == (
+            '{"externalId":"tr_assets","schema":[{"name":"externalId","sqlType":"STRING","type":"STRING",'
+            '"nullable":true}],"results":[{"externalId":"my_asset"}]}\n'
+        )
 
 
 @pytest.fixture(scope="session")
