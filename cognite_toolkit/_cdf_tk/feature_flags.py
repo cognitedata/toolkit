@@ -50,6 +50,10 @@ class Flags(Enum):
         visible=True,
         description="Enables support for the resources create command under dev plugin",
     )
+    SCHEMA = FlagMetadata(
+        visible=True,
+        description="Enables 'cdf dev schema' for printing commented YAML reference templates of resource kinds",
+    )
     DATA_PRODUCTS = FlagMetadata(
         visible=True,
         description="Enables support for data product and rule set resources and workflow task lineage annotations",
@@ -129,8 +133,22 @@ class Flags(Enum):
         description="Enables setting validation level for build command",
     )
     AGENT_EVALS = FlagMetadata(
-        visible=False,
+        visible=True,
         description="Enables 'cdf dev run agent-eval' for running eval suites (eval/eval.yaml) against Atlas AI agents",
+    )
+    AGENT_PROJECT_CONFIG = FlagMetadata(
+        visible=True,
+        description="Enables support for Atlas AI agent project configuration (default agent and system agent extensions)",
+    )
+    OUTPUT_FORMAT = FlagMetadata(
+        visible=True,
+        description="Enables the --output-format/-f option for selecting human-readable or JSON output, "
+        "and 'default_output_format' in the 'cdf' section of cdf.toml",
+    )
+    DATA_AWARE_WORKFLOWS = FlagMetadata(
+        visible=True,
+        description="Enables support for data-aware workflows (isDataAware, data and validation blocks, "
+        "and data-aware task types such as simpleMatching and matchCombiner)",
     )
 
     def is_enabled(self) -> bool:

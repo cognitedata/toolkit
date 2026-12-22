@@ -46,8 +46,9 @@ from cognite_toolkit._cdf_tk.client.resource_classes.workflow_execution import (
 from cognite_toolkit._cdf_tk.client.resource_classes.workflow_version import Task, WorkflowVersionResponse
 from cognite_toolkit._cdf_tk.commands import BuildV2Command
 from cognite_toolkit._cdf_tk.commands.auth import CLIENT_NAME, EnvironmentVariables
-from cognite_toolkit._cdf_tk.commands.build_v2.data_classes import BuildLineage, ResourceLineageItem
+from cognite_toolkit._cdf_tk.commands.build_v2.data_classes import BuildLineage, BuildVariable, ResourceLineageItem
 from cognite_toolkit._cdf_tk.constants import _RUNNING_IN_BROWSER
+from cognite_toolkit._cdf_tk.data_classes import OutputFormat
 from cognite_toolkit._cdf_tk.exceptions import (
     AuthorizationError,
     ToolkitFileNotFoundError,
@@ -58,7 +59,7 @@ from cognite_toolkit._cdf_tk.exceptions import (
     ToolkitValueError,
 )
 from cognite_toolkit._cdf_tk.hints import verify_module_directory
-from cognite_toolkit._cdf_tk.resource_ios import FunctionIO, FunctionScheduleIO, WorkflowVersionIO
+from cognite_toolkit._cdf_tk.resource_ios import FunctionIO, FunctionScheduleIO, TransformationIO, WorkflowVersionIO
 from cognite_toolkit._cdf_tk.resource_ios._workflow import WorkflowTriggerIO
 from cognite_toolkit._cdf_tk.tk_warnings import MediumSeverityWarning
 from cognite_toolkit._cdf_tk.utils import humanize_collection, in_dict
@@ -808,19 +809,102 @@ class RunTransformationV2Command(ToolkitCommand):
             cls._print_query_result(transformation.external_id, result)
         return True
 
+    def run_local(
+        self,
+        env_vars: EnvironmentVariables,
+        organization_dir: Path,
+        external_id: str | None = None,
+        config_yaml: Path | None = None,
+        limit: int | None = 100,
+        source_limit: int | None = 100,
+        output_format: OutputFormat = OutputFormat.human,
+    ) -> bool:
+        """Run the query of a transformation defined in the local modules as a preview in CDF."""
+        client = env_vars.get_client()
+
+        with output_format.human_output_to_stderr():
+            build_folder = BuildV2Command(print_warning=False, silent=True).tmp_build(
+                organization_dir, config_yaml, client, output_format
+            )
+            transformation_build = self._get_transformation(external_id, build_folder)
+            transformation_external_id = cast(ExternalId, transformation_build.identifier).external_id
+            query = self._load_query(transformation_build, build_folder, env_vars.dump())
+
+            print(f"Running query of transformation {transformation_external_id!r} as a preview...")
+            try:
+                result = client.transformations.run_query_preview(
+                    query, convert_to_string=False, limit=limit, source_limit=source_limit
+                )
+            except ToolkitAPIError as e:
+                raise ToolkitValueError(
+                    f"Could not run query of transformation {transformation_external_id!r}: {e!s}"
+                ) from e
+        if output_format.is_json:
+            output_format.write({"externalId": transformation_external_id, **result.dump()})
+        else:
+            self._print_query_result(transformation_external_id, result, "Local")
+        return True
+
+    @staticmethod
+    def _get_transformation(external_id: str | None, build_folder: BuildLineage) -> ResourceLineageItem:
+        transformation_by_external_id: dict[str, ResourceLineageItem] = {
+            build.identifier.external_id: build
+            for build in build_folder.get_resource_of_type(TransformationIO.as_resource_type())
+            if isinstance(build.identifier, ExternalId)
+        }
+        if not transformation_by_external_id:
+            raise ToolkitMissingResourceError(
+                "No transformations found in modules. Suggest running `cdf modules list` to verify."
+            )
+        if external_id is None:
+            # Interactive mode
+            external_id = questionary.select(
+                "Select transformation to run",
+                choices=list(transformation_by_external_id.keys()),
+                use_jk_keys=False,
+                use_search_filter=True,
+            ).unsafe_ask()
+        elif external_id not in transformation_by_external_id:
+            raise ToolkitMissingResourceError(f"Could not find transformation with external id {external_id}")
+        return transformation_by_external_id[external_id]
+
+    @staticmethod
+    def _load_query(
+        transformation_build: ResourceLineageItem,
+        build_folder: BuildLineage,
+        environment_variables: dict[str, str | None],
+    ) -> str:
+        source_path = build_folder.organization_dir / transformation_build.source_file
+        raw = transformation_build.load_resource_dict(build_folder.organization_dir, environment_variables)
+        query_file: Path | None
+        if "queryFile" in raw:
+            query_file = source_path.parent / Path(raw["queryFile"])
+        else:
+            query_file = TransformationIO._try_get_adjacent_sql_file_implicitly(
+                source_path, cast(ExternalId, transformation_build.identifier)
+            )
+        if query_file is not None and query_file.exists():
+            return BuildVariable.substitute(safe_read(query_file), transformation_build.variables, ".sql")
+        if isinstance(query := raw.get("query"), str):
+            return query
+        raise ToolkitMissingResourceError(
+            f"Could not find query for transformation {transformation_build.identifier}. "
+            f"It must be inline or in a separate .sql file next to {source_path.as_posix()}."
+        )
+
     @classmethod
-    def _print_query_result(cls, external_id: str, result: SQLQueryResponse) -> None:
+    def _print_query_result(cls, external_id: str, result: SQLQueryResponse, operation: str = "Dry-run") -> None:
         columns = [column.name for column in result.schema_]
         if not columns:
-            print(f"Dry-run of {external_id} returned {len(result.results)} row(s).")
+            print(f"{operation} of {external_id} returned {len(result.results)} row(s).")
             return
-        table = Table(title=f"Dry-run result for {external_id}")
+        table = Table(title=f"{operation} result for {external_id}")
         for column in columns:
             table.add_column(column)
         for row in result.results:
             table.add_row(*(str(row.get(column, "")) for column in columns))
         print(table)
-        print(f"Dry-run of {external_id} returned {len(result.results)} row(s).")
+        print(f"{operation} of {external_id} returned {len(result.results)} row(s).")
 
     def _wait_for_job(self, client: ToolkitClient, job: TransformationJobResponse) -> TransformationJobResponse:
         sleep_time = 1.0

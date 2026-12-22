@@ -48,7 +48,7 @@ credentials:
   clientSecret: my-client-secret
 """
 
-CDF_USER = PostgresGatewayUserResponse(username="pg_user_001", created_time=0, session_id=42)
+CDF_USER = PostgresGatewayUserResponse(username="pg_user_001", created_time=0, password_valid_until=0, session_id=42)
 
 
 def _load_local(io: PostgresGatewayUserIO, content: str = LOCAL_USER) -> dict[str, Any]:

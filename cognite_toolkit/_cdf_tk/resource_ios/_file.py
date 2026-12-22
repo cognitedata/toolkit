@@ -51,6 +51,7 @@ from cognite_toolkit._cdf_tk.resource_ios._base_ios import (
     SuccessExtra,
     WarningHandler,
 )
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule
 from cognite_toolkit._cdf_tk.utils import (
     calculate_hash,
 )
@@ -68,6 +69,13 @@ from ._auth import SecurityCategoryIO
 from ._classic import AssetIO
 from ._data_organization import DataSetsIO, LabelIO
 from ._datamodel import NodeIO, SpaceIO, ViewIO
+
+_MISSING_FILE = ErrorRule(
+    code="MISSING-REFERENCED-FILE",
+    resource_types=("File",),
+    context="Build",
+    reported_when="The file content path doesn't exist.",
+)
 
 
 @final
@@ -321,7 +329,7 @@ def _iter_file_content_read_extras(
         return
     if not source.is_file():
         yield FailedReadExtra(
-            code="MISSING-REFERENCED-FILE",
+            rule=_MISSING_FILE,
             error=f"File contents path does not exist: {source.as_posix()}",
             source_path=source,
         )
