@@ -27,12 +27,6 @@ _REDUNDANT_ACL = RecommendationRule(
     alpha=True,
 )
 
-_RESTRICTED_LEGACY_WRITE_ACLS: dict[str, tuple[str, frozenset[str]]] = {
-    "assetsAcl": ("Assets", frozenset({"WRITE"})),
-    "relationshipsAcl": ("Relationships", frozenset({"WRITE"})),
-    "annotationsAcl": ("Annotations", frozenset({"WRITE", "REVIEW", "SUGGEST"})),
-}
-
 
 class BaseGroupYAML(ToolkitResource):
     group_type: str = Field(
@@ -42,23 +36,6 @@ class BaseGroupYAML(ToolkitResource):
     capabilities: list[CapabilityType] | None = None
     metadata: dict[str, str] | None = None
     attributes: GroupAttributes | None = None
-
-    @field_validator("capabilities")
-    @classmethod
-    def _no_legacy_write_access(cls, v: list[CapabilityType] | None) -> list[CapabilityType] | None:
-        violations: list[str] = []
-        for cap in v or []:
-            if isinstance(cap, UnknownCapability) or cap.capability_name not in _RESTRICTED_LEGACY_WRITE_ACLS:
-                continue
-            api, forbidden = _RESTRICTED_LEGACY_WRITE_ACLS[cap.capability_name]
-            if bad := [action for action in cap.actions if action in forbidden]:
-                violations.append(f"{cap.capability_name!r} ({api} API): {', '.join(bad)}")
-        if violations:
-            raise ValueError(
-                "Write access to the legacy APIs is restricted and will be rejected by CDF. "
-                f"Remove the following actions: {'; '.join(violations)}."
-            )
-        return v
 
     def as_id(self) -> NameId:
         return NameId(name=self.name)

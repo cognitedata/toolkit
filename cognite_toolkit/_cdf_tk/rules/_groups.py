@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from cognite_toolkit._cdf_tk.client.http_client import ToolkitAPIError
+from cognite_toolkit._cdf_tk.client.identifiers import NameId
 from cognite_toolkit._cdf_tk.client.resource_classes.group import (
     Acl,
     AnnotationsAcl,
@@ -22,6 +23,7 @@ from cognite_toolkit._cdf_tk.client.resource_classes.group import (
     TemplateInstancesAcl,
     VisionModelAcl,
 )
+from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult
 from cognite_toolkit._cdf_tk.data_classes._insights import (
     Insight,
     InternalValidatorException,
@@ -29,7 +31,7 @@ from cognite_toolkit._cdf_tk.data_classes._insights import (
 from cognite_toolkit._cdf_tk.exceptions import ToolkitWrongResourceError
 from cognite_toolkit._cdf_tk.feature_flags import Flags
 from cognite_toolkit._cdf_tk.resource_ios import GroupAllScopedIO, GroupIO, GroupResourceScopedIO
-from cognite_toolkit._cdf_tk.rule_registry import RecommendationRule, WarningRule
+from cognite_toolkit._cdf_tk.rule_registry import ErrorRule, RecommendationRule, WarningRule
 from cognite_toolkit._cdf_tk.rules._base import (
     ResourceRef,
     RuleSetStatus,
@@ -55,6 +57,19 @@ _DEPRECATED_ACL_HYBRID = RecommendationRule(
     alpha=True,
     reported_when="The group grants an ACL for a deprecated API, and the project is hybrid.",
 )
+_LEGACY_WRITE_ACCESS = ErrorRule(
+    code="UNSUPPORTED-RESOURCE-CREATION",
+    resource_types=("Group",),
+    context="Build capacity",
+    reported_when="A group to be created grants write access to a legacy API, which CDF rejects for new groups.",
+)
+
+# The legacy API and the restricted actions of each ACL that CDF rejects when creating a group.
+RESTRICTED_LEGACY_WRITE_ACTIONS: dict[type[Acl], tuple[str, frozenset[str]]] = {
+    AssetsAcl: ("Assets API", frozenset({"WRITE"})),
+    RelationshipsAcl: ("Relationships API", frozenset({"WRITE"})),
+    AnnotationsAcl: ("Annotations API", frozenset({"WRITE", "REVIEW", "SUGGEST"})),
+}
 
 # The deprecated or retired API each ACL gives access to, see DEPRECATED_FEATURES_URL.
 DEPRECATED_API_BY_ACL: dict[type[Acl], str] = {
@@ -85,10 +100,15 @@ class _DeprecatedAclUsage:
 
 
 class GroupRuleSet(ToolkitRuleSet):
-    """Validates that groups do not grant access to deprecated resources.
+    """Validates the ACLs of groups.
 
-    In a DATA_MODELING_ONLY project, such ACLs give a warning. In a HYBRID project, they give a recommendation to
-    plan the move away from the deprecated resources.
+    Groups to be created must not grant write access to the legacy APIs, as CDF rejects them. This requires
+    deployment results, as they are the only way to know which groups would be created. Existing groups are
+    not checked.
+
+    As an alpha rule, groups must not grant access to deprecated resources. In a DATA_MODELING_ONLY project,
+    such ACLs give a warning. In a HYBRID project, they give a recommendation to plan the move away from the
+    deprecated resources.
     """
 
     RESOURCE_TYPES = frozenset({GroupResourceScopedIO.as_resource_type()})
@@ -96,30 +116,61 @@ class GroupRuleSet(ToolkitRuleSet):
     DISPLAY_NAME = "Groups"
 
     def get_status(self, data: ValidationInput) -> RuleSetStatus:
-        if not Flags.ALPHA_RULES.is_enabled():
-            return RuleSetStatus(
-                code="skip",
-                message="Deprecated ACL validation is an alpha rule. Enable the 'alpha-rules' alpha flag to run it.",
-            )
         if self.client is None:
             return RuleSetStatus(
                 code="skip",
+                message="Group validation requires a client. Provide client credentials to check the ACLs of groups.",
+            )
+        check_legacy = bool(data.results)
+        check_deprecated = Flags.ALPHA_RULES.is_enabled()
+        if check_legacy and check_deprecated:
+            return RuleSetStatus(
+                code="ready",
                 message=(
-                    "Deprecated ACL validation requires a client. "
-                    "Provide client credentials to check groups for ACLs of deprecated resources."
+                    "Will validate that groups to be created do not grant write access to legacy APIs, "
+                    "and that groups do not use ACLs of deprecated resources."
                 ),
             )
-        return RuleSetStatus(code="ready", message="Will validate that groups do not use ACLs of deprecated resources.")
+        if check_legacy:
+            return RuleSetStatus(
+                code="ready",
+                message=(
+                    "Will validate that groups to be created do not grant write access to legacy APIs. "
+                    "Deprecated ACL validation is an alpha rule. Enable the 'alpha-rules' alpha flag to run it."
+                ),
+            )
+        if check_deprecated:
+            return RuleSetStatus(
+                code="ready",
+                message=(
+                    "Will validate that groups do not use ACLs of deprecated resources. Legacy write access "
+                    "validation requires deployment results; run as part of a deploy to check it."
+                ),
+            )
+        return RuleSetStatus(
+            code="skip",
+            message=(
+                "Legacy write access validation requires deployment results; run as part of a deploy to check it. "
+                "Deprecated ACL validation is an alpha rule. Enable the 'alpha-rules' alpha flag to run it."
+            ),
+        )
 
     def validate(self, data: ValidationInput) -> Iterable[Insight | InternalValidatorException]:
-        if self.client is None or not Flags.ALPHA_RULES.is_enabled():
+        if self.client is None:
             return
-        usages: list[_DeprecatedAclUsage] = []
+        check_deprecated = Flags.ALPHA_RULES.is_enabled()
+        if not data.results and not check_deprecated:
+            return
         cruds = (GroupResourceScopedIO(self.client), GroupAllScopedIO(self.client))
+        created_ids = self._created_group_ids(data.results, {crud.display_name for crud in cruds})
+        usages: list[_DeprecatedAclUsage] = []
         for resource in data.resources:
             if resource.type not in self.RESOURCE_TYPES or not resource.has_valid_syntax:
                 continue
             if not isinstance(resource.source, Path):
+                continue
+            is_created = resource.identifier in created_ids
+            if not is_created and not check_deprecated:
                 continue
             try:
                 group = self._load_group(resource, cruds)
@@ -131,15 +182,17 @@ class GroupRuleSet(ToolkitRuleSet):
                 continue
             occurrences: Counter[str] = Counter()
             for capability in group.capabilities or []:
-                acl_name = capability.acl.acl_name
-                occurrence = occurrences[acl_name]
-                occurrences[acl_name] += 1
-                if api := DEPRECATED_API_BY_ACL.get(type(capability.acl)):
+                acl = capability.acl
+                occurrence = occurrences[acl.acl_name]
+                occurrences[acl.acl_name] += 1
+                if is_created:
+                    yield from self._check_legacy_write_access(resource.source, group.name, acl, occurrence)
+                if check_deprecated and (api := DEPRECATED_API_BY_ACL.get(type(acl))):
                     usages.append(
                         _DeprecatedAclUsage(
                             source=resource.source,
                             group_name=group.name,
-                            acl_name=acl_name,
+                            acl_name=acl.acl_name,
                             api=api,
                             occurrence=occurrence,
                         )
@@ -158,6 +211,36 @@ class GroupRuleSet(ToolkitRuleSet):
                 return
         for usage in usages:
             yield self._create_insight(usage, status)
+
+    @staticmethod
+    def _created_group_ids(results: Sequence[DeploymentResult], group_resource_names: set[str]) -> set[NameId]:
+        return {
+            identifier
+            for result in results
+            if result.resource_name in group_resource_names
+            for identifier in result.created_ids
+            if isinstance(identifier, NameId)
+        }
+
+    @staticmethod
+    def _check_legacy_write_access(source: Path, group_name: str, acl: Acl, occurrence: int) -> Iterable[Insight]:
+        if (restricted := RESTRICTED_LEGACY_WRITE_ACTIONS.get(type(acl))) is None:
+            return
+        api, forbidden = restricted
+        if not (actions := [action for action in acl.actions if action in forbidden]):
+            return
+        yield with_position(
+            _LEGACY_WRITE_ACCESS.create(
+                message=(
+                    f"Group '{group_name}' has {acl.acl_name!r} with {', '.join(actions)}, which gives write "
+                    f"access to the legacy {api}. CDF rejects new groups with write access to legacy APIs."
+                ),
+                fix=f"Remove {', '.join(actions)} from {acl.acl_name!r}.",
+                source_file=source,
+            ),
+            keys=[acl.acl_name],
+            key_occurrence=occurrence,
+        )
 
     @staticmethod
     def _load_group(resource: ResourceRef, cruds: Sequence[GroupIO]) -> GroupRequest:
