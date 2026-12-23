@@ -169,13 +169,17 @@ class CredentialsCheck(ToolkitRuleSet):
             prefix = f"{operation} " if operation else ""
             secret = credential.client_secret.get_secret_value()
             if missing := sorted({*ENV_VAR_PATTERN.findall(credential.client_id), *ENV_VAR_PATTERN.findall(secret)}):
-                yield _UNVERIFIED_CREDENTIALS.create(
-                    message=(
-                        f"Could not verify the {prefix}credentials of the {name}. The environment variables "
-                        f"{humanize_collection(missing)} are not set."
+                yield with_position(
+                    _UNVERIFIED_CREDENTIALS.create(
+                        message=(
+                            f"Could not verify the {prefix}credentials of the {name}. The environment variables "
+                            f"{humanize_collection(missing)} are not set."
+                        ),
+                        fix="Set the environment variables used by the credentials before validating.",
+                        source_file=source_file,
                     ),
-                    fix="Set the environment variables used by the credentials before validating.",
-                    source_file=source_file,
+                    keys=[location.key],
+                    variables=resource.variables,
                 )
                 continue
             if failure := self._authenticate(credential, environment):
