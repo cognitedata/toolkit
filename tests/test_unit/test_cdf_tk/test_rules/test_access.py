@@ -95,7 +95,7 @@ class TestAccessRuleSet:
 
         assert [(type(insight).__name__, insight.code, insight.message.split(" has ")[0]) for insight in insights] == [
             ("BuildError", "INVALID-CREDENTIALS", "Transformation 'tr_expired'"),
-            ("BuildWarning", "EXPIRING-CREDENTIALS", "Function schedule 'hourly' of function 'my_function'"),
+            ("BuildWarning", "EXPIRING-CREDENTIALS-SOON", "Function schedule 'hourly' of function 'my_function'"),
             ("Recommendation", "EXPIRING-CREDENTIALS", "Hosted extractor destination 'dest_soon'"),
             ("BuildError", "INVALID-CREDENTIALS", "Hosted extractor destination 'dest_revoked'"),
             ("BuildError", "INVALID-CREDENTIALS", "Hosted extractor destination 'dest_missing'"),
