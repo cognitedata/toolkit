@@ -45,7 +45,7 @@ _INVALID_CREDENTIALS = ErrorRule(
     reported_when="The credentials are no longer valid, for example, because the session is expired, revoked, or missing.",
 )
 _EXPIRING_CREDENTIALS_SOON = WarningRule(
-    code="EXPIRING-CREDENTIALS",
+    code="EXPIRING-CREDENTIALS-SOON",
     resource_types=_COMPUTE_RESOURCE_TYPES,
     context="Check",
     reported_when="The credentials expire within the warning period, by default 3 days.",
