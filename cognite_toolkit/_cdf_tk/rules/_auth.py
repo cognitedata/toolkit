@@ -209,11 +209,11 @@ class CredentialsCheck(ToolkitRuleSet):
                 changes["IDP_SCOPES"] = ",".join(scopes) if isinstance(scopes, list) else scopes
         cache_key = tuple(sorted(changes.items()))
         if cache_key not in self._failure_by_credentials:
-            self._failure_by_credentials[cache_key] = self._create_and_verify_token(replace(environment, **changes))
+            self._failure_by_credentials[cache_key] = self.create_and_verify_token(replace(environment, **changes))
         return self._failure_by_credentials[cache_key]
 
     @staticmethod
-    def _create_and_verify_token(environment: EnvironmentVariables) -> str | None:
+    def create_and_verify_token(environment: EnvironmentVariables) -> str | None:
         try:
             credentials = environment._get_oauth_client_credentials()
         except (ToolkitMissingValueError, ToolkitKeyError) as error:
