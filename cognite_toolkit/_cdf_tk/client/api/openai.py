@@ -22,7 +22,7 @@ _STREAM_DONE = "[DONE]"
 
 
 class OpenAIAPI:
-    """API for the OpenOAI-compatible endpoints in CDF."""
+    """API for the OpenAI-compatible endpoints in CDF."""
 
     def __init__(self, http_client: HTTPClient) -> None:
         self._http_client = http_client
