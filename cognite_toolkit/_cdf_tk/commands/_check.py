@@ -11,7 +11,13 @@ from cognite_toolkit._cdf_tk.commands.build_v2.build_v2 import BuildV2Command
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import ValidationResultList
 from cognite_toolkit._cdf_tk.data_classes import CommandDisplay
 from cognite_toolkit._cdf_tk.data_classes._insights import InsightList
-from cognite_toolkit._cdf_tk.rules import AccessRuleSet, PerformanceRuleSet, FailingJobRuleSet, ToolkitRuleSet, UnusedRuleSet
+from cognite_toolkit._cdf_tk.rules import (
+    AccessRuleSet,
+    FailingJobRuleSet,
+    PerformanceRuleSet,
+    ToolkitRuleSet,
+    UnusedRuleSet,
+)
 
 
 class CheckType(StrEnum):
