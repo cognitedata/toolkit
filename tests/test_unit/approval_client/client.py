@@ -58,6 +58,10 @@ from requests import Response
 from cognite_toolkit._cdf_tk.client import ToolkitClient, ToolkitClientConfig
 from cognite_toolkit._cdf_tk.client._resource_base import BaseModelObject, RequestResource, ResponseResource
 from cognite_toolkit._cdf_tk.client.identifiers import ExternalId, InstanceId, InternalId
+from cognite_toolkit._cdf_tk.client.resource_classes.agent_project_config import (
+    AgentProjectConfigRequest,
+    AgentProjectConfigResponse,
+)
 from cognite_toolkit._cdf_tk.client.resource_classes.cognite_file import CogniteFileRequest, CogniteFileResponse
 from cognite_toolkit._cdf_tk.client.resource_classes.data_modeling import (
     InstanceDefinition,
@@ -773,6 +777,12 @@ class ApprovalToolkitClient:
             created_resources[resource_cls.__name__].extend(items)
             return []
 
+        def upsert_agent_project_config(
+            items: Sequence[AgentProjectConfigRequest], *_, **__
+        ) -> list[AgentProjectConfigResponse]:
+            created_resources[resource_cls.__name__].extend(items)
+            return [AgentProjectConfigResponse(external_id="pytest-project") for _ in items]
+
         def create_hosted_extractor_source(items: Sequence, *_, **__) -> list:
             created_resources[SourceRequestDefinition.__name__].extend(items)
             return []
@@ -838,6 +848,7 @@ class ApprovalToolkitClient:
                 create_raw_table,
                 create_nodes,
                 create,
+                upsert_agent_project_config,
                 create_hosted_extractor_source,
                 create_instances_pydantic,
                 create_cognite_file,
@@ -978,6 +989,12 @@ class ApprovalToolkitClient:
         def retrieve(ids: Sequence, *_, **__) -> list:
             return existing_resources[resource_cls.__name__]
 
+        def retrieve_agent_project_config(*_, **__) -> AgentProjectConfigResponse:
+            existing = existing_resources[resource_cls.__name__]
+            if existing:
+                return cast(AgentProjectConfigResponse, existing[0])
+            return AgentProjectConfigResponse(external_id="pytest-project")
+
         def retrieve_cognite_file(ids: Sequence[NodeId], *_, **__) -> list[CogniteFileResponse]:
             # CogniteFileIO.create/update write slim instances, then retrieve the full file.
             # Created files live in created_resources, so a retrieve of only existing_resources is empty.
@@ -1060,6 +1077,7 @@ class ApprovalToolkitClient:
                 iterate_values,
                 return_data_models,
                 retrieve,
+                retrieve_agent_project_config,
                 retrieve_cognite_file,
                 retrieve_hosted_extractor_source,
                 list_raw_db,
@@ -1199,6 +1217,8 @@ class ApprovalToolkitClient:
                             return v["view"]["space"] + "/" + v["view"]["externalId"]
                         if "version" in v:
                             return v["version"]
+                        if "defaultAgent" in v or "systemAgentExtensions" in v:
+                            return "agent-project-config"
                         raise ValueError(f"Could not find identifier in {v}")
 
                     try:

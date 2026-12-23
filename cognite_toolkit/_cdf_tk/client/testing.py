@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 from rich.console import Console
 
 from cognite_toolkit._cdf_tk.client._toolkit_client import ToolkitClient
+from cognite_toolkit._cdf_tk.client.api.agent_project_config import AgentProjectConfigAPI
 from cognite_toolkit._cdf_tk.client.api.canvas import IndustrialCanvasAPI
 from cognite_toolkit._cdf_tk.client.api.charts import ChartsAPI
 from cognite_toolkit._cdf_tk.client.api.cognite_files import CogniteFilesAPI
@@ -145,6 +146,7 @@ from .api.transformations import TransformationsAPI
 from .api.units import UnitsAPI
 from .api.user_profiles import UserProfilesAPI
 from .api.workflow_executions import WorkflowExecutionsAPI
+from .api.workflow_processing_items import WorkflowProcessingItemsAPI
 from .api.workflow_tasks import WorkflowTasksAPI
 from .api.workflow_triggers import WorkflowTriggersAPI
 from .api.workflow_versions import WorkflowVersionsAPI
@@ -173,6 +175,7 @@ class ToolkitClientMock(ToolkitClient):
     applications: MagicMock
     sessions: MagicMock
     agents: MagicMock
+    agent_project_config: MagicMock
     skills: MagicMock
     apps: MagicMock
     datapoint_subscriptions: MagicMock
@@ -308,6 +311,7 @@ class ToolkitClientMock(ToolkitClient):
         self.sessions.create_single.side_effect = create_single
 
         self.agents = MagicMock(spec=AgentsAPI)
+        self.agent_project_config = MagicMock(spec_set=AgentProjectConfigAPI)
         self.skills = MagicMock(spec=SkillsAPI)
         self.apps = MagicMock(spec=AppsAPI)
         self.apps.versions = MagicMock(spec=AppVersionsAPI)
@@ -389,6 +393,7 @@ class ToolkitClientMock(ToolkitClient):
         self.workflows.versions = MagicMock(spec_set=WorkflowVersionsAPI)
         self.workflows.executions = MagicMock(spec_set=WorkflowExecutionsAPI)
         self.workflows.tasks = MagicMock(spec_set=WorkflowTasksAPI)
+        self.workflows.processing_items = MagicMock(spec_set=WorkflowProcessingItemsAPI)
         self.data_products = MagicMock(spec=DataProductsAPI)
         self.data_products.versions = MagicMock(spec_set=DataProductVersionsAPI)
         self.data_products.roles = MagicMock(spec=DataProductRolesAPI)

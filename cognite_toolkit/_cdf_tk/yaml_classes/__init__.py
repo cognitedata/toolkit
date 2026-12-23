@@ -8,6 +8,7 @@ This is means that we have three set of resource classes we use in Toolkit:
 """
 
 from .agent import AgentYAML
+from .agent_project_config import AgentProjectConfigYAML
 from .app import AppYAML
 from .app_version import AppVersionYAML
 from .asset import AssetYAML
@@ -25,7 +26,7 @@ from .extraction_pipeline import ExtractionPipelineYAML
 from .extraction_pipeline_config import ExtractionPipelineConfigYAML
 from .filemetadata import FileMetadataYAML
 from .function_schedule import FunctionScheduleYAML
-from .functions import FunctionsYAML
+from .functions import FunctionAppYAML, FunctionsYAML
 from .graphql_model import GraphQLDataModelYAML
 from .groups import GroupYAML
 from .hosted_extractor_destination import HostedExtractorDestinationYAML
@@ -72,6 +73,7 @@ from .workflow_trigger import WorkflowTriggerYAML
 from .workflow_version import WorkflowVersionYAML
 
 __all__ = [
+    "AgentProjectConfigYAML",
     "AgentYAML",
     "AppVersionYAML",
     "AppYAML",
@@ -92,6 +94,7 @@ __all__ = [
     "ExtractionPipelineConfigYAML",
     "ExtractionPipelineYAML",
     "FileMetadataYAML",
+    "FunctionAppYAML",
     "FunctionScheduleYAML",
     "FunctionsYAML",
     "GraphQLDataModelYAML",

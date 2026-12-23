@@ -24,6 +24,7 @@ from ._data_modeling import (
     ViewUntypedId,
 )
 from ._identifiers import (
+    AgentProjectConfigId,
     ApplicationId,
     AppVersionId,
     DataProductRoleId,
@@ -62,6 +63,7 @@ from ._identifiers import (
 from ._migration import AssetCentricExternalId
 
 __all__ = [
+    "AgentProjectConfigId",
     "AppVersionId",
     "ApplicationId",
     "AssetCentricExternalId",

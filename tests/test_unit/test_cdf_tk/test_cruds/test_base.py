@@ -356,19 +356,21 @@ authentication:
     )
 
 
-class TestResourceCRUDs:
+class TestResourceBaseIOs:
     def test_unique_kind_by_folder(self):
-        kind = defaultdict(list)
-        for crud in RESOURCE_IO_LIST:
-            # Todo: Remove in v1.0
-            if crud.folder_name == "data_modeling":
-                continue
-            kind[crud.folder_name].append(crud.kind)
-
-        duplicated = {folder: Counter(kinds) for folder, kinds in kind.items() if len(set(kinds)) != len(kinds)}
-        # we have two types Group loaders, one for scoped and one for all
-        # this is intended and thus not an issue.
-        duplicated.pop("auth")
+        duplicated: dict[str, Counter[str]] = defaultdict(Counter)
+        for cruds in RESOURCE_BASE_IO_BY_FOLDER_NAME_INCLUDE_ALPHA.values():
+            for crud in cruds:
+                if crud.folder_name == "data_modeling":
+                    # Todo: Remove in v1.0
+                    continue
+                if crud is GroupResourceScopedIO:
+                    # GroupResourceScopedIO is a special case that is allowed to have the same kind as GroupIO
+                    continue
+                duplicated[crud.folder_name][crud.kind] += 1
+        duplicated = {
+            folder: kinds for folder, kinds in duplicated.items() if any(count > 1 for count in kinds.values())
+        }
 
         assert not duplicated, f"Duplicated kind by folder: {duplicated!s}"
 

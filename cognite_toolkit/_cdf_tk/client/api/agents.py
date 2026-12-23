@@ -12,8 +12,6 @@ from typing import Literal
 
 from cognite_toolkit._cdf_tk.client.cdf_client import CDFResourceAPI, Endpoint, PagedResponse
 from cognite_toolkit._cdf_tk.client.http_client import (
-    ErrorDetails,
-    FailedResponse,
     HTTPClient,
     ItemsSuccessResponse,
     RequestMessage,
@@ -23,6 +21,7 @@ from cognite_toolkit._cdf_tk.client.identifiers import ExternalId
 from cognite_toolkit._cdf_tk.client.resource_classes.agent import AgentRequest, AgentResponse, ServicesAvailability
 from cognite_toolkit._cdf_tk.client.resource_classes.agent_chat import (
     AgentChatClientAction,
+    AgentChatContextInformation,
     AgentChatMessage,
     AgentChatRequest,
     AgentChatResponse,
@@ -130,6 +129,7 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
         actions: Sequence[AgentChatClientAction] | None = None,
         retention_policy: Literal["temporary", "persisted"] | None = None,
         tool_confirmation_mode: Literal["default", "dangerouslyAllowAll"] | None = None,
+        context_information: AgentChatContextInformation | None = None,
         content_type: str = "application/json",
     ) -> AgentChatResponse:
         """Send messages to an agent and wait for the reply.
@@ -141,13 +141,14 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             actions: Client tools the agent may call, at most 20.
             retention_policy: Whether the conversation is kept after the session.
             tool_confirmation_mode: Whether tools that require confirmation run without asking.
+            context_information: Context for this request, such as data models and extra instructions.
             content_type: The content-type header of the request.
 
         Returns:
             The agent's reply.
         """
         body = self._create_chat_body(
-            agent_external_id, messages, cursor, actions, retention_policy, tool_confirmation_mode
+            agent_external_id, messages, cursor, actions, retention_policy, tool_confirmation_mode, context_information
         )
         request = RequestMessage(
             endpoint_url=self._make_url(self._chat_path),
@@ -168,6 +169,7 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
         retention_policy: Literal["temporary", "persisted"] | None = None,
         tool_confirmation_mode: Literal["default", "dangerouslyAllowAll"] | None = None,
         stream_options: AgentChatStreamOptions | None = None,
+        context_information: AgentChatContextInformation | None = None,
         content_type: str = "application/json",
     ) -> Iterator[AgentChatResponse]:
         """Send messages to an agent and yield the events of its reply as they arrive.
@@ -184,13 +186,14 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             retention_policy: Whether the conversation is kept after the session.
             tool_confirmation_mode: Whether tools that require confirmation run without asking.
             stream_options: Options for the stream.
+            context_information: Context for this request, such as data models and extra instructions.
             content_type: The content-type header of the request.
 
         Yields:
             The events of the agent's reply: progress, response chunks, the cursor if requested, and lastly the result.
         """
         body = self._create_chat_body(
-            agent_external_id, messages, cursor, actions, retention_policy, tool_confirmation_mode
+            agent_external_id, messages, cursor, actions, retention_policy, tool_confirmation_mode, context_information
         )
         body.stream = True
         if stream_options is not None:
@@ -203,34 +206,12 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             accept="text/event-stream",
             api_version=self._api_version,
         )
-        http_client = self._http_client
-        headers = http_client.create_headers(
-            request.api_version, request.content_type, request.accept, disable_gzip=request.disable_gzip
-        )
-        with http_client.session.stream(
-            request.method,
-            request.endpoint_url,
-            content=request.content,
-            headers=headers,
-            timeout=http_client.config.timeout,
-            follow_redirects=False,
-        ) as response:
-            if not 200 <= response.status_code < 300:
-                response.read()
-                FailedResponse(
-                    status_code=response.status_code,
-                    body=response.text,
-                    error=ErrorDetails.from_response(response),
-                ).get_success_or_raise(request)
-            data_lines: builtins.list[str] = []
-            for line in response.iter_lines():
-                if line.startswith("data:"):
-                    data_lines.append(line.removeprefix("data:").removeprefix(" "))
-                elif not line and data_lines:
-                    yield AgentChatResponse.model_validate_json("\n".join(data_lines))
-                    data_lines = []
-            if data_lines:
-                yield AgentChatResponse.model_validate_json("\n".join(data_lines))
+        events = self._http_client.stream_events(request)
+        try:
+            for data in events:
+                yield AgentChatResponse.model_validate_json(data)
+        finally:
+            events.close()
 
     @staticmethod
     def _create_chat_body(
@@ -240,6 +221,7 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
         actions: Sequence[AgentChatClientAction] | None,
         retention_policy: Literal["temporary", "persisted"] | None,
         tool_confirmation_mode: Literal["default", "dangerouslyAllowAll"] | None,
+        context_information: AgentChatContextInformation | None,
     ) -> AgentChatRequest:
         body = AgentChatRequest(agent_external_id=agent_external_id, messages=list(messages))
         if cursor is not None:
@@ -250,6 +232,8 @@ class AgentsAPI(CDFResourceAPI[AgentResponse]):
             body.retention_policy = retention_policy
         if tool_confirmation_mode is not None:
             body.tool_confirmation_mode = tool_confirmation_mode
+        if context_information is not None:
+            body.context_information = context_information
         return body
 
     def service_availability(self) -> ServicesAvailability:

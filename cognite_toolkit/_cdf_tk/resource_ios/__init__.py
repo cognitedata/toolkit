@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
 
 from ._agent import AgentIO
+from ._agent_project_config import AgentProjectConfigIO
 from ._app import AppIO, AppVersionIO
 from ._auth import GroupAllScopedIO, GroupIO, SecurityCategoryIO
 from ._base_ios import BaseResourceIO, ResourceContainerIO, ResourceFileIO, ResourceIO, ResourceType
@@ -39,7 +40,7 @@ from ._externaldata import ExternalDataSourceIO
 from ._extraction_pipeline import ExtractionPipelineConfigIO, ExtractionPipelineIO
 from ._fieldops import InFieldCDMLocationConfigIO, InFieldLocationConfigIO, InfieldV1IO
 from ._file import CogniteFileIO, FileMetadataIO
-from ._function import FunctionIO, FunctionScheduleIO
+from ._function import FunctionAppIO, FunctionIO, FunctionScheduleIO
 from ._group_scoped import GroupResourceScopedIO
 from ._hosted_extractors import (
     HostedExtractorDestinationIO,
@@ -99,6 +100,10 @@ if not FeatureFlag.is_enabled(Flags.NEAT):
 if not FeatureFlag.is_enabled(Flags.POSTGRES_GATEWAY):
     _EXCLUDED_CRUDS.add(PostgresGatewayUserIO)
     _EXCLUDED_CRUDS.add(PostgresGatewayTableIO)
+if not FeatureFlag.is_enabled(Flags.AGENT_PROJECT_CONFIG):
+    _EXCLUDED_CRUDS.add(AgentProjectConfigIO)
+if not FeatureFlag.is_enabled(Flags.FUNCTION_APPS):
+    _EXCLUDED_CRUDS.add(FunctionAppIO)
 if FeatureFlag.is_enabled(Flags.v010):
     # Will be considered data and only be supported in data plugin.
     _EXCLUDED_CRUDS.add(SequenceRowIO)
@@ -205,6 +210,7 @@ __all__ = [
     "RESOURCE_IO_BY_FOLDER_NAME",
     "RESOURCE_IO_LIST",
     "AgentIO",
+    "AgentProjectConfigIO",
     "AppIO",
     "AppVersionIO",
     "AssetIO",
@@ -222,6 +228,7 @@ __all__ = [
     "ExtractionPipelineConfigIO",
     "ExtractionPipelineIO",
     "FileMetadataIO",
+    "FunctionAppIO",
     "FunctionIO",
     "FunctionScheduleIO",
     "GroupAllScopedIO",
