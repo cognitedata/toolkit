@@ -21,7 +21,7 @@ _MONTHS = {
     )
 }
 _WEEKDAYS = {name: number for number, name in enumerate(("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"))}
-_ANY = frozenset({"*", "?"})
+_ANY = "*"
 
 
 def cron_starts(expression: str, start: datetime, end: datetime, timezone: str | None = None) -> list[datetime]:
@@ -53,7 +53,7 @@ def cron_starts(expression: str, start: datetime, end: datetime, timezone: str |
     months = _expand(month_field, 1, 12, _MONTHS)
     # Cron counts weekdays from Sunday as 0 or 7, isoweekday from Monday as 1 to Sunday as 7.
     weekdays = {weekday % 7 for weekday in _expand(weekday_field, 0, 7, _WEEKDAYS)}
-    either_day = day_of_month_field not in _ANY and weekday_field not in _ANY
+    either_day = day_of_month_field != _ANY and weekday_field not in _ANY
 
     def runs_on(day: date) -> bool:
         if day.month not in months:
@@ -84,7 +84,7 @@ def _expand(field: str, low: int, high: int, names: Mapping[str, int] | None = N
     for part in field.split(","):
         range_text, has_step, step_text = part.partition("/")
         step = _parse(step_text) if has_step else 1
-        if range_text in _ANY:
+        if range_text == _ANY:
             start, end = low, high
         else:
             start_text, has_end, end_text = range_text.partition("-")
