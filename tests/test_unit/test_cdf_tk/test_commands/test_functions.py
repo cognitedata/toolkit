@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 
 import pytest
@@ -70,8 +71,12 @@ class TestPathToFuncName:
             ("/process", "process"),
             ("/path.to/thing", "path_to_thing"),
             ("/has spaces", "has_spaces"),
+            ("/", "root"),
+            ("/import", "import_"),
+            ("/2fa-setup", "route_2fa_setup"),
+            ("/app", "app_"),
         ],
-        ids=["multi-segment", "hyphen", "simple", "dots", "spaces"],
+        ids=["multi-segment", "hyphen", "simple", "dots", "spaces", "root", "keyword", "leading-digit", "reserved"],
     )
     def test_path_to_func_name(self, path: str, expected: str) -> None:
         assert _path_to_func_name(path) == expected
@@ -107,6 +112,34 @@ class TestHandlerGeneration:
     def test_description_becomes_docstring(self, tmp_path: Path) -> None:
         _, text = _init_and_read(tmp_path, routes=[Route("/do-work", "Does the work", False)])
         assert '"""Does the work"""' in text
+
+
+class TestHandlerIsValidPython:
+    @pytest.mark.parametrize(
+        "name, routes",
+        [
+            pytest.param('Pump "A" monitor', _DEFAULT_ROUTES, id="quote in name"),
+            pytest.param("C:\\data\\", _DEFAULT_ROUTES, id="trailing backslash in name"),
+            pytest.param("My Function", [Route("/run", 'Say """hi"""', False)], id="triple quote in description"),
+            pytest.param("My Function", [Route("/run", "Reads C:\\", False)], id="trailing backslash in description"),
+            pytest.param("My Function", [Route("/run", 'Returns "ok"', True)], id="trailing quote in description"),
+            pytest.param("My Function", [Route(_sanitize_route_path(p), "x", True) for p in ("/import", "/2fa", "/")]),
+        ],
+    )
+    def test_handler_compiles(self, tmp_path: Path, name: str, routes: list[Route]) -> None:
+        _, text = _init_and_read(tmp_path, name=name, routes=routes)
+        tree = ast.parse(text)
+        assert [n.name for n in tree.body if isinstance(n, ast.FunctionDef)] == [
+            _path_to_func_name(r.path) for r in routes
+        ]
+
+    def test_name_and_description_round_trip(self, tmp_path: Path) -> None:
+        _, text = _init_and_read(tmp_path, name='Pump "A" \\ monitor', routes=[Route("/run", 'Say """hi"""', False)])
+        tree = ast.parse(text)
+        assert ast.get_docstring(tree) is not None
+        assert ast.get_docstring(tree).startswith('Pump "A" \\ monitor')
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef))
+        assert ast.get_docstring(function) == 'Say """hi"""'
 
 
 class TestInteractivePrompts:

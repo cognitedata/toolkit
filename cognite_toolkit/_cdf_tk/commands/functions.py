@@ -1,3 +1,4 @@
+import keyword
 import os
 import re
 from collections.abc import Callable
@@ -34,6 +35,8 @@ _default_tracing_backend = _TRACING_BACKENDS[1].value
 if not isinstance(_default_tracing_backend, str):
     raise RuntimeError("Default tracing backend must be a string")
 _DEFAULT_TRACING_BACKEND = _default_tracing_backend
+# Module-level names in the generated handler.py. A route function with one of these names would shadow it.
+_RESERVED_HANDLER_NAMES = frozenset({"app", "handle", "introspection", "logging", "tracing"})
 
 
 # Dataclasses
@@ -68,9 +71,19 @@ def _sanitize_route_path(path: str) -> str:
 
 
 def _path_to_func_name(path: str) -> str:
-    """Convert /some-route/action → some_route_action."""
+    """Convert /some-route/action → some_route_action.
+
+    The result is always a valid Python identifier that does not shadow a name used by the generated handler.
+    """
     name = re.sub(r"[^a-zA-Z0-9]", "_", path.lstrip("/"))
-    return re.sub(r"_+", "_", name).strip("_")
+    name = re.sub(r"_+", "_", name).strip("_")
+    if not name:
+        return "root"
+    if name[0].isdigit():
+        name = f"route_{name}"
+    if keyword.iskeyword(name) or name in _RESERVED_HANDLER_NAMES:
+        name = f"{name}_"
+    return name
 
 
 def _path_to_model_name(path: str) -> str:
@@ -79,13 +92,13 @@ def _path_to_model_name(path: str) -> str:
 
 
 def _escape_docstring(s: str) -> str:
-    """Escape triple quotes so user input cannot break out of a docstring."""
-    return s.replace('"""', r"\"\"\"")
+    """Escape user input so it cannot break out of a double-quoted string or docstring in the generated code."""
+    return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def _generate_handler_py(name: str, routes: list[Route], tracing_backend: str = _DEFAULT_TRACING_BACKEND) -> str:
     safe_name = _escape_docstring(name)
-    route_docs = "\n".join(f"  POST  {r.path:<20} {r.description}" for r in routes)
+    route_docs = "\n".join(f"  POST  {r.path:<20} {_escape_docstring(r.description)}" for r in routes)
     t_import = "\n    create_tracing_app," if tracing_backend else ""
     t_setup = (
         f'\ntracing = create_tracing_app(backend="{tracing_backend}")  # no-op without key' if tracing_backend else ""
@@ -103,7 +116,7 @@ def _generate_handler_py(name: str, routes: list[Route], tracing_backend: str = 
             params += f", request: {_path_to_model_name(r.path)}"
         desc = _escape_docstring(r.description)
         doc = f'    """{desc}"""\n' if desc else ""
-        return f'@app.post("{r.path}")\n{t_deco}def {fn}({params}) -> dict[str, Any]:\n{doc}    raise NotImplementedError\n'
+        return f'@app.post("{_escape_docstring(r.path)}")\n{t_deco}def {fn}({params}) -> dict[str, Any]:\n{doc}    raise NotImplementedError\n'
 
     body_routes = [r for r in routes if r.has_body]
     models = (
