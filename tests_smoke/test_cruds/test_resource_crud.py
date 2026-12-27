@@ -9,6 +9,7 @@ from cognite_toolkit._cdf_tk.resource_ios import (
     AppVersionIO,
     DataProductIO,
     DataProductVersionIO,
+    FunctionAppIO,
     ResourceIO,
 )
 
@@ -19,6 +20,7 @@ INTERNAL_DOCS = {
     DataProductVersionIO,
     AppIO,
     AppVersionIO,
+    FunctionAppIO,
 }
 DOC_URL_ATTEMPTS = 3
 

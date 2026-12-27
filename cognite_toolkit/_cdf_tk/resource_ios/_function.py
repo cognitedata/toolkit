@@ -496,8 +496,8 @@ class FunctionAppIO(ResourceIO[ExternalId, FunctionAppRequest, FunctionAppRespon
     kind = "FunctionApp"
     yaml_cls = FunctionAppYAML
     dependencies = frozenset({DataSetsIO, SpaceIO})
-    _doc_base_url = "https://api-docs.cognite.com/20230101-beta/tag/"
-    _doc_url = "Function-Apps"
+    _doc_base_url = "https://api-docs.cognite.com/20230101-alpha/tag/"
+    _doc_url = "function-apps"
     support_update = False
     extra_kinds = frozenset({FileMetadataIO.kind, CogniteFileIO.kind})
 
