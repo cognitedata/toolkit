@@ -6,6 +6,7 @@ import pytest
 from cognite_toolkit._cdf_tk.client.identifiers import NameId
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._build import BuiltResource
 from cognite_toolkit._cdf_tk.commands.build_v2.data_classes._module import ModuleId
+from cognite_toolkit._cdf_tk.commands.deploy_v2.command import DeploymentResult
 from cognite_toolkit._cdf_tk.data_classes._insights import InsightDefinition
 from cognite_toolkit._cdf_tk.feature_flags import FeatureFlag, Flags
 from cognite_toolkit._cdf_tk.resource_ios import GroupResourceScopedIO
@@ -33,6 +34,23 @@ capabilities:
       scope:
         datasetScope:
           ids: [my_dataset]
+"""
+
+LEGACY_WRITE_GROUP = """name: legacy_writer
+sourceId: '789'
+capabilities:
+  - assetsAcl:
+      actions: [READ, WRITE]
+      scope:
+        all: {}
+  - relationshipsAcl:
+      actions: [READ]
+      scope:
+        all: {}
+  - annotationsAcl:
+      actions: [READ, SUGGEST, REVIEW]
+      scope:
+        all: {}
 """
 
 
@@ -114,3 +132,38 @@ class TestGroupRuleSet:
         data = ValidationInput(resources=[_group_resource(tmp_path, "all_scoped", content)])
 
         assert (list(rule.validate(data)), client.project.status.called) == ([], False)
+
+    @pytest.mark.parametrize(
+        "is_created, expected",
+        [
+            pytest.param(
+                True,
+                [("Error", "UNSUPPORTED-RESOURCE-CREATION", 4), ("Error", "UNSUPPORTED-RESOURCE-CREATION", 12)],
+                id="created",
+            ),
+            pytest.param(False, [], id="existing"),
+        ],
+    )
+    def test_legacy_write_access_only_for_created_groups(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, is_created: bool, expected: list[tuple[str, str, int]]
+    ) -> None:
+        monkeypatch.setattr(FeatureFlag, "is_enabled", lambda flag: False)
+        identifier = NameId(name="legacy_writer")
+        result = DeploymentResult(
+            resource_name="all-scoped groups",
+            is_dry_run=True,
+            created_ids=[identifier] if is_created else [],
+            updated_ids=[],
+            deleted_ids=[],
+            unchanged_ids=[] if is_created else [identifier],
+            is_missing_write_acl=False,
+        )
+        rule = GroupRuleSet(client=_client("HYBRID"))
+        data = ValidationInput(
+            resources=[_group_resource(tmp_path, "legacy_writer", LEGACY_WRITE_GROUP)], results=[result]
+        )
+
+        insights = [item for item in rule.validate(data) if isinstance(item, InsightDefinition)]
+
+        assert rule.get_status(data).code == "ready"
+        assert [(item.insight_type, item.code, item.line) for item in insights] == expected
